@@ -58,6 +58,21 @@ pub fn opt_string(
     }
 }
 
+/// An optional directory that defaults to the workspace root: a blank value
+/// reads as absent, since models fill an omitted optional `path` with `""`.
+/// Only for tools where a missing path means the root; elsewhere `""` stays
+/// an error.
+pub(crate) fn opt_root_dir(
+    input: &Map<String, Value>,
+    key: &str,
+    max_length: usize,
+) -> Result<Option<String>, CodingError> {
+    match input.get(key) {
+        Some(Value::String(value)) if value.trim().is_empty() => Ok(None),
+        _ => opt_string(input, key, max_length),
+    }
+}
+
 pub fn opt_bool(input: &Map<String, Value>, key: &str) -> Result<Option<bool>, CodingError> {
     match input.get(key) {
         None => Ok(None),

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use agentkit_core::{Tool, ToolContext};
 use serde_json::{Value, json};
 
-use crate::args::{as_record, opt_bool, opt_int, opt_string, req_string};
+use crate::args::{as_record, opt_bool, opt_int, opt_root_dir, opt_string, req_string};
 use crate::context::{Outcome, PackEnv, ToolEffect, ToolSpec, define_tool};
 use crate::errors::CodingError;
 use crate::paths::{ConfineOptions, PathAccess, confine};
@@ -88,7 +88,7 @@ pub fn find_files_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
             async move {
                 let input = as_record(&raw)?;
                 let pattern = req_string(input, "pattern", env.limits.search_max_pattern_chars)?;
-                let path = opt_string(input, "path", 4096)?.unwrap_or_else(|| ".".to_owned());
+                let path = opt_root_dir(input, "path", 4096)?.unwrap_or_else(|| ".".to_owned());
                 let limit = opt_int(input, "limit", 1, env.limits.find_max_results as i64)?
                     .unwrap_or(env.limits.find_default_results as i64);
                 let root = env.root().await?;
@@ -461,6 +461,18 @@ mod tests {
 
         let none = run(&tool, json!({ "pattern": "*.md" })).await;
         assert_eq!(text(&none), "No files matched");
+    }
+
+    #[tokio::test]
+    async fn find_files_reads_a_blank_path_as_the_workspace_root() {
+        let h = TempRoot::new("findblank").await;
+        h.put("src/a.ts", "").await;
+        let tool = find_files_tool(&env_for(&h.root));
+        for path in ["", "  "] {
+            let result = run(&tool, json!({ "pattern": "**/*.ts", "path": path })).await;
+            assert!(result.ok, "{path:?}: {}", text(&result));
+            assert_eq!(text(&result), "src/a.ts");
+        }
     }
 
     #[tokio::test]

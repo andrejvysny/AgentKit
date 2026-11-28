@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use agentkit_core::{Tool, ToolContext};
 
 use crate::apply_patch::{FileOp, Hunk, apply_hunks, parse_hunks, parse_patch};
-use crate::args::{as_record, opt_bool, opt_int, opt_string, req_string};
+use crate::args::{as_record, opt_bool, opt_int, opt_root_dir, opt_string, req_string};
 use crate::context::{ConstraintSpec, Outcome, PackEnv, ToolEffect, ToolSpec, define_tool};
 use crate::coordination::{AcquireFileInput, LeaseHolder};
 use crate::diff::unified_diff;
@@ -539,7 +539,7 @@ pub fn list_dir_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
             let env = Arc::clone(&env);
             async move {
                 let input = as_record(&raw)?;
-                let path = opt_string(input, "path", 4096)?.unwrap_or_else(|| ".".to_owned());
+                let path = opt_root_dir(input, "path", 4096)?.unwrap_or_else(|| ".".to_owned());
                 let include_ignored = opt_bool(input, "include_ignored")?.unwrap_or(false);
                 throw_if_aborted(&ctx)?;
                 let root = env.root().await?;
@@ -2660,6 +2660,19 @@ mod tests {
             Harness::first_line(&not_dir),
             "not_a_directory: b.txt is not a directory"
         );
+        h.remove();
+    }
+
+    #[tokio::test]
+    async fn list_dir_reads_a_blank_path_as_the_workspace_root() {
+        let h = Harness::new(CodingLimits::default());
+        h.put("b.txt", b"b");
+        for path in ["", "  "] {
+            let r = h.run(&h.list_dir, json!({ "path": path })).await;
+            assert!(r.ok, "{path:?}: {}", Harness::text(&r));
+            assert_eq!(Harness::text(&r), "b.txt");
+            assert_eq!(Harness::summary(&r), "listed . (1 entries)");
+        }
         h.remove();
     }
 
