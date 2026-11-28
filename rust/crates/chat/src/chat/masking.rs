@@ -4,7 +4,8 @@
 //! The provider-facing history stays byte-stable for many turns. Only when the
 //! estimate E passes `trigger_ratio` of the message budget B (window minus
 //! reserve minus tool definitions) does one batch run: tool results outside
-//! the last turns, oldest first, until E is down to `target_ratio` of B. A
+//! the last turns (or, inside them, outside the recent token tail), oldest
+//! first, until E is down to `target_ratio` of B. A
 //! masked result is replaced by `[result masked to save context · N bytes ·
 //! handle out_…]`; its full text sits in the output store (written at mask
 //! time when it was still inline), so the model can page it back. The batch is
@@ -27,7 +28,7 @@ use crate::{ChatError, ChatResult, ExecutionContext};
 use agentkit_core::{ChatMessage, OutputHandle, OutputMeta, OutputStore, ToolDefinition};
 use agentkit_kernel::sha256_hex;
 use agentkit_store::MessageRecord;
-use records::{apply_record, apply_records, index_of, source_hash};
+use records::{apply_record, apply_records, drop_reasoning, index_of, reasoning_text, source_hash};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 
@@ -74,6 +75,9 @@ pub(crate) struct MaskSettings {
     pub(crate) target_ratio: f64,
     pub(crate) min_gain_ratio: f64,
     pub(crate) keep_recent_turns: u64,
+    /// Inside the recent turns, results outside a tail of this many estimated
+    /// tokens may be masked too: an autonomous run is one turn.
+    pub(crate) keep_recent_tokens: u64,
     pub(crate) image_max_age_turns: u64,
 }
 
@@ -85,6 +89,7 @@ impl Default for MaskSettings {
             target_ratio: 0.50,
             min_gain_ratio: 0.20,
             keep_recent_turns: 3,
+            keep_recent_tokens: 20_000,
             image_max_age_turns: 6,
         }
     }
@@ -114,6 +119,9 @@ impl MaskSettings {
         if let Some(turns) = values.get("keepRecentTurns").and_then(Value::as_u64) {
             settings.keep_recent_turns = turns;
         }
+        if let Some(tokens) = values.get("keepRecentTokens").and_then(Value::as_u64) {
+            settings.keep_recent_tokens = tokens;
+        }
         if let Some(turns) = values.get("imageMaxAgeTurns").and_then(Value::as_u64) {
             settings.image_max_age_turns = turns;
         }
@@ -130,6 +138,20 @@ pub(super) struct Input<'a> {
     /// Without an output store a result cannot be masked (INV-6: it must stay
     /// readable); images still can.
     pub store: Option<&'a Arc<dyn OutputStore>>,
+    /// The request replays stored reasoning (a `send_back` profile on the
+    /// Chat Completions lane): only then is old reasoning worth dropping.
+    pub reasoning_sent: bool,
+}
+
+/// Whether the request replays stored reasoning: the test the request
+/// builder makes. Only Chat Completions renders it from history, and only
+/// for a profile that sends it back.
+pub(super) fn reasoning_sent(
+    lane: agentkit_core::ToolLane,
+    profile: Option<&agentkit_contracts::AiModelToolProfile>,
+) -> bool {
+    lane == agentkit_core::ToolLane::ChatCompletions
+        && profile.is_some_and(|profile| profile.reasoning.send_back)
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -138,6 +160,8 @@ pub(super) struct Outcome {
     pub compact: bool,
     pub results_masked: usize,
     pub images_masked: usize,
+    /// Assistant messages whose replayed reasoning the new batch dropped.
+    pub reasoning_dropped: usize,
     /// Estimated tokens around the new batch.
     pub tokens: (u64, u64),
     /// The ids of the masks the provider view carries: stored ones that still
@@ -151,14 +175,24 @@ pub(super) struct Outcome {
 impl Outcome {
     /// A new batch changed the provider-facing history this turn.
     pub(super) fn rewrote(&self) -> bool {
-        self.results_masked + self.images_masked > 0
+        self.results_masked + self.images_masked + self.reasoning_dropped > 0
     }
 }
 
 #[derive(Debug, PartialEq)]
 enum Kind {
-    Tool { call_id: String, name: String },
-    Images { names: Vec<String> },
+    Tool {
+        call_id: String,
+        name: String,
+    },
+    Images {
+        names: Vec<String>,
+    },
+    /// `sha256` and `bytes` are of the reasoning text the mask drops.
+    Reasoning {
+        sha256: String,
+        bytes: u64,
+    },
 }
 
 #[derive(Debug, PartialEq)]
@@ -323,6 +357,73 @@ fn turn_boundary(entries: &[Entry], turns: u64) -> usize {
     0
 }
 
+/// Start of the shortest suffix whose estimate reaches `tokens`: 0 when the
+/// whole history is shorter, the end when `tokens` is 0.
+fn tail_start(entries: &[Entry], tokens: u64) -> usize {
+    let (mut start, mut kept) = (entries.len(), 0u64);
+    while start > 0 && kept < tokens {
+        start -= 1;
+        kept += context_budget::message_tokens(&entries[start].0);
+    }
+    start
+}
+
+/// First tool result a batch may not mask. Results before the recent turns
+/// may go, and so may older results inside them that lie outside the token
+/// tail, since one autonomous turn can fill the window by itself. The tail
+/// stops at the last assistant message with calls: its results keep the
+/// call/result pairing and are the model's latest observation.
+fn tool_boundary(entries: &[Entry], settings: &MaskSettings) -> usize {
+    let last_batch = last_batch(entries).unwrap_or(0);
+    let tail = tail_start(entries, settings.keep_recent_tokens).min(last_batch);
+    turn_boundary(entries, settings.keep_recent_turns).max(tail)
+}
+
+/// The last assistant message with tool calls.
+fn last_batch(entries: &[Entry]) -> Option<usize> {
+    entries
+        .iter()
+        .rposition(|(message, _)| message.role == "assistant" && !message.tool_calls.is_empty())
+}
+
+/// Assistant messages before the tool boundary whose replayed reasoning may
+/// go. The boundary keeps the last call batch only while it is inside the
+/// kept turns, so it is excluded here by name: the reasoning that led to the
+/// calls still awaiting the model's next step stays with them.
+fn reasoning_candidates(
+    entries: &[Entry],
+    floor: usize,
+    settings: &MaskSettings,
+) -> Vec<Candidate> {
+    let (boundary, last_batch) = (tool_boundary(entries, settings), last_batch(entries));
+    let mut found = vec![];
+    for (index, (message, id)) in entries.iter().enumerate().take(boundary).skip(floor) {
+        if message.role != "assistant" || id.is_none() || Some(index) == last_batch {
+            continue;
+        }
+        let Some(text) = reasoning_text(message) else {
+            continue;
+        };
+        let mut without = message.clone();
+        drop_reasoning(&mut without);
+        // Measured as the message with and without it, so the plan's saving
+        // is what applying the record frees.
+        let saved = context_budget::message_tokens(message)
+            .saturating_sub(context_budget::message_tokens(&without));
+        if saved > 0 {
+            found.push(Candidate {
+                index,
+                saved,
+                kind: Kind::Reasoning {
+                    sha256: sha256_hex(text),
+                    bytes: text.len() as u64,
+                },
+            });
+        }
+    }
+    found
+}
+
 /// First entry a new mask may touch. A summary's source hash covers every
 /// entry it replaced, so those bytes must never change after it was written.
 fn summary_floor(entries: &[Entry], summaries: &[Value]) -> usize {
@@ -439,7 +540,7 @@ fn candidates(
     settings: &MaskSettings,
     with_store: bool,
 ) -> Vec<Candidate> {
-    let tool_boundary = turn_boundary(entries, settings.keep_recent_turns);
+    let tool_boundary = tool_boundary(entries, settings);
     let image_boundary = turn_boundary(entries, settings.image_max_age_turns);
     let names = call_names(entries);
     let mut found = vec![];
@@ -499,6 +600,8 @@ fn candidates(
 
 /// Pure planning: which candidates to mask, oldest first, to bring `before`
 /// down to the target, and whether the whole batch is worth running.
+/// Replayed reasoning goes first: it is the cheapest thing to lose, and
+/// unlike a result it has no handle the model would page it back through.
 fn plan(
     entries: &[Entry],
     before: u64,
@@ -506,8 +609,14 @@ fn plan(
     settings: &MaskSettings,
     budget: u64,
     with_store: bool,
+    reasoning_sent: bool,
 ) -> Plan {
-    let mut found = candidates(entries, floor, settings, with_store);
+    let mut found = if reasoning_sent {
+        reasoning_candidates(entries, floor, settings)
+    } else {
+        vec![]
+    };
+    found.extend(candidates(entries, floor, settings, with_store));
     let potential: u64 = found.iter().map(|candidate| candidate.saved).sum();
     if potential < scaled(budget, settings.min_gain_ratio) {
         return Plan {
@@ -642,6 +751,7 @@ async fn batch(
         &input.settings,
         budget,
         input.store.is_some(),
+        input.reasoning_sent,
     );
     if plan.compact {
         return Ok(Outcome {
@@ -740,7 +850,7 @@ async fn run_batch(
     // Fail before any write when the picks cannot be hashed.
     let all: Vec<usize> = picks.iter().map(|candidate| candidate.index).collect();
     source_hash(entries, &all, hashes).ok_or(ChatError::SummarySourceHashFailed)?;
-    let (mut masks, mut images, mut covered) = (vec![], vec![], vec![]);
+    let (mut masks, mut images, mut reasoning, mut covered) = (vec![], vec![], vec![], vec![]);
     let (mut stored, mut refused) = (Stored::new(), 0usize);
     for candidate in picks {
         let (message, id) = &entries[candidate.index];
@@ -761,9 +871,15 @@ async fn run_batch(
                 masks.push(json!({"messageId":id,"callId":call_id,"handle":handle,"bytes":bytes}));
             }
             Kind::Images { names } => images.push(json!({"messageId":id,"names":names})),
+            Kind::Reasoning { sha256, bytes } => {
+                reasoning.push(json!({"messageId":id,"sha256":sha256,"bytes":bytes}));
+            }
         }
         covered.push(candidate.index);
     }
+    // Reasoning picks come first; the source hash runs in history order, as
+    // the apply side rebuilds it.
+    covered.sort_unstable();
     if refused > 0 {
         context
             .emit(
@@ -785,6 +901,11 @@ async fn run_batch(
         "tokensAfter": before,
         "createdAt": timestamp,
     });
+    // Absent rather than empty, so a batch without reasoning writes the
+    // record it always did.
+    if !reasoning.is_empty() {
+        record["reasoning"] = reasoning.into();
+    }
     let mut masked = entries.to_vec();
     if covered.is_empty() || !apply_record(&mut masked, &record, positions, hashes) {
         return Ok(Outcome {
@@ -805,6 +926,7 @@ async fn run_batch(
         compact: after > scaled(budget, input.settings.trigger_ratio),
         results_masked: masks_len(&record, "masks"),
         images_masked: masks_len(&record, "images"),
+        reasoning_dropped: masks_len(&record, "reasoning"),
         tokens: (before, after),
         applied: record["maskId"]
             .as_str()

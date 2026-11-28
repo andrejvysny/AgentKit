@@ -190,6 +190,31 @@ once the history was over budget. Both cost the cache the spec wants to keep
    a summary's source hash covers what it replaced, so those bytes never
    change after it was written. Images in user messages older than 6 turns
    join the same batch.
+
+   **In-turn rule (2026-11-27).** An autonomous run is one user turn with
+   many tool rounds, so the turn rule alone never masks any of it. A result
+   inside the last turns is a candidate too when it lies outside the recent
+   tail: the shortest suffix of the history whose estimate reaches
+   `context.masking.keepRecentTokens` (default 20 000). The tail uses the
+   raw character estimate, while B is calibrated. The results of the last
+   assistant message with tool calls are never in-turn candidates, whatever
+   the tail (also at 0), so every call keeps its result and the model's
+   latest observation stays whole. Exclusions, order, stop rule and record
+   are unchanged, and images keep the turn rule. Masking still runs once per
+   assembly, at the start of an attempt.
+
+   **Reasoning rule (2026-11-27).** When the request replays stored
+   reasoning (a model profile with `reasoning.sendBack` on the Chat
+   Completions lane; the Responses lane never renders it from history), an
+   assistant message before the tool boundary that carries
+   `reasoningContent` is a candidate too, never the last assistant message
+   with tool calls. Its saving is the reasoning's share of the estimate.
+   Within a batch these candidates come before results and images, each
+   group oldest first, under the same trigger, target and minimum gain:
+   old reasoning is the cheapest thing to lose and has no handle to page
+   back. Dropping removes only the `reasoningContent` key (wire calls and
+   content stay); the text is not stored and gets no placeholder. Without
+   send-back there are no such candidates.
 3. **Stop and give up.** The batch masks candidates oldest first until E is at
    or under 0.50 B. If masking every candidate together would free less than
    0.20 B, no mask is written: the cache break is not worth it, and the run
@@ -216,9 +241,13 @@ once the history was over budget. Both cost the cache the spec wants to keep
 5. **Record.** The batch is one `context_masks` record, stored like a context
    summary (a settings namespace, `agentkit.compat.context-masks`; no table,
    so no schema bump): mask id, session, covered call ids, per-result
-   message id, call id, handle and bytes, masked images, a source hash over
-   the covered messages as they were (built from one hash per message), token
-   counts and a time. The mask id is a UUID v7; saving a second record under a
+   message id, call id, handle and bytes, masked images, an optional
+   `reasoning` list (message id, sha256 and bytes of the dropped text), a
+   source hash over the covered messages as they were (built from one hash
+   per message; reasoning messages included), token counts and a time. A
+   record without `reasoning` applies as before; a reasoning entry whose
+   message is present but whose reasoning no longer hashes to its sha256 is
+   left out alone, the rest of the record still applies. The mask id is a UUID v7; saving a second record under a
    taken id is an error. It is applied
    on every assembly, oldest record first, before the summary is applied. A
    record whose covered messages are missing or whose hash no longer matches
@@ -227,7 +256,8 @@ once the history was over budget. Both cost the cache the spec wants to keep
    history is never touched, and a masked prefix
    stays byte-identical on later turns.
 6. **Event (INV-3).** One `context.cache_break` with `reason` `mask`,
-   `tokens_before`, `tokens_after`, `results_masked` and `images_masked`. A
+   `tokens_before`, `tokens_after`, `results_masked`, `images_masked` and
+   `reasoning_dropped` (also on a `compact` break). A
    new summary emits `reason` `compact` too, and so does a last-resort trim.
 7. **Trim.** The trim stays as the last resort for a history still over B
    after masking and compaction (a failed summary, nothing left to cut). It

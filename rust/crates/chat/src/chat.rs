@@ -534,6 +534,8 @@ impl AgentExecutor {
         };
         let mut compact_forced = false;
         let mut masked = masking::Outcome::default();
+        let reasoning_sent =
+            masking::reasoning_sent(provider.tool_lane(), model_profile.as_deref());
         if session {
             masked = masking::apply(
                 masking::Input {
@@ -543,6 +545,7 @@ impl AgentExecutor {
                     budget: context_budget.as_ref(),
                     tools: &tool_definitions,
                     store: options.output.as_ref().map(|gate| gate.store()),
+                    reasoning_sent,
                 },
                 &mut entries,
             )

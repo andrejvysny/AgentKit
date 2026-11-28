@@ -124,7 +124,15 @@ fn a_batch_masks_oldest_first_until_the_target() {
     };
     // B = 7000: E is about 6030, target 3500, so three results (about 2930
     // tokens) bring it low enough and the fourth is left alone.
-    let planned = plan(&entries, entries_tokens(&entries), 0, &settings, 7000, true);
+    let planned = plan(
+        &entries,
+        entries_tokens(&entries),
+        0,
+        &settings,
+        7000,
+        true,
+        false,
+    );
     assert!(!planned.compact);
     assert_eq!(indexes(&planned.picks), vec![2, 6, 10]);
 }
@@ -140,6 +148,7 @@ fn too_little_to_free_signals_compaction_instead() {
         &MaskSettings::default(),
         20_000,
         true,
+        false,
     );
     assert!(planned.compact);
     assert!(planned.picks.is_empty());
@@ -151,8 +160,127 @@ fn too_little_to_free_signals_compaction_instead() {
         &MaskSettings::default(),
         7000,
         false,
+        false,
     );
     assert!(planned.compact);
+}
+
+/// One user turn of `rounds` read_file call/result pairs, the way an
+/// autonomous run looks: pair `n` holds its call at `2n + 1`, its result at
+/// `2n + 2`, and the last pair is the open batch.
+fn long_turn(rounds: usize, tool: impl Fn(usize) -> &'static str) -> Vec<Entry> {
+    let mut entries = vec![plain("u0", "user", "fix the build")];
+    for round in 0..rounds {
+        let id = format!("c{round}");
+        entries.push(call(&id, tool(round)));
+        entries.push(result(&id, 4000));
+    }
+    entries
+}
+
+fn every_call_has_a_result(entries: &[Entry]) -> bool {
+    entries
+        .iter()
+        .flat_map(|(message, _)| message.tool_calls.iter())
+        .all(|call| {
+            entries.iter().any(|(message, _)| {
+                message.role == "tool" && message.tool_call_id.as_deref() == Some(&call.id)
+            })
+        })
+}
+
+#[test]
+fn one_long_turn_masks_its_oldest_results_and_keeps_the_tail() {
+    // 30 pairs of about 1000 tokens: E is about 30_100, over the trigger of
+    // 0.80 * 36_000. The tail of 5000 tokens holds the last five pairs
+    // (from index 51).
+    let entries = long_turn(30, |_| "read_file");
+    let settings = MaskSettings::resolve(Some(&json!({"keepRecentTokens": 5000})));
+    let budget = 36_000;
+    let before = entries_tokens(&entries);
+    assert!(before > scaled(budget, settings.trigger_ratio));
+    let planned = plan(&entries, before, 0, &settings, budget, true, false);
+    assert!(!planned.compact);
+    let found = indexes(&candidates(&entries, 0, &settings, true));
+    assert_eq!(found.last(), Some(&50));
+    let picked = indexes(&planned.picks);
+    // Oldest first, as many as it takes to reach the target and no more: the
+    // target is 18_000, and each mask frees about 980 tokens.
+    assert_eq!(picked, (0..13).map(|n| 2 * n + 2).collect::<Vec<_>>());
+    let mut masked = entries.clone();
+    assert!(apply_one(&mut masked, &record_for(&entries, &picked)));
+    assert!(entries_tokens(&masked) <= scaled(budget, settings.target_ratio));
+    assert!(every_call_has_a_result(&masked));
+    // The recent tail, and the last batch in it, reach the model whole.
+    for index in (50..masked.len()).filter(|index| masked[*index].0.role == "tool") {
+        assert!(!is_masked(&masked[index].0.content), "{index}");
+    }
+}
+
+#[test]
+fn the_token_tail_defaults_to_20000_and_a_profile_overrides_it() {
+    assert_eq!(MaskSettings::default().keep_recent_tokens, 20_000);
+    let custom = MaskSettings::resolve(Some(&json!({"keepRecentTokens": 0})));
+    assert_eq!(custom.keep_recent_tokens, 0);
+}
+
+#[test]
+fn an_excluded_tool_inside_the_turn_is_never_masked() {
+    let entries = long_turn(
+        30,
+        |round| if round == 0 { "edit_file" } else { "read_file" },
+    );
+    let settings = MaskSettings {
+        keep_recent_tokens: 5000,
+        ..MaskSettings::default()
+    };
+    let found = indexes(&candidates(&entries, 0, &settings, true));
+    assert!(!found.contains(&2));
+    assert_eq!(found.first(), Some(&4));
+}
+
+#[test]
+fn a_zero_tail_still_keeps_the_last_batch_whole() {
+    let mut entries = long_turn(3, |_| "read_file");
+    // The last assistant message runs two calls at once.
+    let (mut last, _) = call("c3", "read_file");
+    last.tool_calls.extend(call("c4", "read_file").0.tool_calls);
+    entries.push((last, Some("a-last".into())));
+    entries.push(result("c3", 4000));
+    entries.push(result("c4", 4000));
+    let settings = MaskSettings {
+        keep_recent_tokens: 0,
+        ..MaskSettings::default()
+    };
+    assert_eq!(
+        indexes(&candidates(&entries, 0, &settings, true)),
+        vec![2, 4, 6]
+    );
+}
+
+#[test]
+fn several_short_turns_mask_exactly_as_the_turn_rule_alone() {
+    let entries = session(6, |_| "read_file");
+    let turn_rule_only = MaskSettings {
+        keep_recent_turns: 1,
+        keep_recent_tokens: u64::MAX,
+        ..MaskSettings::default()
+    };
+    let before = entries_tokens(&entries);
+    let expected = plan(&entries, before, 0, &turn_rule_only, 7000, true, false);
+    // The default tail, and one that reaches into the fourth newest turn, both
+    // start before the kept turn: the turn rule alone decides.
+    for tokens in [20_000, 3500] {
+        let settings = MaskSettings {
+            keep_recent_tokens: tokens,
+            ..turn_rule_only
+        };
+        assert_eq!(
+            plan(&entries, before, 0, &settings, 7000, true, false),
+            expected
+        );
+    }
+    assert_eq!(indexes(&expected.picks), vec![2, 6, 10]);
 }
 
 fn hash(entries: &[Entry], covered: &[usize]) -> String {
@@ -447,4 +575,249 @@ fn only_the_newest_reads_are_kept() {
     let live = live_reads(&entries, &index);
     assert_eq!(live.len(), MAX_LIVE_READS);
     assert_eq!(live[0]["messageId"], "m5");
+}
+
+const HANDLE: &str = "out_0123456789abcdef0123456789abcdef";
+
+/// `entry` carrying `chars` characters of replayed reasoning (about
+/// `chars / 4` tokens), beside the wire form of its calls when `wire`.
+fn reasoned(mut entry: Entry, chars: usize, wire: bool) -> Entry {
+    let mut metadata = serde_json::Map::new();
+    metadata.insert(
+        agentkit_core::REASONING_METADATA_KEY.into(),
+        "r".repeat(chars).into(),
+    );
+    if wire {
+        metadata.insert(
+            agentkit_core::WIRE_CALLS_METADATA_KEY.into(),
+            json!([{"id":"wire","name":"read_file","arguments_json":"{}"}]),
+        );
+    }
+    entry.0.metadata = Some(metadata);
+    entry
+}
+
+/// [`long_turn`] whose calls each carry 2000 characters of reasoning: a
+/// call is about 503 tokens, 500 of them reasoning.
+fn reasoned_turn(rounds: usize) -> Vec<Entry> {
+    long_turn(rounds, |_| "read_file")
+        .into_iter()
+        .map(|entry| match entry.0.role.as_str() {
+            "assistant" => reasoned(entry, 2000, true),
+            _ => entry,
+        })
+        .collect()
+}
+
+fn has_reasoning(entry: &Entry) -> bool {
+    reasoning_text(&entry.0).is_some()
+}
+
+/// The record `run_batch` writes for `picks`, with a fixed handle.
+fn batch_record(entries: &[Entry], picks: &[Candidate]) -> Value {
+    let (mut masks, mut reasoning, mut covered) = (vec![], vec![], vec![]);
+    for pick in picks {
+        let id = &entries[pick.index].1;
+        match &pick.kind {
+            Kind::Tool { call_id, .. } => {
+                masks.push(json!({"messageId":id,"callId":call_id,"handle":HANDLE,"bytes":4000}))
+            }
+            Kind::Reasoning { sha256, bytes } => {
+                reasoning.push(json!({"messageId":id,"sha256":sha256,"bytes":bytes}));
+            }
+            Kind::Images { .. } => panic!("no images here"),
+        }
+        covered.push(pick.index);
+    }
+    covered.sort_unstable();
+    json!({"maskId":"m1","sessionId":"s","coveredCallIds":[],"masks":masks,"images":[],
+        "reasoning":reasoning,"sourceHash":hash(entries, &covered),"tokensBefore":1,
+        "tokensAfter":1,"createdAt":"2026-11-27T00:00:00.000Z"})
+}
+
+/// E is about 45_100 against a trigger of 40_000; the 5000-token tail starts
+/// at the result of pair 26 (index 54).
+fn reasoned_case() -> (Vec<Entry>, MaskSettings, u64) {
+    let settings = MaskSettings {
+        keep_recent_tokens: 5000,
+        ..MaskSettings::default()
+    };
+    (reasoned_turn(30), settings, 50_000)
+}
+
+#[test]
+fn one_long_turn_drops_old_reasoning_before_any_result() {
+    let (entries, settings, budget) = reasoned_case();
+    let before = entries_tokens(&entries);
+    assert!(before > scaled(budget, settings.trigger_ratio));
+    let planned = plan(&entries, before, 0, &settings, budget, true, true);
+    assert!(!planned.compact);
+    let split = planned
+        .picks
+        .iter()
+        .position(|pick| matches!(pick.kind, Kind::Tool { .. }))
+        .expect("the reasoning alone does not reach the target");
+    // Every call outside the tail loses its reasoning first, oldest first;
+    // then results, oldest first, until the target.
+    let (reasoning, results) = planned.picks.split_at(split);
+    assert_eq!(
+        indexes(reasoning),
+        (0..27).map(|n| 2 * n + 1).collect::<Vec<_>>()
+    );
+    assert!(
+        reasoning
+            .iter()
+            .all(|pick| matches!(pick.kind, Kind::Reasoning { bytes: 2000, .. }))
+    );
+    let results = indexes(results);
+    assert_eq!(
+        results,
+        (0..results.len()).map(|n| 2 * n + 2).collect::<Vec<_>>()
+    );
+    let mut masked = entries.clone();
+    assert!(apply_one(
+        &mut masked,
+        &batch_record(&entries, &planned.picks)
+    ));
+    assert!(entries_tokens(&masked) <= scaled(budget, settings.target_ratio));
+    for index in (1..=53).step_by(2) {
+        let (message, _) = &masked[index];
+        assert!(!has_reasoning(&masked[index]), "{index}");
+        assert_eq!(
+            (message.content.clone(), message.tool_calls.len()),
+            (json!(""), 1)
+        );
+        let metadata = message.metadata.as_ref().unwrap();
+        assert_eq!(metadata.len(), 1);
+        assert!(metadata.contains_key(agentkit_core::WIRE_CALLS_METADATA_KEY));
+    }
+    // The tail, and the last call batch in it, keep theirs.
+    for index in [55, 57, 59] {
+        assert_eq!(masked[index], entries[index], "{index}");
+    }
+    assert!(every_call_has_a_result(&masked));
+}
+
+#[test]
+fn without_reasoning_sent_a_batch_masks_results_only() {
+    let (entries, settings, budget) = reasoned_case();
+    let before = entries_tokens(&entries);
+    let planned = plan(&entries, before, 0, &settings, budget, true, false);
+    assert!(!planned.compact);
+    let tools = candidates(&entries, 0, &settings, true);
+    assert_eq!(planned.picks[..], tools[..planned.picks.len()]);
+    let mut masked = entries.clone();
+    assert!(apply_one(
+        &mut masked,
+        &batch_record(&entries, &planned.picks)
+    ));
+    assert!(masked.iter().skip(1).step_by(2).all(has_reasoning));
+}
+
+#[test]
+fn a_reasoning_batch_replays_to_the_same_view_under_the_trigger() {
+    let (entries, settings, budget) = reasoned_case();
+    let before = entries_tokens(&entries);
+    let planned = plan(&entries, before, 0, &settings, budget, true, true);
+    let records = vec![batch_record(&entries, &planned.picks)];
+    let mut first = entries.clone();
+    assert!(apply_all(&mut first, &records).is_empty());
+    // A restart re-assembles the canonical history and replays the record.
+    let mut restarted = entries.clone();
+    assert!(apply_all(&mut restarted, &records).is_empty());
+    assert_eq!(restarted, first);
+    // Under the trigger now, so the next assembly runs no second batch.
+    assert!(entries_tokens(&first) <= scaled(budget, settings.trigger_ratio));
+}
+
+#[test]
+fn a_record_without_reasoning_entries_still_applies() {
+    let entries = reasoned_turn(4);
+    let record = record_for(&entries, &[2, 4]);
+    assert!(record.get("reasoning").is_none());
+    let mut masked = entries.clone();
+    assert!(apply_one(&mut masked, &record));
+    assert!(is_masked(&masked[2].0.content) && is_masked(&masked[4].0.content));
+    assert!(masked.iter().skip(1).step_by(2).all(has_reasoning));
+}
+
+#[test]
+fn a_reasoning_entry_whose_text_no_longer_matches_is_skipped_alone() {
+    let entries = reasoned_turn(4);
+    // A zero tail: everything before the last call batch (index 7) may go.
+    let settings = MaskSettings {
+        keep_recent_tokens: 0,
+        ..MaskSettings::default()
+    };
+    let picks: Vec<Candidate> = reasoning_candidates(&entries, 0, &settings)
+        .into_iter()
+        .chain(candidates(&entries, 0, &settings, true))
+        .collect();
+    let mut record = batch_record(&entries, &picks);
+    assert_eq!(record["reasoning"].as_array().unwrap().len(), 3);
+    record["reasoning"][0]["sha256"] = json!("00".repeat(32));
+    let mut masked = entries.clone();
+    assert!(apply_one(&mut masked, &record));
+    assert_eq!(masked[1], entries[1]);
+    assert!(!has_reasoning(&masked[3]) && !has_reasoning(&masked[5]));
+    assert!(is_masked(&masked[2].0.content));
+    // A reasoning entry naming a message that is gone voids the record, as a
+    // missing result does.
+    record["reasoning"][0]["messageId"] = json!("gone");
+    assert!(!apply_one(&mut entries.clone(), &record));
+}
+
+#[test]
+fn the_last_call_batch_keeps_its_reasoning_outside_the_kept_turns() {
+    let mut entries = vec![];
+    for turn in ["0", "1"] {
+        entries.push(plain(&format!("u{turn}"), "user", "q"));
+        entries.push(reasoned(call(&format!("c{turn}"), "read_file"), 400, true));
+        entries.push(result(&format!("c{turn}"), 400));
+        entries.push(reasoned(
+            plain(&format!("d{turn}"), "assistant", "done"),
+            400,
+            false,
+        ));
+    }
+    for turn in 2..5 {
+        entries.push(plain(&format!("u{turn}"), "user", "next"));
+        entries.push(plain(&format!("a{turn}"), "assistant", "ok"));
+    }
+    let settings = MaskSettings::default();
+    // The kept turns start at u2 (index 8): the last call batch (index 5) is
+    // older, yet its reasoning stays.
+    assert_eq!(tool_boundary(&entries, &settings), 8);
+    let found = reasoning_candidates(&entries, 0, &settings);
+    assert_eq!(indexes(&found), vec![1, 3, 7]);
+    assert!(
+        reasoning_candidates(&entries, 4, &settings)
+            .iter()
+            .all(|pick| pick.index >= 4)
+    );
+    let mut masked = entries.clone();
+    assert!(apply_one(&mut masked, &batch_record(&entries, &found)));
+    // A final answer held only its reasoning: no metadata is left.
+    assert_eq!(masked[7].0.metadata, None);
+    assert!(
+        masked[1]
+            .0
+            .metadata
+            .as_ref()
+            .unwrap()
+            .contains_key(agentkit_core::WIRE_CALLS_METADATA_KEY)
+    );
+    assert_eq!(masked[5], entries[5]);
+}
+
+#[test]
+fn reasoning_counts_as_sent_only_for_send_back_on_chat_completions() {
+    use agentkit_core::ToolLane;
+    let mut profile = agentkit_core::builtin_profile(agentkit_core::GENERIC_PROFILE_ID).unwrap();
+    profile.reasoning.send_back = true;
+    assert!(reasoning_sent(ToolLane::ChatCompletions, Some(&profile)));
+    assert!(!reasoning_sent(ToolLane::Responses, Some(&profile)));
+    assert!(!reasoning_sent(ToolLane::ChatCompletions, None));
+    profile.reasoning.send_back = false;
+    assert!(!reasoning_sent(ToolLane::ChatCompletions, Some(&profile)));
 }

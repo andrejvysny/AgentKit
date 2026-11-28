@@ -48,12 +48,25 @@ struct Billed {
     cached: u64,
 }
 
-/// Cache simulation underneath; the first request of a turn (last message is
-/// the user's) asks for `read_file`, the next one answers.
+/// Cache simulation underneath; a turn asks for `read_file` `rounds` times
+/// (once by default), then answers.
 struct ToolHeavy {
     cache: CacheSimulatingProvider,
     requests: Arc<Mutex<Vec<ChatRequest>>>,
     billed: Arc<Mutex<Vec<Billed>>>,
+    rounds: Arc<AtomicUsize>,
+    /// Each tool round's completion carries this reasoning.
+    reasoning: Option<String>,
+}
+
+/// Tool results since the turn's user message.
+fn rounds_done(messages: &[ChatMessage]) -> usize {
+    messages
+        .iter()
+        .rev()
+        .take_while(|message| message.role != "user")
+        .filter(|message| message.role == "tool")
+        .count()
 }
 
 #[async_trait]
@@ -62,13 +75,16 @@ impl ChatProvider for ToolHeavy {
         "test"
     }
     fn stream_chat(&self, input: ChatRequest, cancel: CancellationToken) -> ProviderStream {
-        let ask = !input.tools.is_empty()
-            && input
-                .messages
-                .last()
-                .is_some_and(|message| message.role == "user");
+        let done = rounds_done(&input.messages);
+        let ask = !input.tools.is_empty() && done < self.rounds.load(Ordering::SeqCst);
+        // Later rounds of one turn need ids of their own.
+        let call_id = match done {
+            0 => "call".to_owned(),
+            n => format!("call-{n}"),
+        };
         self.requests.lock().unwrap().push(input.clone());
         let billed = self.billed.clone();
+        let reasoning = self.reasoning.clone().filter(|_| ask);
         Box::pin(
             self.cache
                 .stream_chat(input, cancel)
@@ -80,15 +96,18 @@ impl ChatProvider for ToolHeavy {
                         });
                         Ok(ProviderEvent::Usage(usage))
                     }
-                    ProviderEvent::Completed { .. } if ask => Ok(ProviderEvent::Completed {
-                        content: String::new(),
-                        finish_reason: "tool_calls".into(),
-                        tool_calls: vec![agentkit_core::ToolCall {
-                            id: "call".into(),
-                            name: "read_file".into(),
-                            arguments_json: "{\"path\":\"a.txt\"}".into(),
-                        }],
-                    }),
+                    ProviderEvent::Completed { .. } if ask => Ok(with_reasoning(
+                        ProviderEvent::Completed {
+                            content: String::new(),
+                            finish_reason: "tool_calls".into(),
+                            tool_calls: vec![agentkit_core::ToolCall {
+                                id: call_id.clone(),
+                                name: "read_file".into(),
+                                arguments_json: "{\"path\":\"a.txt\"}".into(),
+                            }],
+                        },
+                        reasoning.as_deref(),
+                    )),
                     ProviderEvent::Completed { .. } => Ok(ProviderEvent::Completed {
                         content: "done".into(),
                         finish_reason: "stop".into(),
@@ -97,6 +116,32 @@ impl ChatProvider for ToolHeavy {
                     other => Ok(other),
                 }),
         )
+    }
+}
+
+/// The completion as the `run.message.completed` event a reasoning model
+/// streams, which is where the run loop takes `reasoningContent` from.
+fn with_reasoning(event: ProviderEvent, reasoning: Option<&str>) -> ProviderEvent {
+    let (
+        Some(reasoning),
+        ProviderEvent::Completed {
+            content,
+            tool_calls,
+            finish_reason,
+        },
+    ) = (reasoning, &event)
+    else {
+        return event;
+    };
+    ProviderEvent::Event {
+        kind: "run.message.completed".into(),
+        data: json!({
+            "content": content,
+            "toolCallCount": tool_calls.len(),
+            "toolCalls": tool_calls,
+            "finishReason": finish_reason,
+            "reasoningContent": reasoning,
+        }),
     }
 }
 
@@ -145,6 +190,9 @@ struct Setup {
     quote_foreign_handle: bool,
     /// The output store refuses every write.
     refuse_writes: bool,
+    /// Tool rounds carry reasoning, and the session's frozen model profile
+    /// sends it back.
+    reasoning: bool,
 }
 
 #[async_trait]
@@ -199,6 +247,8 @@ struct Session {
     requests: Arc<Mutex<Vec<ChatRequest>>>,
     billed: Arc<Mutex<Vec<Billed>>>,
     outputs: Arc<InMemoryOutputStore>,
+    /// Tool rounds the next turns ask for.
+    rounds: Arc<AtomicUsize>,
 }
 
 async fn session(context: Value) -> Session {
@@ -208,6 +258,7 @@ async fn session(context: Value) -> Session {
 async fn session_with(context: Value, setup: Setup) -> Session {
     let requests = Arc::new(Mutex::new(vec![]));
     let billed = Arc::new(Mutex::new(vec![]));
+    let rounds = Arc::new(AtomicUsize::new(1));
     let outputs = Arc::new(InMemoryOutputStore::new(ManualClock::new(
         1_760_000_000_000,
     )));
@@ -256,6 +307,10 @@ async fn session_with(context: Value, setup: Setup) -> Session {
         ),
         requests: requests.clone(),
         billed: billed.clone(),
+        rounds: rounds.clone(),
+        reasoning: setup
+            .reasoning
+            .then(|| format!("THINK {}", "r".repeat(400))),
     };
     let executor: Arc<dyn TaskExecutor<SqliteStore>> = Arc::new(
         AgentExecutor::new(Arc::new(provider), Arc::new(ToolRegistry::new())).with_options(
@@ -288,25 +343,38 @@ async fn session_with(context: Value, setup: Setup) -> Session {
     ));
     host.set_session_flush_planner(Arc::new(service.clone()))
         .await;
-    service
-        .create_session(&CreateSessionInput {
-            session_id: Some("s1".into()),
-            title: None,
-            profile_id: "coding".into(),
-            profile_digest: None,
-            reasoning_effort: None,
-            content_selection: None,
-            provider_id: None,
-            model: Some("model".into()),
-            workspace: None,
-            context: Some(context),
-            skills: None,
-            turn_kind: None,
-            execution_mode: None,
-            metadata: None,
-        })
-        .await
-        .unwrap();
+    let input = CreateSessionInput {
+        session_id: Some("s1".into()),
+        title: None,
+        profile_id: "coding".into(),
+        profile_digest: None,
+        reasoning_effort: None,
+        content_selection: None,
+        provider_id: None,
+        model: Some("model".into()),
+        workspace: None,
+        context: Some(context),
+        skills: None,
+        turn_kind: None,
+        execution_mode: None,
+        metadata: None,
+    };
+    if setup.reasoning {
+        // The frozen profile is host-owned metadata only the host path seeds.
+        let mut profile =
+            agentkit_core::builtin_profile(agentkit_core::GENERIC_PROFILE_ID).unwrap();
+        profile.reasoning.send_back = true;
+        let input = CreateSessionInput {
+            metadata: Some(with_model_profile(&json!({}), &profile)),
+            ..input
+        };
+        service
+            .create_session_with_host_metadata(&input)
+            .await
+            .unwrap();
+    } else {
+        service.create_session(&input).await.unwrap();
+    }
     Session {
         store,
         host,
@@ -314,6 +382,7 @@ async fn session_with(context: Value, setup: Setup) -> Session {
         requests,
         billed,
         outputs,
+        rounds,
     }
 }
 
@@ -611,4 +680,142 @@ async fn the_legacy_elision_opt_out_turns_masking_off() {
         s.turn(format!("question {turn}")).await;
     }
     assert!(s.store.list_context_masks("s1").await.unwrap().is_empty());
+}
+
+/// Tool rounds of the long turn: one request each plus the answer stays
+/// inside the chat's request limit of 24.
+const LONG_ROUNDS: usize = 22;
+
+fn is_masked_result(message: &ChatMessage) -> bool {
+    message.role == "tool"
+        && message
+            .content
+            .as_str()
+            .is_some_and(|text| text.starts_with("[result masked to save context · "))
+}
+
+impl Session {
+    /// One autonomous turn of `LONG_ROUNDS` tool rounds, then a short turn,
+    /// whose assembly is where a batch may run: both turns are inside the
+    /// last three, so only the token tail can make a result maskable.
+    async fn long_then_short(&self) -> String {
+        self.rounds.store(LONG_ROUNDS, Ordering::SeqCst);
+        self.turn("work through the build".into()).await;
+        self.rounds.store(1, Ordering::SeqCst);
+        self.turn("next".into()).await
+    }
+
+    fn request(&self, at: usize) -> ChatRequest {
+        self.requests.lock().unwrap()[at].clone()
+    }
+}
+
+#[tokio::test]
+async fn one_long_turn_is_masked_outside_the_recent_tail() {
+    let s = session(json!({"windowTokens":37000,"reserveTokens":4000})).await;
+    let short = s.long_then_short().await;
+    let masks = s.store.list_context_masks("s1").await.unwrap();
+    assert_eq!(masks.len(), 1, "one batch over the long turn");
+    let breaks = s.cache_breaks(&short).await;
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert_eq!(breaks[0]["reason"], "mask");
+    assert!(
+        breaks[0]["tokens_after"].as_u64() <= breaks[0]["tokens_before"].as_u64(),
+        "{breaks:?}"
+    );
+    // The short turn's first request: the long turn's oldest results are
+    // masked, its newest ones (the default 20_000-token tail) and its last
+    // batch are whole, and every call still has its result.
+    let view = s.request(LONG_ROUNDS + 1).messages;
+    let results: Vec<&ChatMessage> = view.iter().filter(|m| m.role == "tool").collect();
+    assert_eq!(results.len(), LONG_ROUNDS);
+    let masked = results.iter().filter(|m| is_masked_result(m)).count();
+    assert!(masked > 0 && masked < LONG_ROUNDS / 2, "masked {masked}");
+    assert!(results[..masked].iter().all(|m| is_masked_result(m)));
+    assert!(results[masked..].iter().all(|m| !is_masked_result(m)));
+    for call in view.iter().flat_map(|m| m.tool_calls.iter()) {
+        assert!(
+            results
+                .iter()
+                .any(|m| m.tool_call_id.as_deref() == Some(&call.id)),
+            "call {} lost its result",
+            call.id
+        );
+    }
+    assert!(
+        s.store
+            .list_context_summaries("s1")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // Re-assembly re-applies the stored batch: the next turn extends the
+    // previous request byte for byte and runs no second batch.
+    let sent = s.requests.lock().unwrap().len();
+    let last_of_short = s.request(sent - 1);
+    let third = s.turn("again".into()).await;
+    assert!(s.cache_breaks(&third).await.is_empty());
+    assert_eq!(s.store.list_context_masks("s1").await.unwrap().len(), 1);
+    let first_of_third = s.request(LONG_ROUNDS + 3);
+    assert!(is_prefix(&last_of_short.messages, &first_of_third.messages));
+}
+
+#[tokio::test]
+async fn one_long_turn_under_the_trigger_is_not_masked() {
+    let s = session(json!({"windowTokens":200000,"reserveTokens":4000})).await;
+    let short = s.long_then_short().await;
+    assert!(s.cache_breaks(&short).await.is_empty());
+    assert!(s.store.list_context_masks("s1").await.unwrap().is_empty());
+    let (long_last, short_first) = (s.request(LONG_ROUNDS), s.request(LONG_ROUNDS + 1));
+    assert!(is_prefix(&long_last.messages, &short_first.messages));
+    assert!(!short_first.messages.iter().any(is_masked_result));
+}
+
+fn has_reasoning(message: &ChatMessage) -> bool {
+    message
+        .metadata
+        .as_ref()
+        .is_some_and(|metadata| metadata.contains_key(agentkit_core::REASONING_METADATA_KEY))
+}
+
+#[tokio::test]
+async fn a_send_back_profile_drops_old_reasoning_in_the_same_batch() {
+    let setup = Setup {
+        reasoning: true,
+        ..Setup::default()
+    };
+    let s = session_with(json!({"windowTokens":37000,"reserveTokens":4000}), setup).await;
+    let short = s.long_then_short().await;
+    let masks = s.store.list_context_masks("s1").await.unwrap();
+    assert_eq!(masks.len(), 1, "one batch over the long turn");
+    let dropped = masks[0]["reasoning"].as_array().map_or(0, Vec::len);
+    let breaks = s.cache_breaks(&short).await;
+    assert_eq!(breaks.len(), 1, "{breaks:?}");
+    assert_eq!(breaks[0]["reason"], "mask");
+    assert_eq!(breaks[0]["reasoning_dropped"], dropped);
+    // The short turn's first request: the oldest calls lost their reasoning,
+    // the newest ones and the last batch kept it.
+    let view = s.request(LONG_ROUNDS + 1).messages;
+    let calls: Vec<&ChatMessage> = view
+        .iter()
+        .filter(|m| m.role == "assistant" && !m.tool_calls.is_empty())
+        .collect();
+    assert_eq!(calls.len(), LONG_ROUNDS);
+    assert!(dropped > 0 && dropped < LONG_ROUNDS, "dropped {dropped}");
+    assert!(calls[..dropped].iter().all(|m| !has_reasoning(m)));
+    assert!(calls[dropped..].iter().all(|m| has_reasoning(m)));
+    // Reasoning went first, so fewer results were masked than without it.
+    let masked = view.iter().filter(|m| is_masked_result(m)).count();
+    assert!(masked <= dropped, "masked {masked}, dropped {dropped}");
+    // Re-assembly re-applies the stored batch: no second batch, and the next
+    // turn extends the previous request byte for byte.
+    let sent = s.requests.lock().unwrap().len();
+    let last_of_short = s.request(sent - 1);
+    let third = s.turn("again".into()).await;
+    assert!(s.cache_breaks(&third).await.is_empty());
+    assert_eq!(s.store.list_context_masks("s1").await.unwrap().len(), 1);
+    assert!(is_prefix(
+        &last_of_short.messages,
+        &s.request(LONG_ROUNDS + 3).messages
+    ));
 }

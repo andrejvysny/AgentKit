@@ -188,6 +188,7 @@ pub(super) async fn emit_break(
             "tokens_before": compaction.tokens.0,
             "tokens_after": compaction.tokens.1,
             "masked": masked.results_masked + masked.images_masked,
+            "reasoning_dropped": masked.reasoning_dropped,
             "rules_refrozen": compaction.adopted.rules,
             "memory_refrozen": compaction.adopted.memory,
             "checkpoint_reset": compaction.checkpoint_reset,
@@ -203,6 +204,7 @@ pub(super) async fn emit_break(
             "tokens_after": masked.tokens.1,
             "results_masked": masked.results_masked,
             "images_masked": masked.images_masked,
+            "reasoning_dropped": masked.reasoning_dropped,
         }))
     } else if owed && !masked.reported_break && !announced_by_task(context, &epoch).await? {
         let reason = if announced["summary"] != epoch["summary"] {
