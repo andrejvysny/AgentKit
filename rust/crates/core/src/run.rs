@@ -1106,11 +1106,17 @@ impl State {
             // synthesized "missing result" failure (the crash-residue rule).
             // The moment this run produces the real result, the fabricated
             // failure is superseded: the model must not see both.
+            let (initial, mut at, mut seeded) = (self.initial_length, 0, 0);
             self.messages.retain(|message| {
-                !(message.role == "tool"
+                let stand_in = message.role == "tool"
                     && message.tool_call_id.as_deref() == Some(call.id.as_str())
-                    && message.is_synthetic_missing())
+                    && message.is_synthetic_missing();
+                seeded += usize::from(stand_in && at < initial);
+                at += 1;
+                !stand_in
             });
+            // What the run appends still starts after the seeded history.
+            self.initial_length -= seeded;
             // Repair budget (TU-11): the call is classified before the model
             // reads the result, so the stop line can ride on the result itself.
             let verdict = self.tool_records.judge(&crate::tool_record::Judged {

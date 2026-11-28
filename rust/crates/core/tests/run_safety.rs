@@ -445,3 +445,61 @@ async fn stream_ending_without_completion_is_incomplete_even_without_a_budget() 
                 .contains("incomplete_stream")
     }));
 }
+/// Answers every request with "done" and keeps what it was sent.
+struct Answers(std::sync::Mutex<Vec<ChatRequest>>);
+#[async_trait]
+impl ChatProvider for Answers {
+    fn id(&self) -> &str {
+        "answers"
+    }
+    fn stream_chat(&self, input: ChatRequest, _: CancellationToken) -> ProviderStream {
+        self.0.lock().unwrap().push(input);
+        Box::pin(futures_util::stream::iter(vec![Ok(
+            ProviderEvent::Completed {
+                content: "done".into(),
+                tool_calls: vec![],
+                finish_reason: "stop".into(),
+            },
+        )]))
+    }
+}
+/// The seeded history answers the parked call with a stand-in; the resumed
+/// run replaces it with the real result, which is the run's own message.
+#[tokio::test]
+async fn a_resumed_call_appends_its_real_result_in_place_of_the_stand_in() {
+    let call = ToolCall {
+        id: "call0".into(),
+        name: "write".into(),
+        arguments_json: "{}".into(),
+    };
+    let mut parked = ChatMessage::text("assistant", "");
+    parked.tool_calls = vec![call.clone()];
+    let missing = json!({"ok":false,"status":"error","summary":"missing","warnings":[],
+        "truncated":false,"data":{"errorCode":TOOL_RESULT_MISSING_CODE,"errorMessage":"missing"}});
+    let mut stand_in = ChatMessage::text("tool", &missing.to_string());
+    stand_in.tool_call_id = Some(call.id.clone());
+    assert!(stand_in.is_synthetic_missing());
+    let mut options = RunOptions {
+        resume_calls: vec![call],
+        ..Default::default()
+    };
+    options.request.messages = vec![ChatMessage::text("user", "go"), parked, stand_in];
+    let provider = Arc::new(Answers(Default::default()));
+    let count = Arc::new(AtomicUsize::new(0));
+    let handle = run_chat(options, provider.clone(), registry(count.clone(), false));
+    let _: Vec<_> = handle.events.collect().await;
+    let result = handle.result.await.unwrap();
+    assert_eq!(result.terminal, Terminal::Completed);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    let appended = &result.appended_messages;
+    assert_eq!(appended.len(), 2, "{appended:?}");
+    assert_eq!(appended[0].tool_call_id.as_deref(), Some("call0"));
+    assert!(!appended[0].is_synthetic_missing(), "{:?}", appended[0]);
+    assert_eq!(appended[1].content, json!("done"));
+    // The model saw the real result once, right after the call.
+    let requests = provider.0.lock().unwrap();
+    let sent = &requests[0].messages;
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[2].tool_call_id.as_deref(), Some("call0"));
+    assert!(!sent[2].is_synthetic_missing());
+}

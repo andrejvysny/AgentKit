@@ -38,6 +38,8 @@ enum Step {
     Reply(&'static str),
     /// One call to this tool.
     Call(&'static str),
+    /// An empty reply cut at the output limit (`length`).
+    Cut,
 }
 
 /// Calls `forget` once, then answers request n + 1 with `script[n - 1]`,
@@ -68,6 +70,7 @@ impl ChatProvider for Scripted {
         };
         let (content, calls) = match step {
             Step::Reply(text) => (text, vec![]),
+            Step::Cut => ("", vec![]),
             Step::Call(name) => (
                 "",
                 vec![agentkit_core::ToolCall {
@@ -79,10 +82,10 @@ impl ChatProvider for Scripted {
         };
         Box::pin(futures::stream::iter(vec![Ok(ProviderEvent::Completed {
             content: content.into(),
-            finish_reason: if calls.is_empty() {
-                "stop"
-            } else {
-                "tool_calls"
+            finish_reason: match step {
+                Step::Cut => "length",
+                _ if calls.is_empty() => "stop",
+                _ => "tool_calls",
             }
             .into(),
             tool_calls: calls,
@@ -494,6 +497,46 @@ async fn an_empty_reply_after_a_resumed_call_is_nudged_with_tools() {
     let requests = f.requests.lock().unwrap();
     assert_eq!(requests.len(), 3, "park, resumed reply, nudge");
     assert!(!requests[2].tools.is_empty(), "the nudge keeps its tools");
+    // The nudge shows the approved call's real result, once: not the
+    // stand-in the resumed history was seeded with.
+    let results: Vec<&ChatMessage> = requests[2]
+        .messages
+        .iter()
+        .filter(|message| {
+            message.role == "tool" && message.tool_call_id.as_deref() == Some("call-1")
+        })
+        .collect();
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert!(
+        !results[0].is_synthetic_missing(),
+        "{:?}",
+        results[0].content
+    );
+}
+
+/// The resumed reply is cut at the output limit: the rescue pass shows the
+/// approved call's real result once, directly after the call.
+#[tokio::test]
+async fn a_rescue_after_a_resumed_call_shows_its_real_result_once() {
+    let f = parked_with(vec![Step::Cut], None).await;
+    f.approve_and_resume().await;
+    assert_eq!(f.hits.load(Ordering::SeqCst), 1);
+    let boundaries = f.warnings("retry_pass").await;
+    assert_eq!(boundaries.len(), 1, "{boundaries:?}");
+    assert_eq!(boundaries[0]["reason"], "length_rescue");
+    let requests = f.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3, "park, cut reply, rescue");
+    let messages = &requests[2].messages;
+    let results: Vec<usize> = (0..messages.len())
+        .filter(|at| {
+            messages[*at].role == "tool" && messages[*at].tool_call_id.as_deref() == Some("call-1")
+        })
+        .collect();
+    assert_eq!(results.len(), 1, "{messages:?}");
+    let result = &messages[results[0]];
+    assert!(!result.is_synthetic_missing(), "{:?}", result.content);
+    let call = &messages[results[0] - 1];
+    assert_eq!(call.tool_calls[0].id, "call-1", "{messages:?}");
 }
 
 /// The nudge pass makes a call of its own and answers: the approved call

@@ -1,5 +1,25 @@
 use super::super::hooks::message_text;
 use agentkit_core::ChatMessage;
+use std::collections::HashSet;
+
+/// Drops the stand-ins a run superseded, as the core loop drops them from its
+/// own view: a seeded `tool_result_missing` stand-in goes the moment the run
+/// produces that call's result, which lands among the appended messages.
+/// Without this a transcript shows the call twice, once as a failure.
+pub(super) fn drop_superseded(messages: &mut Vec<ChatMessage>, appended: &[ChatMessage]) {
+    let answered: HashSet<&str> = appended
+        .iter()
+        .filter(|message| message.role == "tool" && !message.is_synthetic_missing())
+        .filter_map(|message| message.tool_call_id.as_deref())
+        .collect();
+    messages.retain(|message| {
+        !(message.is_synthetic_missing()
+            && message
+                .tool_call_id
+                .as_deref()
+                .is_some_and(|id| answered.contains(id)))
+    });
+}
 
 pub(super) fn filter_tools(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
     messages

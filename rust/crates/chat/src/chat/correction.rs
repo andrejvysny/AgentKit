@@ -363,7 +363,14 @@ impl ChatSession {
             self.base.request.continuation_required = true;
         }
         let final_empty = reply_is_empty(&result.appended_messages);
+        // The pass's transcript is the core loop's own last view: a resumed
+        // call's stand-in gave way to its real result.
         let mut transcript = messages;
+        drop_superseded(&mut transcript, &result.appended_messages);
+        if !self.base.resume_calls.is_empty() {
+            // Every later pass extends this view and finds its turn in it.
+            drop_superseded(&mut self.base.request.messages, &result.appended_messages);
+        }
         transcript.extend(result.appended_messages);
         Ok(Pass {
             terminal: result.terminal,
