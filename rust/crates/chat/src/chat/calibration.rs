@@ -126,14 +126,12 @@ impl Tracker {
                 json!({"rho": next, "samples": samples + 1});
         })
         .await;
-        if let Err(error) = stored {
+        if stored.is_err() {
             let held = *self.rho.lock().unwrap_or_else(|e| e.into_inner());
             next = next_rho(held, actual, estimated);
-            // A hint, never a failure of the turn: say it was not kept. A
-            // lost warning has nowhere further to go.
-            let warning = json!({"code": "calibration_not_stored",
-                "message": format!("The token estimate calibration was not stored: {error}.")});
-            self.context.emit("run.warning", warning).await.ok();
+            // A hint, never a failure of the turn. No event says so: this
+            // runs inside a pass, where the run loop numbers the events, and
+            // one written past it would make the loop's next event fail.
         }
         *self.rho.lock().unwrap_or_else(|e| e.into_inner()) = next;
     }
