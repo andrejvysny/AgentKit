@@ -1,5 +1,7 @@
+use super::reads::{MAX_LIVE_READS, ReadIndex};
 use super::*;
 use agentkit_core::ToolCall;
+use agentkit_store::MessageRecord;
 
 fn plain(id: &str, role: &str, text: &str) -> Entry {
     (ChatMessage::text(role, text), Some(id.into()))
