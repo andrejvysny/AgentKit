@@ -227,7 +227,7 @@ pub fn code_search_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
             async move {
                 let input = as_record(&raw)?;
                 let pattern = req_string(input, "pattern", limits.search_max_pattern_chars)?;
-                let path = opt_string(input, "path", 4096)?.unwrap_or_else(|| ".".to_owned());
+                let path = opt_root_dir(input, "path", 4096)?.unwrap_or_else(|| ".".to_owned());
                 let root = env.root().await?;
                 let target = confine(
                     &root,
@@ -313,7 +313,7 @@ pub fn repo_map_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
             let env = Arc::clone(&env);
             async move {
                 let input = as_record(&raw)?;
-                let path = opt_string(input, "path", 4096)?.unwrap_or_else(|| ".".to_owned());
+                let path = opt_root_dir(input, "path", 4096)?.unwrap_or_else(|| ".".to_owned());
                 let depth = opt_int(input, "depth", 1, env.limits.repo_map_max_depth as i64)?
                     .unwrap_or(env.limits.repo_map_default_depth as i64);
                 let root = env.root().await?;
@@ -472,6 +472,25 @@ mod tests {
             let result = run(&tool, json!({ "pattern": "**/*.ts", "path": path })).await;
             assert!(result.ok, "{path:?}: {}", text(&result));
             assert_eq!(text(&result), "src/a.ts");
+        }
+    }
+
+    #[tokio::test]
+    async fn code_search_and_repo_map_read_a_blank_path_as_the_workspace_root() {
+        let h = TempRoot::new("searchblank").await;
+        h.put("src/a.ts", "needle\n").await;
+        let env = env_for(&h.root);
+        for path in ["", "  "] {
+            let found = run(
+                &code_search_tool(&env),
+                json!({ "pattern": "needle", "path": path }),
+            )
+            .await;
+            assert!(found.ok, "{path:?}: {}", text(&found));
+            assert!(text(&found).contains("src/a.ts"), "{}", text(&found));
+            let map = run(&repo_map_tool(&env), json!({ "path": path })).await;
+            assert!(map.ok, "{path:?}: {}", text(&map));
+            assert!(text(&map).contains("src"), "{}", text(&map));
         }
     }
 
