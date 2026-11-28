@@ -25,6 +25,21 @@ impl ChatSession {
                 .max_tool_iterations
                 .saturating_sub(pass.iterations)
                 >= 1
+            && self.rescue_affordable()
+    }
+
+    /// The rescue spends a `retries` slot (its boundary) and at least one
+    /// provider request. A turn whose budget has no room for both ends as it
+    /// would without the rescue, not with `execution_budget_exhausted`.
+    fn rescue_affordable(&self) -> bool {
+        let Some(budget) = &self.base.request.budget else {
+            return true;
+        };
+        let used = budget.snapshot();
+        let room = |limit: Option<u64>, used: u64| limit.is_none_or(|limit| used < limit);
+        budget.check().is_ok()
+            && room(budget.limits.retries, used.retries)
+            && room(budget.limits.provider_requests, used.provider_requests)
     }
 
     pub(super) async fn length_rescue(&mut self, pass: Pass, passes: u32) -> ChatResult<Pass> {

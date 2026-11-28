@@ -397,3 +397,27 @@ async fn a_low_effort_is_kept() {
     let minimal = Some(ReasoningEffort::Minimal);
     assert_eq!(turn.request(1).reasoning_effort, minimal);
 }
+
+#[tokio::test]
+async fn no_rescue_when_the_budget_cannot_pay_for_it() {
+    let no_retry = agentkit_core::BudgetLimits {
+        retries: Some(0),
+        ..Default::default()
+    };
+    let no_request = agentkit_core::BudgetLimits {
+        provider_requests: Some(2),
+        ..Default::default()
+    };
+    for limits in [no_retry, no_request] {
+        let options = AgentExecutorOptions {
+            execution_budgets: limits,
+            ..Default::default()
+        };
+        let turn = Turn::run_with(vec![Call("echo"), Text("", "length")], options, true).await;
+        // As before the rescue existed: completed, with the empty notice.
+        assert_eq!(turn.status().await, TaskStatus::Completed);
+        assert_eq!(turn.requests(), 2);
+        assert!(turn.reasons().await.is_empty());
+        assert_eq!(turn.warnings("empty_response").await.len(), 1);
+    }
+}
