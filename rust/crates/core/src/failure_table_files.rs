@@ -38,7 +38,7 @@ pub(crate) static FILES: &[Spec] = &[
         C::GuardRefused,
         false,
         "That path is outside the workspace.",
-        "Use a path inside the workspace.",
+        "File tools reach only the workspace: use a path inside it. For a file elsewhere, such as under /tmp or /etc, run a shell command instead if a shell tool is offered.",
     ),
     s(
         "path_sensitive",
