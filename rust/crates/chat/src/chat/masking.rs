@@ -31,7 +31,10 @@ pub(super) use reads::{live_reads, read_index};
 use records::{apply_record, apply_records, index_of, reasoning_text, source_hash};
 pub(super) use records::{drop_reasoning, strip_unsent_reasoning};
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 mod reads;
 mod records;
@@ -146,6 +149,20 @@ pub(super) struct Input<'a> {
     /// Between the model requests of a pass the run loop owns the event
     /// sequence: events wait here for the request stream instead.
     pub deferred: Option<&'a Deferred>,
+    /// Between the model requests of a pass: the only messages (by id) a
+    /// batch may change, those whose change the request overlay can place.
+    /// `None` at assembly, where every candidate is open.
+    pub placeable: Option<&'a HashSet<String>>,
+}
+
+/// What a batch may pick from, besides the turn rules.
+#[derive(Clone, Copy)]
+struct Reach<'a> {
+    /// An output store keeps a masked result readable (INV-6).
+    with_store: bool,
+    reasoning_sent: bool,
+    /// See [`Input::placeable`].
+    placeable: Option<&'a HashSet<String>>,
 }
 
 /// Events held back as `(type, data)`, in order.
@@ -308,6 +325,26 @@ fn last_batch(entries: &[Entry]) -> Option<usize> {
         .rposition(|(message, _)| message.role == "assistant" && !message.tool_calls.is_empty())
 }
 
+/// The results of the last assistant message with tool calls. The model has
+/// not acted on them yet, so they stay whole by every rule: a boundary the
+/// kept turns set past them (steers and nudges open turns too) included.
+fn open_results(entries: &[Entry]) -> Vec<usize> {
+    let Some(at) = last_batch(entries) else {
+        return vec![];
+    };
+    let calls = &entries[at].0.tool_calls;
+    (at + 1..entries.len())
+        .filter(|&index| {
+            let message = &entries[index].0;
+            message.role == "tool"
+                && message
+                    .tool_call_id
+                    .as_deref()
+                    .is_some_and(|id| calls.iter().any(|call| call.id == id))
+        })
+        .collect()
+}
+
 /// Assistant messages before the tool boundary whose replayed reasoning may
 /// go. The boundary keeps the last call batch only while it is inside the
 /// kept turns, so it is excluded here by name: the reasoning that led to the
@@ -465,14 +502,16 @@ fn candidates(
     let tool_boundary = tool_boundary(entries, settings);
     let image_boundary = turn_boundary(entries, settings.image_max_age_turns);
     let names = call_names(entries);
+    let open = open_results(entries);
     let mut found = vec![];
     for (index, (message, id)) in entries.iter().enumerate().skip(floor) {
         let Some(id) = id.as_deref() else {
             continue;
         };
         if message.role == "tool" && with_store && index < tool_boundary {
-            // A synthetic result states an unresolved effect: it stays.
-            if id.contains("#missing:") || is_masked(&message.content) {
+            // A synthetic result states an unresolved effect, and the newest
+            // batch's results are not acted on yet: they stay.
+            if id.contains("#missing:") || is_masked(&message.content) || open.contains(&index) {
                 continue;
             }
             let Some(call_id) = message.tool_call_id.clone() else {
@@ -530,15 +569,25 @@ fn plan(
     floor: usize,
     settings: &MaskSettings,
     budget: u64,
-    with_store: bool,
-    reasoning_sent: bool,
+    reach: Reach<'_>,
 ) -> Plan {
-    let mut found = if reasoning_sent {
+    let mut found = if reach.reasoning_sent {
         reasoning_candidates(entries, floor, settings)
     } else {
         vec![]
     };
-    found.extend(candidates(entries, floor, settings, with_store));
+    found.extend(candidates(entries, floor, settings, reach.with_store));
+    if let Some(placeable) = reach.placeable {
+        // The overlay lays tool results and reasoning over a request; images
+        // wait for an assembly.
+        found.retain(|candidate| {
+            !matches!(candidate.kind, Kind::Images { .. })
+                && entries[candidate.index]
+                    .1
+                    .as_ref()
+                    .is_some_and(|id| placeable.contains(id))
+        });
+    }
     let potential: u64 = found.iter().map(|candidate| candidate.saved).sum();
     if potential < scaled(budget, settings.min_gain_ratio) {
         return Plan {
@@ -666,15 +715,12 @@ async fn batch(
         return Ok(Outcome::default());
     }
     let floor = summary_floor(entries, &summaries);
-    let plan = plan(
-        entries,
-        before,
-        floor,
-        &input.settings,
-        budget,
-        input.store.is_some(),
-        input.reasoning_sent,
-    );
+    let reach = Reach {
+        with_store: input.store.is_some(),
+        reasoning_sent: input.reasoning_sent,
+        placeable: input.placeable,
+    };
+    let plan = plan(entries, before, floor, &input.settings, budget, reach);
     if plan.compact {
         return Ok(Outcome {
             compact: true,

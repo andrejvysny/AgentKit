@@ -607,6 +607,19 @@ impl DurableEvents {
         if event["type"] == "run.input.applied" {
             return self.persist_steered(&event).await;
         }
+        if event["type"] == "context.cache_break"
+            && event["data"]["epoch"].is_object()
+            && messages.is_empty()
+        {
+            // An in-pass break: its epoch is announced with the event. One
+            // that carries messages takes the common path, which writes
+            // them; its epoch is then announced by the next attempt.
+            return super::rewrite::persist_announced(&self.context, &self.chat_id, event)
+                .await
+                .map_err(|_| {
+                    CoreError::new("event_persistence_failed", "event persistence failed")
+                });
+        }
         if event["type"] == "run.tool.record"
             && let Some(hook) = &self.turn_context
             && let Ok(record) = serde_json::from_value(event["data"].clone())

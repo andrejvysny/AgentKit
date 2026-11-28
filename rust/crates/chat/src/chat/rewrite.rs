@@ -6,7 +6,9 @@
 //! moment: the project rules (S3) and the core memory block (S4).
 
 use super::{history::ContinuationSession, masking, session_meta};
-use crate::{AgentExecutorOptions, ChatResult, ExecutionContext, refreeze_project_rules};
+use crate::{
+    AgentExecutorOptions, ChatError, ChatResult, ExecutionContext, refreeze_project_rules,
+};
 use agentkit_kernel::sha256_hex;
 use serde_json::{Value, json};
 
@@ -183,17 +185,48 @@ pub(super) async fn emit_break(
 
 /// The cache break of a batch run between the model requests of a pass. The
 /// run loop owns the event sequence then, so the event goes out through the
-/// request stream; the epoch is recorded here, as nothing later in the pass
-/// would record it.
+/// request stream, and its epoch counts as announced only once the event is
+/// durable: the run's event sink records it in the transaction that appends
+/// the event ([`persist_announced`]). A request that dies before leaves the
+/// epoch owed, and the next attempt announces it as recovered.
 pub(super) async fn in_pass_break(
     context: &ExecutionContext,
     chat_id: &str,
     generation: &Generation,
     masked: &masking::Outcome,
 ) -> ChatResult<Option<Value>> {
-    let (data, owed) = break_data(context, chat_id, generation, masked, None).await?;
-    announce(context, chat_id, owed).await?;
+    let (data, _) = break_data(context, chat_id, generation, masked, None).await?;
     Ok(data)
+}
+
+/// Appends a `context.cache_break` that carries an epoch and records that
+/// epoch as announced, in one fenced transaction: the event and the mark
+/// exist together or not at all.
+pub(super) async fn persist_announced(
+    context: &ExecutionContext,
+    chat_id: &str,
+    event: Value,
+) -> ChatResult<()> {
+    let epoch = event["data"]["epoch"].clone();
+    let now = context.runtime.now_ms();
+    let tx = context.store.begin_transaction().await?;
+    let view = tx.view();
+    view.append_events(context.fence.clone(), vec![event], now)
+        .await?;
+    let chat = view
+        .get_chat(chat_id)
+        .await?
+        .ok_or(ChatError::SessionDisappeared)?;
+    let mut metadata = chat.metadata;
+    if !metadata.is_object() {
+        metadata = Value::Object(Default::default());
+    }
+    metadata[EPOCH_KEY] = epoch;
+    view.update_chat(chat_id, None, Some(metadata), None, now)
+        .await?;
+    view.verify_fence(&context.fence, now).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The event data, if any is owed, and the epoch to record when it moved.

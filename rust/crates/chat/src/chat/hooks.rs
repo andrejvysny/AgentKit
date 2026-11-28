@@ -248,6 +248,10 @@ pub(crate) struct PreparedProvider {
     pub calibration: Option<Arc<super::calibration::Tracker>>,
     /// Session turns only: batched masking between the model requests of a pass.
     pub relief: Option<Arc<super::relief::Relief>>,
+    /// The request renders stored reasoning (`masking::reasoning_sent`).
+    /// Otherwise the reasoning the loop keeps on its messages is taken off
+    /// before anything measures the request: never sent, it is not counted.
+    pub reasoning_sent: bool,
 }
 #[async_trait]
 impl ChatProvider for PreparedProvider {
@@ -280,6 +284,12 @@ impl ChatProvider for PreparedProvider {
             authority: self.options.content_authority.clone(),
             previous: input.request_guard.take(),
         }));
+        if !self.reasoning_sent {
+            input
+                .messages
+                .iter_mut()
+                .for_each(super::masking::drop_reasoning);
+        }
         Box::pin(
             futures::stream::once(async move {
                 let (messages, warnings) = resolve_attachments(
@@ -305,8 +315,8 @@ impl ChatProvider for PreparedProvider {
                 let warnings = futures::stream::iter(warnings.into_iter().chain(relieved).map(Ok));
                 let admission = match admit(&provider, &mut input, &cancellation).await {
                     Ok(admission) => admission,
-                    // A batch run above is committed and its epoch recorded: its
-                    // break reaches the log even when this request goes no further.
+                    // A batch run above is committed: its break goes out ahead
+                    // of the error, and the sink records its epoch with it.
                     Err(error) => {
                         return Ok(warnings
                             .chain(futures::stream::once(async { Err(error) }))

@@ -42,16 +42,19 @@ struct Model {
     requests: Arc<Mutex<Vec<ChatRequest>>>,
     rounds: Arc<AtomicUsize>,
     reasoning: bool,
+    /// Characters of reasoning per call.
+    reasoning_chars: usize,
     block_after_batch: bool,
     blocked: Arc<AtomicBool>,
 }
 
-/// Tool results since the turn's user message.
+/// Tool results since the turn's user message. The attachments the loop
+/// lifts out of a result ride in a user message of parts: not a turn.
 fn rounds_done(messages: &[ChatMessage]) -> usize {
     messages
         .iter()
         .rev()
-        .take_while(|message| message.role != "user")
+        .take_while(|message| message.role != "user" || message.content.is_array())
         .filter(|message| message.role == "tool")
         .count()
 }
@@ -107,7 +110,8 @@ impl ChatProvider for Model {
                 kind: "run.message.completed".into(),
                 data: json!({
                     "content": content, "toolCallCount": calls.len(), "toolCalls": calls,
-                    "finishReason": finish, "reasoningContent": format!("THINK {}", "r".repeat(400)),
+                    "finishReason": finish,
+                    "reasoningContent": format!("THINK {}", "r".repeat(self.reasoning_chars)),
                 }),
             }
         } else {
@@ -121,10 +125,16 @@ impl ChatProvider for Model {
     }
 }
 
-/// About 5 KiB per call, numbered.
+/// About 5 KiB per call, numbered. With `attachments` the first three
+/// results carry `modelContent`; with `live` the first one carries the read
+/// details that make it a live read.
 struct ReadFile {
     definition: ToolDefinition,
     calls: AtomicUsize,
+    attachments: bool,
+    live: bool,
+    /// The live reads the tool was handed, per call.
+    seen_live: Arc<Mutex<Vec<usize>>>,
 }
 
 #[async_trait]
@@ -134,13 +144,23 @@ impl Tool for ReadFile {
     }
     async fn execute(&self, context: ToolContext, _: Value) -> Result<ToolResult, CoreError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        let live = context.metadata.get(agentkit_core::LIVE_READS_METADATA_KEY);
+        let live = live.and_then(Value::as_array).map_or(0, Vec::len);
+        self.seen_live.lock().unwrap().push(live);
         let body = format!(
             "RESULT-{n}\n{}",
             "the quick brown fox jumps over the lazy dog\n".repeat(110)
         );
+        let mut data = json!({"content": body});
+        if self.live && n == 0 {
+            data = json!({"content": body, "canonicalPath": "/w/a.txt", "sha256": "ab".repeat(32),
+                "offset": 1, "limit": null, "lines": 110, "complete": true});
+        }
+        let model_content = (self.attachments && n < 3)
+            .then(|| vec![json!({"type": "text", "text": format!("ATTACHED-{n}")})]);
         Ok(ToolResult {
             ok: true,
-            data: Some(json!({"content": body})),
+            data: Some(data),
             sources: vec![],
             warnings: vec![],
             truncated: false,
@@ -148,7 +168,7 @@ impl Tool for ReadFile {
             model_data: None,
             summary: None,
             status: None,
-            model_content: None,
+            model_content,
         })
     }
 }
@@ -171,6 +191,11 @@ impl ToolContributor for ReadContributor {
 #[derive(Default)]
 struct Setup {
     reasoning: bool,
+    /// Large reasoning on every call, from a model whose profile does not
+    /// send it back.
+    unsent_reasoning: bool,
+    attachments: bool,
+    live_reads: bool,
     block_after_batch: bool,
     usage: Option<Arc<dyn UsageAuthorizer>>,
 }
@@ -183,12 +208,14 @@ struct Session {
     outputs: Arc<InMemoryOutputStore>,
     rounds: Arc<AtomicUsize>,
     blocked: Arc<AtomicBool>,
+    seen_live: Arc<Mutex<Vec<usize>>>,
 }
 
 async fn session(context: &str, setup: Setup) -> Session {
     let requests = Arc::new(Mutex::new(vec![]));
     let rounds = Arc::new(AtomicUsize::new(1));
     let blocked = Arc::new(AtomicBool::new(false));
+    let seen_live = Arc::new(Mutex::new(vec![]));
     let outputs = Arc::new(InMemoryOutputStore::new(ManualClock::new(
         1_760_000_000_000,
     )));
@@ -200,11 +227,15 @@ async fn session(context: &str, setup: Setup) -> Session {
         }))
         .unwrap(),
         calls: AtomicUsize::new(0),
+        attachments: setup.attachments,
+        live: setup.live_reads,
+        seen_live: seen_live.clone(),
     });
     let model = Model {
         requests: requests.clone(),
         rounds: rounds.clone(),
-        reasoning: setup.reasoning,
+        reasoning: setup.reasoning || setup.unsent_reasoning,
+        reasoning_chars: if setup.unsent_reasoning { 4000 } else { 400 },
         block_after_batch: setup.block_after_batch,
         blocked: blocked.clone(),
     };
@@ -280,6 +311,7 @@ async fn session(context: &str, setup: Setup) -> Session {
         outputs,
         rounds,
         blocked,
+        seen_live,
     }
 }
 
@@ -613,4 +645,165 @@ async fn a_relieved_request_that_fails_still_reports_its_break() {
     let breaks = s.cache_breaks(&long).await;
     assert_eq!(breaks.len(), 1, "{breaks:?}");
     assert_eq!(breaks[0]["reason"], "mask");
+}
+
+/// Hangs on the first request whose estimate dropped, the one a batch
+/// relieved: past the batch's commit, before any of its events reach the run.
+#[derive(Default)]
+struct HangRelieved {
+    last: Mutex<u64>,
+    hung: AtomicBool,
+}
+
+#[async_trait]
+impl UsageAuthorizer for HangRelieved {
+    async fn authorize(&self, _: &str, usage: &Value) -> ChatResult<()> {
+        let estimate = usage["estimatedPromptTokens"].as_u64().unwrap();
+        let last = std::mem::replace(&mut *self.last.lock().unwrap(), estimate);
+        if estimate + 1_000 < last && !self.hung.swap(true, Ordering::SeqCst) {
+            futures::future::pending::<()>().await;
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_break_lost_with_its_request_is_recovered_once() {
+    let hanging = Arc::new(HangRelieved::default());
+    let setup = Setup {
+        usage: Some(hanging.clone()),
+        ..Setup::default()
+    };
+    let s = session(WINDOW, setup).await;
+    s.turn("warm up", 1).await;
+    s.rounds.store(LONG_ROUNDS, Ordering::SeqCst);
+    let long = s.send("work through the build").await;
+    let host = s.host.clone();
+    let running = tokio::spawn(async move { host.run_once().await });
+    let hung = hanging.clone();
+    tokio::time::timeout(Duration::from_secs(5), async move {
+        while !hung.hung.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("the relieved request reached the usage check");
+    running.abort();
+    let _ = running.await;
+    // The batch is committed; its break never reached the log.
+    assert_eq!(s.masks().await, 1);
+    assert!(s.cache_breaks(&long).await.is_empty());
+    s.store
+        .recover(now_ms() + 601_000, 10, 0, RecoveryMode::Manual)
+        .await
+        .unwrap();
+    s.service.resume("s1", &long).await.unwrap();
+    s.host.run_once().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !s.status(&long).await.is_terminal() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("the resumed turn settles");
+    assert_eq!(s.status(&long).await, TaskStatus::Completed);
+    // Attempt 2 announces the lost break once; every later batch has its own.
+    let breaks = s.cache_breaks(&long).await;
+    assert_eq!(breaks[0]["recovered"], true, "{breaks:?}");
+    assert_eq!(breaks[0]["reason"], "mask", "{breaks:?}");
+    assert!(breaks[1..].iter().all(|data| data["recovered"].is_null()));
+    assert_eq!(breaks.len(), s.masks().await, "{breaks:?}");
+}
+
+#[tokio::test]
+async fn a_later_turn_does_not_announce_a_delivered_in_pass_break_again() {
+    let s = session(WINDOW, Setup::default()).await;
+    s.turn("warm up", 1).await;
+    let long = s.turn("work through the build", LONG_ROUNDS).await;
+    assert!(!s.cache_breaks(&long).await.is_empty());
+    let next = s.turn("thanks", 0).await;
+    assert_eq!(s.cache_breaks(&next).await, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn reasoning_that_is_never_sent_neither_triggers_nor_overflows() {
+    let setup = Setup {
+        unsent_reasoning: true,
+        ..Setup::default()
+    };
+    let s = session(WINDOW, setup).await;
+    s.turn("warm up", 1).await;
+    let warm = s.requests().len();
+    let long = s.turn("work through the build", LONG_ROUNDS).await;
+    let requests = s.requests()[warm..].to_vec();
+    assert!(
+        requests
+            .iter()
+            .all(|request| !request.messages.iter().any(has_reasoning)),
+        "no request carries reasoning it does not send"
+    );
+    first_masked(&requests);
+    let breaks = s.cache_breaks(&long).await;
+    assert_eq!(breaks.len(), s.masks().await, "{breaks:?}");
+    assert!(breaks.iter().all(|data| data["reason"] == "mask"));
+    assert_paired(&requests);
+}
+
+#[tokio::test]
+async fn an_in_pass_record_is_all_in_the_request_of_its_pass() {
+    let setup = Setup {
+        attachments: true,
+        ..Setup::default()
+    };
+    let s = session(WINDOW, setup).await;
+    s.turn("warm up", 1).await;
+    let warm = s.requests().len();
+    let long = s.turn("work through the build", LONG_ROUNDS).await;
+    let requests = s.requests()[warm..].to_vec();
+    let after = &requests[first_masked(&requests)];
+    // Newest first: the last record is the first batch, written in the pass.
+    let records = s.store.list_context_masks("s1").await.unwrap();
+    let first = records.last().unwrap();
+    let shown = after.messages.iter().filter(|m| is_masked(m)).count();
+    assert_eq!(shown, first["masks"].as_array().unwrap().len(), "{first}");
+    assert_eq!(first["images"], json!([]));
+    // The results the loop rewrote for the request stay whole.
+    let attached: Vec<&ChatMessage> = after
+        .messages
+        .iter()
+        .filter(|m| m.role == "user" && m.content.is_array())
+        .collect();
+    assert_eq!(attached.len(), 3, "the three results with attachments");
+    let breaks = s.cache_breaks(&long).await;
+    assert_eq!(
+        breaks[0]["results_masked"],
+        first["masks"].as_array().unwrap().len()
+    );
+    assert_paired(&requests);
+}
+
+#[tokio::test]
+async fn a_read_the_tools_may_stub_stays_whole_through_the_pass() {
+    let setup = Setup {
+        live_reads: true,
+        ..Setup::default()
+    };
+    let s = session(WINDOW, setup).await;
+    s.turn("warm up", 1).await;
+    let warm = s.requests().len();
+    s.turn("work through the build", LONG_ROUNDS).await;
+    // The long turn's tools were handed the warm-up's read as live.
+    assert!(
+        s.seen_live.lock().unwrap()[1..]
+            .iter()
+            .all(|live| *live == 1)
+    );
+    let requests = s.requests()[warm..].to_vec();
+    let batch = first_masked(&requests);
+    for request in &requests[batch..] {
+        let read = request.messages.iter().find(|m| m.role == "tool").unwrap();
+        assert!(!is_masked(read), "the live read is masked");
+        assert!(read.content.as_str().unwrap().contains("RESULT-0"));
+    }
+    assert_paired(&requests);
 }

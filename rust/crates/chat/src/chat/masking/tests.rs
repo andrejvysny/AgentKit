@@ -41,6 +41,40 @@ fn indexes(found: &[Candidate]) -> Vec<usize> {
     found.iter().map(|candidate| candidate.index).collect()
 }
 
+fn reach(with_store: bool, reasoning_sent: bool) -> Reach<'static> {
+    Reach {
+        with_store,
+        reasoning_sent,
+        placeable: None,
+    }
+}
+
+#[test]
+fn in_pass_a_batch_picks_only_what_the_overlay_can_place() {
+    let mut entries = session(7, |_| "read_file");
+    entries[0].0.content = json!([{"type":"text","text":"q0"},
+        {"type":"image","source":{"kind":"ref","ref":"att-1"}}]);
+    let settings = MaskSettings {
+        keep_recent_turns: 1,
+        ..MaskSettings::default()
+    };
+    let before = entries_tokens(&entries);
+    let open = plan(&entries, before, 0, &settings, 7000, reach(true, false));
+    assert_eq!(indexes(&open.picks)[..2], [0, 2], "the image, then c0");
+    // The first result's request bytes differ from the store's, and the
+    // image is listed but never placed: neither is picked.
+    let placeable: HashSet<String> = ["u0", "t-c1", "t-c2", "t-c3", "t-c4", "t-c5"]
+        .map(str::to_owned)
+        .into();
+    let in_pass = Reach {
+        placeable: Some(&placeable),
+        ..reach(true, false)
+    };
+    let planned = plan(&entries, before, 0, &settings, 7000, in_pass);
+    assert!(!planned.compact);
+    assert_eq!(indexes(&planned.picks), vec![6, 10, 14, 18, 22]);
+}
+
 #[test]
 fn defaults_are_the_spec_and_a_profile_overrides_them() {
     let defaults = MaskSettings::resolve(None);
@@ -132,8 +166,7 @@ fn a_batch_masks_oldest_first_until_the_target() {
         0,
         &settings,
         7000,
-        true,
-        false,
+        reach(true, false),
     );
     assert!(!planned.compact);
     assert_eq!(indexes(&planned.picks), vec![2, 6, 10]);
@@ -149,8 +182,7 @@ fn too_little_to_free_signals_compaction_instead() {
         0,
         &MaskSettings::default(),
         20_000,
-        true,
-        false,
+        reach(true, false),
     );
     assert!(planned.compact);
     assert!(planned.picks.is_empty());
@@ -161,8 +193,7 @@ fn too_little_to_free_signals_compaction_instead() {
         0,
         &MaskSettings::default(),
         7000,
-        false,
-        false,
+        reach(false, false),
     );
     assert!(planned.compact);
 }
@@ -201,7 +232,7 @@ fn one_long_turn_masks_its_oldest_results_and_keeps_the_tail() {
     let budget = 36_000;
     let before = entries_tokens(&entries);
     assert!(before > scaled(budget, settings.trigger_ratio));
-    let planned = plan(&entries, before, 0, &settings, budget, true, false);
+    let planned = plan(&entries, before, 0, &settings, budget, reach(true, false));
     assert!(!planned.compact);
     let found = indexes(&candidates(&entries, 0, &settings, true));
     assert_eq!(found.last(), Some(&50));
@@ -261,6 +292,26 @@ fn a_zero_tail_still_keeps_the_last_batch_whole() {
 }
 
 #[test]
+fn the_newest_batch_stays_whole_when_later_turns_pass_it() {
+    // One kept turn, and a steer after the last call: the turn rule alone
+    // would set the boundary past the batch the model has not answered yet.
+    let mut entries = long_turn(4, |_| "read_file");
+    entries[7] = reasoned(entries[7].clone(), 400, false);
+    entries.push(plain("s1", "user", "also check the tests"));
+    let settings = MaskSettings {
+        keep_recent_turns: 1,
+        keep_recent_tokens: 0,
+        ..MaskSettings::default()
+    };
+    assert_eq!(tool_boundary(&entries, &settings), 9);
+    assert_eq!(
+        indexes(&candidates(&entries, 0, &settings, true)),
+        vec![2, 4, 6]
+    );
+    assert!(reasoning_candidates(&entries, 0, &settings).is_empty());
+}
+
+#[test]
 fn several_short_turns_mask_exactly_as_the_turn_rule_alone() {
     let entries = session(6, |_| "read_file");
     let turn_rule_only = MaskSettings {
@@ -269,7 +320,14 @@ fn several_short_turns_mask_exactly_as_the_turn_rule_alone() {
         ..MaskSettings::default()
     };
     let before = entries_tokens(&entries);
-    let expected = plan(&entries, before, 0, &turn_rule_only, 7000, true, false);
+    let expected = plan(
+        &entries,
+        before,
+        0,
+        &turn_rule_only,
+        7000,
+        reach(true, false),
+    );
     // The default tail, and one that reaches into the fourth newest turn, both
     // start before the kept turn: the turn rule alone decides.
     for tokens in [20_000, 3500] {
@@ -278,7 +336,7 @@ fn several_short_turns_mask_exactly_as_the_turn_rule_alone() {
             ..turn_rule_only
         };
         assert_eq!(
-            plan(&entries, before, 0, &settings, 7000, true, false),
+            plan(&entries, before, 0, &settings, 7000, reach(true, false)),
             expected
         );
     }
@@ -652,7 +710,7 @@ fn one_long_turn_drops_old_reasoning_before_any_result() {
     let (entries, settings, budget) = reasoned_case();
     let before = entries_tokens(&entries);
     assert!(before > scaled(budget, settings.trigger_ratio));
-    let planned = plan(&entries, before, 0, &settings, budget, true, true);
+    let planned = plan(&entries, before, 0, &settings, budget, reach(true, true));
     assert!(!planned.compact);
     let split = planned
         .picks
@@ -704,7 +762,7 @@ fn one_long_turn_drops_old_reasoning_before_any_result() {
 fn without_reasoning_sent_a_batch_masks_results_only() {
     let (entries, settings, budget) = reasoned_case();
     let before = entries_tokens(&entries);
-    let planned = plan(&entries, before, 0, &settings, budget, true, false);
+    let planned = plan(&entries, before, 0, &settings, budget, reach(true, false));
     assert!(!planned.compact);
     let tools = candidates(&entries, 0, &settings, true);
     assert_eq!(planned.picks[..], tools[..planned.picks.len()]);
@@ -720,7 +778,7 @@ fn without_reasoning_sent_a_batch_masks_results_only() {
 fn a_reasoning_batch_replays_to_the_same_view_under_the_trigger() {
     let (entries, settings, budget) = reasoned_case();
     let before = entries_tokens(&entries);
-    let planned = plan(&entries, before, 0, &settings, budget, true, true);
+    let planned = plan(&entries, before, 0, &settings, budget, reach(true, true));
     let records = vec![batch_record(&entries, &planned.picks)];
     let mut first = entries.clone();
     assert!(apply_all(&mut first, &records).is_empty());

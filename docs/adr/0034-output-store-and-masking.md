@@ -197,19 +197,37 @@ once the history was over budget. Both cost the cache the spec wants to keep
    tail: the shortest suffix of the history whose estimate reaches
    `context.masking.keepRecentTokens` (default 20 000). The tail uses the
    raw character estimate, while B is calibrated. The results of the last
-   assistant message with tool calls are never in-turn candidates, whatever
-   the tail (also at 0), so every call keeps its result and the model's
-   latest observation stays whole. Exclusions, order, stop rule and record
-   are unchanged, and images keep the turn rule. Masking runs at each
-   assembly, at the start of an attempt, and also between the model requests
-   of a pass: the request wrapper checks each request against the trigger
-   and, past it, assembles the history again and runs the same batch, then
-   lays the masked bodies (and dropped reasoning) over the request and every
-   later request of the attempt. It is skipped on the provider-continuation
-   lane and for tool-less requests. The durable record is the same one, so a
-   later attempt assembles the same view and announces no second break. Its
-   one `context.cache_break` goes out through the run's own event stream.
-   Image masks land in the record but apply from the next attempt.
+   assistant message with tool calls are never candidates, by any rule:
+   whatever the tail (also at 0), and also when the kept turns would put the
+   boundary past them (a steer or a correction nudge opens a turn too). So
+   every call keeps its result and the model's latest observation stays
+   whole. Exclusions, order, stop rule and record are unchanged, and images
+   keep the turn rule.
+
+   Masking runs at each assembly, at the start of an attempt, and also
+   between the model requests of a pass: the request wrapper checks each
+   request against the trigger and, past it, assembles the history again and
+   runs the same batch, then lays the masked bodies (and dropped reasoning)
+   over the request and every later request of the attempt, tool-less ones
+   included. No new batch runs on the provider-continuation lane or for a
+   tool-less request, so no overlay is ever made there. A batch between
+   requests picks only what the overlay can place, so the record it writes is
+   wholly in the request of its own pass and a later attempt assembles that
+   same view: tool results whose request bytes are the stored bytes (not one
+   whose attachments the loop lifted out of `modelContent`), reasoning only on
+   assistant messages with tool calls, and no images (those wait for an
+   assembly). Nor does it pick a read the attempt's tools may answer a repeat
+   of with an "unchanged" stub (the live reads, handed to the tools once per
+   attempt): the model would keep neither the text nor a handle. The overlay
+   is built from the masked view whenever it differs from the unmasked one,
+   stored records included, so a record the attempt committed applies to the
+   rest of it even when its break could not be reported. The batch's one
+   `context.cache_break` goes out through the run's own event stream, and its
+   epoch counts as announced only once that event is durable: the run's
+   event sink records the epoch in the transaction that appends the event. A
+   request that dies before leaves the epoch owed, and the next attempt
+   announces it as `recovered`; a delivered break is announced again neither
+   by a later attempt nor by a later turn.
 
    **Reasoning rule (2026-11-27).** When the request replays stored
    reasoning (a model profile with `reasoning.sendBack` on the Chat
@@ -224,7 +242,10 @@ once the history was over budget. Both cost the cache the spec wants to keep
    content stay); the text is not stored and gets no placeholder. Without
    send-back there are no such candidates. In that case the stored
    reasoning is taken out of the view before any estimate, so E counts
-   only what the request carries.
+   only what the request carries. Between requests the same holds: the
+   request wrapper takes the reasoning the loop keeps on its own messages
+   off before the trigger check, the calibration sample and the admission
+   check, so none of them counts bytes the request never sends.
 3. **Stop and give up.** The batch masks candidates oldest first until E is at
    or under 0.50 B. If masking every candidate together would free less than
    0.20 B, no mask is written: the cache break is not worth it, and the run
@@ -338,6 +359,15 @@ once the history was over budget. Both cost the cache the spec wants to keep
   and the summary that apply form an epoch, the last announced one is kept in
   `agentkit.session.cacheBreakEpoch`, and an attempt that finds them apart
   announces the difference (`recovered: true`) unless its task already did.
+  A break made between the requests of a pass records its epoch only with its
+  durable event (see the in-turn rule above).
+- **Length rescue (exemption).** The rescue pass after a reply cut at the
+  output limit (`retry_pass`, `reason: "length_rescue"`) sends a lower
+  reasoning effort for that one pass. The effort is one of the frozen request
+  parameters (INV-5), yet the change is neither a refreeze nor a
+  `context.cache_break` of reason `params`: it lasts one pass, the next pass
+  sends the turn's own effort again, and the recorded prefix keeps it. A
+  provider that keys its cache on the effort may miss for that pass.
 - **Calibration.** `E = rho * chars / 4` with `rho` per session and model
   (`agentkit.session.tokenCalibration` in the chat metadata): `rho_n = 0.7
   rho_{n-1} + 0.3 P_actual / P_estimated`, start 1, clamp [0.6, 2.0], computed

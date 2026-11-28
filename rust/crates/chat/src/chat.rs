@@ -551,6 +551,7 @@ impl AgentExecutor {
                     store: options.output.as_ref().map(|gate| gate.store()),
                     reasoning_sent,
                     deferred: None,
+                    placeable: None,
                 },
                 &mut entries,
             )
@@ -595,6 +596,7 @@ impl AgentExecutor {
             chat_id: chat_id.into(),
             calibration: calibration.clone(),
             relief: relief.clone(),
+            reasoning_sent,
         });
         let compact_requested = session
             && context.store.get_chat(chat_id).await?.is_some_and(|chat| {
@@ -729,7 +731,7 @@ impl AgentExecutor {
         }
         if let Some(relief) = &relief {
             relief
-                .arm(generation.revision, summary_id, layout.clone())
+                .arm(generation.revision, summary_id, layout.clone(), &live_reads)
                 .await;
         }
         let sink = Arc::new(history::DurableEvents {
