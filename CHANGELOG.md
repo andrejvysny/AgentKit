@@ -107,6 +107,22 @@ brings in the composition root (`pub use agentkit_runtime as runtime`).
 
 **Removed (tooling).** `snapshot:release`, `qualify:package`, `source:digest` and the scripts behind them (`scripts/snapshot-release.mjs`, `scripts/release/{foundation.mjs,foundation/,fixture-projection.mjs,publication.mjs,qualify-candidates.mjs,source-proof.mjs}`, `scripts/qualify-package.mjs`, `scripts/source-digest.mjs`, `scripts/sqlite-durability.mjs`, `scripts/node-sqlite-conformance.mjs`, `scripts/qualification/{consumer.mjs,types.ts,electron-native.cjs,responses-openpcb-smoke.mjs,sqlite-fixture.mjs}`) and their tests. The native lockstep release lane and `qualify:local` / `qualify:cold` remain.
 
+**Long autonomous turns: context relief inside one turn.** Batched masking (ADR 0034) acted only on user-turn boundaries and only when an attempt assembled its history, so a turn of many tool rounds got no relief and ended in `context_overflow`.
+- Tool results inside the latest turns are mask candidates once they lie outside a recent token tail: `context.masking.keepRecentTokens` (default 20 000, accepted by the session descriptor and `NativeMaskingOptions`). The results of the newest tool-call batch are never candidates.
+- When a profile sends reasoning back on the Chat Completions lane, old replayed reasoning is dropped before any result is masked. The mask record gains an optional `reasoning` list; records without it apply as before. `context.cache_break` data gains `reasoning_dropped`.
+- Masking also runs between the model requests of a pass, through the same durable record, so a later attempt assembles the same view and emits no second break. It is skipped on the provider-continuation lane. In-pass batches leave images, live reads and results the request shows in another form to the next attempt.
+- Stored reasoning that a request never sends no longer counts toward the estimate, the masking trigger, calibration or admission.
+
+**A reply cut at the output limit no longer ends the turn.** A reply with finish reason `length`, no content and no tool call gets one rescue pass: tools kept, a short instruction to take one concrete step, reasoning effort lowered for that pass. `retry_pass` reports it with `reason: "length_rescue"`. It is skipped when the execution budget cannot pay for it. Chat Completions lane only.
+
+**Fix: approval resume.** A turn that parked for approval and resumed was judged as one that never used a tool, so an empty reply got the tool-less re-ask, which replayed the approved call against an empty registry. Tool calls are now counted over the whole turn, approved calls are dispatched once, and later passes show the approved call's real result instead of the `tool_result_missing` stand-in (`RunResult::appended_messages` now includes that result).
+
+**Fix: blank path means the workspace root** in `list_dir`, `find_files`, `code_search` and `repo_map`. Models fill an omitted optional `path` with `""`.
+
+**Fix: a failed calibration write no longer cancels the run.** It emitted `run.warning` through the store inside a pass and collided with the run loop's event sequence. The warning code `calibration_not_stored` is gone.
+
+**`path_outside_root` advice** now says that file tools reach only the workspace and that a shell command is the way to a file elsewhere, when a shell tool is offered.
+
 ## Unreleased — Unified agent runtime M0–M7
 
 **Hybrid M1 hardening: admission, recovery, profile and credential contracts tightened (review of `ab936de`).** Behavior changes callers must know about:
