@@ -201,13 +201,13 @@ transport, the socket diag interfaces and the SIT tunnel. Not possible on
 6.12 with GCC: BTI for the kernel itself (clang only) and turning off
 `AF_UNIX_OOB` (it has no prompt). `SHUFFLE_PAGE_ALLOCATOR` is built in but
 shuffles only with `page_alloc.shuffle=1` on the command line, which the
-`VmLauncher` does not pass yet.
+`VmLauncher` passes.
 
 Kernel command line (the `VmLauncher` composes it; keys are fixed):
 
 ```
 console=hvc0 root=/dev/vda rootfstype=ext4 ro init=/usr/local/sbin/agentkit-vm-init panic=-1 quiet
-agentkit.generation=<u64> agentkit.image=<sha256 of root disk> agentkit.token=<channel token>
+page_alloc.shuffle=1 agentkit.generation=<u64> agentkit.image=<sha256 of root disk> agentkit.token=<channel token>
 agentkit.control_port=1024 agentkit.egress_port=1025
 ```
 
