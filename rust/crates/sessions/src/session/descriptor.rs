@@ -21,7 +21,7 @@
 //!   `masking` absent or a record of `enabled` (bool, default true), ratios
 //!   (`triggerRatio`, `targetRatio`, `minGainRatio`; effective values satisfy
 //!   `0 < target < trigger <= 1` and `0 < minGain < 1`) and positive integers
-//!   (`keepRecentTurns`, `imageMaxAgeTurns`); a retired `toolResultElision`
+//!   (`keepRecentTurns`, `keepRecentTokens`, `imageMaxAgeTurns`); a retired `toolResultElision`
 //!   key is dropped, except `false` reads as `masking.enabled = false`;
 //!   `autoCompaction` is absent or a bool: the session's own switch for
 //!   automatic compaction, which overrides the executor's default (roadmap
@@ -300,7 +300,7 @@ fn read_masking(raw: Option<&Value>, legacy_off: bool) -> Field<Value> {
             _ => return Field::Malformed,
         }
     }
-    for key in ["keepRecentTurns", "imageMaxAgeTurns"] {
+    for key in ["keepRecentTurns", "keepRecentTokens", "imageMaxAgeTurns"] {
         match read_positive_int(raw.get(key)) {
             Field::Absent => {}
             Field::Malformed => return Field::Malformed,

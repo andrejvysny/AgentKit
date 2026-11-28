@@ -294,11 +294,11 @@ fn auto_compaction_is_a_bool_switch() {
 #[test]
 fn masking_grammar() {
     let descriptor = accepted(with(json!({
-        "context": {"masking": {"triggerRatio": 0.8, "targetRatio": 0.5, "minGainRatio": 0.2, "keepRecentTurns": 3, "imageMaxAgeTurns": 6}}
+        "context": {"masking": {"triggerRatio": 0.8, "targetRatio": 0.5, "minGainRatio": 0.2, "keepRecentTurns": 3, "keepRecentTokens": 20000, "imageMaxAgeTurns": 6}}
     })));
     assert_eq!(
         descriptor["context"]["masking"],
-        json!({"triggerRatio": 0.8, "targetRatio": 0.5, "minGainRatio": 0.2, "keepRecentTurns": 3, "imageMaxAgeTurns": 6})
+        json!({"triggerRatio": 0.8, "targetRatio": 0.5, "minGainRatio": 0.2, "keepRecentTurns": 3, "keepRecentTokens": 20000, "imageMaxAgeTurns": 6})
     );
     assert_eq!(
         accepted(with(json!({"context": {"masking": {}}})))["context"],
@@ -319,7 +319,7 @@ fn masking_grammar() {
         }
     }
     for bad in [json!(0), json!(1.5), json!("3"), Value::Null, json!(-5)] {
-        for key in ["keepRecentTurns", "imageMaxAgeTurns"] {
+        for key in ["keepRecentTurns", "keepRecentTokens", "imageMaxAgeTurns"] {
             rejected(
                 with(json!({"context": {"masking": {key: bad.clone()}}})),
                 &format!("masking.{key} = {bad}"),

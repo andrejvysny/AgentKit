@@ -16,6 +16,8 @@ export interface NativeMaskingOptions {
   targetRatio?: number;
   minGainRatio?: number;
   keepRecentTurns?: number;
+  /** Inside the recent turns, results outside a tail of this many estimated tokens may be masked too. */
+  keepRecentTokens?: number;
   imageMaxAgeTurns?: number;
 }
 export interface NativeContextOptions {

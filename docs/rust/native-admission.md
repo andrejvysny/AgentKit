@@ -68,7 +68,7 @@ after each request from the provider's reported prompt tokens
 (`input_uncached + cache_read + cache_write_*`), is clamped to [0.6, 2.0] and
 is kept in the chat metadata (`agentkit.session.tokenCalibration`). Tool-result elision is retired ([ADR 0034](../adr/0034-output-store-and-masking.md)):
 a legacy `context.toolResultElision` key is read as absent. Batched masking replaces it and is on by default; it acts only past 80% of the message
-budget. `context.masking` overrides its thresholds (`triggerRatio`, `targetRatio`, `minGainRatio`, `keepRecentTurns`, `imageMaxAgeTurns`).
+budget. `context.masking` overrides its thresholds (`triggerRatio`, `targetRatio`, `minGainRatio`, `keepRecentTurns`, `keepRecentTokens`, `imageMaxAgeTurns`).
 
 ## Selected managed content
 

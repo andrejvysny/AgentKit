@@ -1470,6 +1470,7 @@ interface NativeMaskingOptions {
     enabled?: boolean;
     // (undocumented)
     imageMaxAgeTurns?: number;
+    keepRecentTokens?: number;
     // (undocumented)
     keepRecentTurns?: number;
     // (undocumented)
