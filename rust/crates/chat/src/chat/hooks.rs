@@ -246,6 +246,8 @@ pub(crate) struct PreparedProvider {
     pub budget: Option<super::context_budget::ContextBudget>,
     /// Session turns only: learns the estimate error from usage reports.
     pub calibration: Option<Arc<super::calibration::Tracker>>,
+    /// Session turns only: batched masking between the model requests of a pass.
+    pub relief: Option<Arc<super::relief::Relief>>,
 }
 #[async_trait]
 impl ChatProvider for PreparedProvider {
@@ -278,37 +280,102 @@ impl ChatProvider for PreparedProvider {
             authority: self.options.content_authority.clone(),
             previous: input.request_guard.take(),
         }));
-        Box::pin(futures::stream::once(async move {
-            let (messages,warnings)=resolve_attachments(&provider.options,&provider.context,&provider.chat_id,input.messages).await.map_err(core_error)?;
-            input.messages=messages;
-            // Provider-declared defaults land BEFORE admission so the
-            // budget clamp is the final word on the output cap: the
-            // admitted request is the transmitted request (P1-F).
-            provider.inner.apply_request_defaults(&mut input);
-            if let Some(tracker) = &provider.calibration {
-                tracker.note_estimate(super::context_budget::ContextBudget::estimate(&input));
-            }
-            let admission = provider.budget.as_ref().map(|budget| budget.admit(&mut input, provider.context.runtime.id(), provider.inner.allows_implicit_output_limit())).transpose()?;
-            if let Some(usage)=&provider.options.usage {
-                // Prompt text plus the tool definitions the provider will be
-                // sent, and an output reserve for a call that reports no usage.
-                let text=input.selected_content.iter().chain(input.messages.iter()).map(|message|message_text(&message.content).encode_utf16().count()).sum::<usize>();
-                let tools=serde_json::to_string(&input.tools).map_or(0,|json|json.encode_utf16().count());
-                let estimate=(text+tools).div_ceil(4);
-                let output=input.max_output_tokens.unwrap_or(1_024);
-                let request=json!({"runId":input.run_id,"taskId":provider.context.task.task_id,"chatId":provider.chat_id,"providerId":provider.inner.id(),"model":input.model,"estimatedPromptTokens":estimate,"estimatedOutputTokens":output});
-                bounded(usage.authorize(&input.run_id,&request),cancellation.clone(),provider.options.hook_timeouts.usage_ms,"usage.authorize").await.map_err(core_error)?;
-            }
-            if cancellation.is_cancelled() {return Err(CoreError::new("cancelled","aborted"));}
-            let warnings=futures::stream::iter(warnings.into_iter().map(Ok));
-            let admitted = futures::stream::iter(admission.into_iter().map(|data| Ok(ProviderEvent::Event { kind: "run.context.admitted".into(), data })));
-            let dispatch = futures::stream::once(async move {
-                if let Some(guard) = &input.request_guard { guard.check().await?; }
-                Ok(provider.inner.stream_chat(input,cancellation))
-            }).try_flatten();
-            Ok(warnings.chain(admitted).chain(dispatch))
-        }).try_flatten())
+        Box::pin(
+            futures::stream::once(async move {
+                let (messages, warnings) = resolve_attachments(
+                    &provider.options,
+                    &provider.context,
+                    &provider.chat_id,
+                    input.messages,
+                )
+                .await
+                .map_err(core_error)?;
+                input.messages = messages;
+                // Provider-declared defaults land BEFORE admission so the
+                // budget clamp is the final word on the output cap: the
+                // admitted request is the transmitted request (P1-F).
+                provider.inner.apply_request_defaults(&mut input);
+                let relieved = match &provider.relief {
+                    Some(relief) => relief.apply(&mut input).await,
+                    None => vec![],
+                };
+                if let Some(tracker) = &provider.calibration {
+                    tracker.note_estimate(super::context_budget::ContextBudget::estimate(&input));
+                }
+                let warnings = futures::stream::iter(warnings.into_iter().chain(relieved).map(Ok));
+                let admission = match admit(&provider, &mut input, &cancellation).await {
+                    Ok(admission) => admission,
+                    // A batch run above is committed and its epoch recorded: its
+                    // break reaches the log even when this request goes no further.
+                    Err(error) => {
+                        return Ok(warnings
+                            .chain(futures::stream::once(async { Err(error) }))
+                            .left_stream());
+                    }
+                };
+                let admitted = futures::stream::iter(admission.into_iter().map(|data| {
+                    Ok(ProviderEvent::Event {
+                        kind: "run.context.admitted".into(),
+                        data,
+                    })
+                }));
+                let dispatch = futures::stream::once(async move {
+                    if let Some(guard) = &input.request_guard {
+                        guard.check().await?;
+                    }
+                    Ok(provider.inner.stream_chat(input, cancellation))
+                })
+                .try_flatten();
+                Ok(warnings.chain(admitted).chain(dispatch).right_stream())
+            })
+            .try_flatten(),
+        )
     }
+}
+/// The context budget's admission, then the host's usage authorization.
+async fn admit(
+    provider: &PreparedProvider,
+    input: &mut ChatRequest,
+    cancellation: &CancellationToken,
+) -> Result<Option<Value>, CoreError> {
+    let admission = provider
+        .budget
+        .as_ref()
+        .map(|budget| {
+            budget.admit(
+                input,
+                provider.context.runtime.id(),
+                provider.inner.allows_implicit_output_limit(),
+            )
+        })
+        .transpose()?;
+    if let Some(usage) = &provider.options.usage {
+        // Prompt text plus the tool definitions the provider will be
+        // sent, and an output reserve for a call that reports no usage.
+        let text = input
+            .selected_content
+            .iter()
+            .chain(input.messages.iter())
+            .map(|message| message_text(&message.content).encode_utf16().count())
+            .sum::<usize>();
+        let tools =
+            serde_json::to_string(&input.tools).map_or(0, |json| json.encode_utf16().count());
+        let estimate = (text + tools).div_ceil(4);
+        let output = input.max_output_tokens.unwrap_or(1_024);
+        let request = json!({"runId":input.run_id,"taskId":provider.context.task.task_id,"chatId":provider.chat_id,"providerId":provider.inner.id(),"model":input.model,"estimatedPromptTokens":estimate,"estimatedOutputTokens":output});
+        bounded(
+            usage.authorize(&input.run_id, &request),
+            cancellation.clone(),
+            provider.options.hook_timeouts.usage_ms,
+            "usage.authorize",
+        )
+        .await
+        .map_err(core_error)?;
+    }
+    if cancellation.is_cancelled() {
+        return Err(CoreError::new("cancelled", "aborted"));
+    }
+    Ok(admission)
 }
 fn core_error(error: impl Into<ChatError>) -> CoreError {
     let error = error.into();

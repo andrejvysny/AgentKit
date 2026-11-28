@@ -821,3 +821,28 @@ fn reasoning_counts_as_sent_only_for_send_back_on_chat_completions() {
     profile.reasoning.send_back = false;
     assert!(!reasoning_sent(ToolLane::ChatCompletions, Some(&profile)));
 }
+
+#[test]
+fn a_view_that_does_not_send_reasoning_stops_counting_it() {
+    let mut entries = reasoned_turn(6);
+    let wire = entries.iter().any(|entry| {
+        entry
+            .0
+            .metadata
+            .as_ref()
+            .is_some_and(|m| m.contains_key(agentkit_core::WIRE_CALLS_METADATA_KEY))
+    });
+    let before = entries_tokens(&entries);
+    strip_unsent_reasoning(&mut entries);
+    assert!(!entries.iter().any(has_reasoning));
+    // Six calls of 500 reasoning tokens each leave the estimate.
+    assert_eq!(before - entries_tokens(&entries), 6 * 500);
+    let kept = entries.iter().any(|entry| {
+        entry
+            .0
+            .metadata
+            .as_ref()
+            .is_some_and(|m| m.contains_key(agentkit_core::WIRE_CALLS_METADATA_KEY))
+    });
+    assert_eq!(wire, kept, "wire calls are not reasoning");
+}

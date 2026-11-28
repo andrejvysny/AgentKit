@@ -156,12 +156,21 @@ pub(super) fn reasoning_text(message: &ChatMessage) -> Option<&str> {
 
 /// Removes the reasoning only: the wire calls stay, since the request shows
 /// the calls in the form the model emitted them.
-pub(super) fn drop_reasoning(message: &mut ChatMessage) {
+pub(in crate::chat) fn drop_reasoning(message: &mut ChatMessage) {
     if let Some(metadata) = message.metadata.as_mut() {
         metadata.remove(REASONING_METADATA_KEY);
         if metadata.is_empty() {
             message.metadata = None;
         }
+    }
+}
+
+/// Takes stored reasoning out of a view whose request never renders it, so
+/// the estimate counts only what the provider gets: history carries it on
+/// every assistant message, whatever the lane or profile.
+pub(in crate::chat) fn strip_unsent_reasoning(entries: &mut [Entry]) {
+    for (message, _) in entries {
+        drop_reasoning(message);
     }
 }
 

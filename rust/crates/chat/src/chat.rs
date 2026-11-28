@@ -17,6 +17,7 @@ mod masking;
 mod park;
 pub use hooks::{AgentExecutorOptions, AttachmentBudgets, ChatHookTimeouts};
 mod prefix;
+mod relief;
 mod rewrite;
 mod session_meta;
 mod session_run;
@@ -536,6 +537,9 @@ impl AgentExecutor {
         let mut masked = masking::Outcome::default();
         let reasoning_sent =
             masking::reasoning_sent(provider.tool_lane(), model_profile.as_deref());
+        if !reasoning_sent {
+            masking::strip_unsent_reasoning(&mut entries);
+        }
         if session {
             masked = masking::apply(
                 masking::Input {
@@ -546,12 +550,24 @@ impl AgentExecutor {
                     tools: &tool_definitions,
                     store: options.output.as_ref().map(|gate| gate.store()),
                     reasoning_sent,
+                    deferred: None,
                 },
                 &mut entries,
             )
             .await?;
             compact_forced = masked.compact;
         }
+        let relief = relief::Relief::new(relief::Setup {
+            session,
+            context: &context,
+            chat_id,
+            anchor: &anchor,
+            assembly: &assembly,
+            budget: context_budget.as_ref(),
+            tools: &tool_definitions,
+            store: options.output.as_ref().map(|gate| gate.store()),
+            reasoning_sent,
+        });
         let record_identity = agentkit_core::RecordIdentity {
             provider: Some(provider.id().to_owned()),
             lane: Some(
@@ -578,6 +594,7 @@ impl AgentExecutor {
             context: context.clone(),
             chat_id: chat_id.into(),
             calibration: calibration.clone(),
+            relief: relief.clone(),
         });
         let compact_requested = session
             && context.store.get_chat(chat_id).await?.is_some_and(|chat| {
@@ -709,6 +726,11 @@ impl AgentExecutor {
                     }),
             )
             .await?;
+        }
+        if let Some(relief) = &relief {
+            relief
+                .arm(generation.revision, summary_id, layout.clone())
+                .await;
         }
         let sink = Arc::new(history::DurableEvents {
             context: context.clone(),

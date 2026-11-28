@@ -28,7 +28,8 @@ use crate::{ChatError, ChatResult, ExecutionContext};
 use agentkit_core::{ChatMessage, OutputHandle, OutputMeta, OutputStore, ToolDefinition};
 use agentkit_kernel::sha256_hex;
 use agentkit_store::MessageRecord;
-use records::{apply_record, apply_records, drop_reasoning, index_of, reasoning_text, source_hash};
+use records::{apply_record, apply_records, index_of, reasoning_text, source_hash};
+pub(super) use records::{drop_reasoning, strip_unsent_reasoning};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 
@@ -141,6 +142,23 @@ pub(super) struct Input<'a> {
     /// The request replays stored reasoning (a `send_back` profile on the
     /// Chat Completions lane): only then is old reasoning worth dropping.
     pub reasoning_sent: bool,
+    /// Between the model requests of a pass the run loop owns the event
+    /// sequence: events wait here for the request stream instead.
+    pub deferred: Option<&'a Deferred>,
+}
+
+/// Events held back as `(type, data)`, in order.
+pub(super) type Deferred = std::sync::Mutex<Vec<(String, Value)>>;
+
+async fn emit(input: &Input<'_>, kind: &str, data: Value) -> ChatResult<()> {
+    match input.deferred {
+        Some(deferred) => deferred
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((kind.to_owned(), data)),
+        None => input.context.emit(kind, data).await?,
+    }
+    Ok(())
 }
 
 /// Whether the request replays stored reasoning: the test the request
@@ -212,7 +230,7 @@ fn utf16(text: &str) -> u64 {
     text.encode_utf16().count() as u64
 }
 
-fn scaled(budget: u64, ratio: f64) -> u64 {
+pub(super) fn scaled(budget: u64, ratio: f64) -> u64 {
     (budget as f64 * ratio).floor() as u64
 }
 
@@ -708,7 +726,7 @@ pub(super) async fn apply(input: Input<'_>, entries: &mut [Entry]) -> ChatResult
     let (positions, mut hashes) = (index_of(entries), Hashes::new());
     let skipped = apply_records(entries, &records, &positions, &mut hashes);
     if !skipped.is_empty() {
-        report_invalidated(context, &skipped).await?;
+        report_invalidated(&input, &skipped).await?;
     }
     let applied: Vec<String> = records
         .iter()
@@ -810,24 +828,23 @@ async fn report_disabled(context: &ExecutionContext, chat_id: &str) -> ChatResul
 
 /// A stored record that could not apply: the provider view fell back to the
 /// original bytes, which is a cache break (INV-3) and worth a warning.
-async fn report_invalidated(context: &ExecutionContext, skipped: &[String]) -> ChatResult<()> {
-    context
-        .emit(
-            "context.cache_break",
-            json!({"reason":"mask_invalidated","records_skipped":skipped.len()}),
-        )
-        .await?;
-    context
-        .emit(
-            "run.warning",
-            json!({"code":"mask_invalidated","message":format!(
-                "{} stored context mask record(s) no longer match the history and were not applied: {}.",
-                skipped.len(),
-                skipped.join(", ")
-            )}),
-        )
-        .await?;
-    Ok(())
+async fn report_invalidated(input: &Input<'_>, skipped: &[String]) -> ChatResult<()> {
+    emit(
+        input,
+        "context.cache_break",
+        json!({"reason":"mask_invalidated","records_skipped":skipped.len()}),
+    )
+    .await?;
+    emit(
+        input,
+        "run.warning",
+        json!({"code":"mask_invalidated","message":format!(
+            "{} stored context mask record(s) no longer match the history and were not applied: {}.",
+            skipped.len(),
+            skipped.join(", ")
+        )}),
+    )
+    .await
 }
 
 /// Writes the picked results' outputs (the plan is final by now), saves one
@@ -881,12 +898,12 @@ async fn run_batch(
     // the apply side rebuilds it.
     covered.sort_unstable();
     if refused > 0 {
-        context
-            .emit(
-                "run.warning",
-                json!({"code":"mask_store_refused","message":format!("The output store refused {refused} result(s); they stay unmasked.")}),
-            )
-            .await?;
+        emit(
+            input,
+            "run.warning",
+            json!({"code":"mask_store_refused","message":format!("The output store refused {refused} result(s); they stay unmasked.")}),
+        )
+        .await?;
     }
     let source =
         source_hash(entries, &covered, hashes).ok_or(ChatError::SummarySourceHashFailed)?;

@@ -174,6 +174,36 @@ pub(super) async fn emit_break(
     masked: &masking::Outcome,
     compaction: Option<Compaction<'_>>,
 ) -> ChatResult<()> {
+    let (data, owed) = break_data(context, chat_id, generation, masked, compaction).await?;
+    if let Some(data) = data {
+        context.emit("context.cache_break", data).await?;
+    }
+    announce(context, chat_id, owed).await
+}
+
+/// The cache break of a batch run between the model requests of a pass. The
+/// run loop owns the event sequence then, so the event goes out through the
+/// request stream; the epoch is recorded here, as nothing later in the pass
+/// would record it.
+pub(super) async fn in_pass_break(
+    context: &ExecutionContext,
+    chat_id: &str,
+    generation: &Generation,
+    masked: &masking::Outcome,
+) -> ChatResult<Option<Value>> {
+    let (data, owed) = break_data(context, chat_id, generation, masked, None).await?;
+    announce(context, chat_id, owed).await?;
+    Ok(data)
+}
+
+/// The event data, if any is owed, and the epoch to record when it moved.
+async fn break_data(
+    context: &ExecutionContext,
+    chat_id: &str,
+    generation: &Generation,
+    masked: &masking::Outcome,
+    compaction: Option<Compaction<'_>>,
+) -> ChatResult<(Option<Value>, Option<Value>)> {
     let epoch = generation.epoch();
     let announced = context
         .store
@@ -216,12 +246,20 @@ pub(super) async fn emit_break(
     } else {
         None
     };
-    if let Some(mut data) = data {
+    let data = data.map(|mut data| {
         data["generation"] = generation.tag().into();
         data["epoch"] = epoch.clone();
-        context.emit("context.cache_break", data).await?;
-    }
-    if owed {
+        data
+    });
+    Ok((data, owed.then_some(epoch)))
+}
+
+async fn announce(
+    context: &ExecutionContext,
+    chat_id: &str,
+    epoch: Option<Value>,
+) -> ChatResult<()> {
+    if let Some(epoch) = epoch {
         session_meta::update(context, chat_id, move |metadata| {
             metadata[EPOCH_KEY] = epoch;
         })

@@ -457,18 +457,19 @@ async fn sixty_tool_heavy_turns_break_the_cache_only_at_mask_points() {
         assert!(data["tokens_after"].as_u64() < data["tokens_before"].as_u64());
     }
 
-    // Every turn that did not break extends the previous turn's request
-    // byte for byte, and the simulated provider cache confirms it.
+    // Every turn that did not break extends the previous turn's last request
+    // byte for byte (a batch may run between a turn's two requests), and the
+    // simulated provider cache confirms it.
     for turn in 1..TURNS {
         if broke.contains(&turn) {
             continue;
         }
-        let (old, new) = (&requests[(turn - 1) * 2], &requests[turn * 2]);
+        let (old, new) = (&requests[turn * 2 - 1], &requests[turn * 2]);
         assert!(
             is_prefix(&old.messages, &new.messages),
             "turn {turn} changed the prefix without a cache_break event"
         );
-        let (before, now) = (billed[(turn - 1) * 2], billed[turn * 2]);
+        let (before, now) = (billed[turn * 2 - 1], billed[turn * 2]);
         assert!(
             now.cached + 16 >= before.prompt,
             "turn {turn} read {} cached tokens of a {} token prefix",
@@ -698,11 +699,11 @@ impl Session {
     /// One autonomous turn of `LONG_ROUNDS` tool rounds, then a short turn,
     /// whose assembly is where a batch may run: both turns are inside the
     /// last three, so only the token tail can make a result maskable.
-    async fn long_then_short(&self) -> String {
+    async fn long_then_short(&self) -> (String, String) {
         self.rounds.store(LONG_ROUNDS, Ordering::SeqCst);
-        self.turn("work through the build".into()).await;
+        let long = self.turn("work through the build".into()).await;
         self.rounds.store(1, Ordering::SeqCst);
-        self.turn("next".into()).await
+        (long, self.turn("next".into()).await)
     }
 
     fn request(&self, at: usize) -> ChatRequest {
@@ -713,7 +714,7 @@ impl Session {
 #[tokio::test]
 async fn one_long_turn_is_masked_outside_the_recent_tail() {
     let s = session(json!({"windowTokens":37000,"reserveTokens":4000})).await;
-    let short = s.long_then_short().await;
+    let (_, short) = s.long_then_short().await;
     let masks = s.store.list_context_masks("s1").await.unwrap();
     assert_eq!(masks.len(), 1, "one batch over the long turn");
     let breaks = s.cache_breaks(&short).await;
@@ -763,7 +764,7 @@ async fn one_long_turn_is_masked_outside_the_recent_tail() {
 #[tokio::test]
 async fn one_long_turn_under_the_trigger_is_not_masked() {
     let s = session(json!({"windowTokens":200000,"reserveTokens":4000})).await;
-    let short = s.long_then_short().await;
+    let (_, short) = s.long_then_short().await;
     assert!(s.cache_breaks(&short).await.is_empty());
     assert!(s.store.list_context_masks("s1").await.unwrap().is_empty());
     let (long_last, short_first) = (s.request(LONG_ROUNDS), s.request(LONG_ROUNDS + 1));
@@ -785,11 +786,14 @@ async fn a_send_back_profile_drops_old_reasoning_in_the_same_batch() {
         ..Setup::default()
     };
     let s = session_with(json!({"windowTokens":37000,"reserveTokens":4000}), setup).await;
-    let short = s.long_then_short().await;
+    let (long, short) = s.long_then_short().await;
     let masks = s.store.list_context_masks("s1").await.unwrap();
     assert_eq!(masks.len(), 1, "one batch over the long turn");
     let dropped = masks[0]["reasoning"].as_array().map_or(0, Vec::len);
-    let breaks = s.cache_breaks(&short).await;
+    // The batch runs inside the long turn once its requests pass the trigger,
+    // or at the short turn's assembly: one break either way.
+    let mut breaks = s.cache_breaks(&long).await;
+    breaks.extend(s.cache_breaks(&short).await);
     assert_eq!(breaks.len(), 1, "{breaks:?}");
     assert_eq!(breaks[0]["reason"], "mask");
     assert_eq!(breaks[0]["reasoning_dropped"], dropped);

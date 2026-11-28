@@ -200,8 +200,16 @@ once the history was over budget. Both cost the cache the spec wants to keep
    assistant message with tool calls are never in-turn candidates, whatever
    the tail (also at 0), so every call keeps its result and the model's
    latest observation stays whole. Exclusions, order, stop rule and record
-   are unchanged, and images keep the turn rule. Masking still runs once per
-   assembly, at the start of an attempt.
+   are unchanged, and images keep the turn rule. Masking runs at each
+   assembly, at the start of an attempt, and also between the model requests
+   of a pass: the request wrapper checks each request against the trigger
+   and, past it, assembles the history again and runs the same batch, then
+   lays the masked bodies (and dropped reasoning) over the request and every
+   later request of the attempt. It is skipped on the provider-continuation
+   lane and for tool-less requests. The durable record is the same one, so a
+   later attempt assembles the same view and announces no second break. Its
+   one `context.cache_break` goes out through the run's own event stream.
+   Image masks land in the record but apply from the next attempt.
 
    **Reasoning rule (2026-11-27).** When the request replays stored
    reasoning (a model profile with `reasoning.sendBack` on the Chat
@@ -214,7 +222,9 @@ once the history was over budget. Both cost the cache the spec wants to keep
    old reasoning is the cheapest thing to lose and has no handle to page
    back. Dropping removes only the `reasoningContent` key (wire calls and
    content stay); the text is not stored and gets no placeholder. Without
-   send-back there are no such candidates.
+   send-back there are no such candidates. In that case the stored
+   reasoning is taken out of the view before any estimate, so E counts
+   only what the request carries.
 3. **Stop and give up.** The batch masks candidates oldest first until E is at
    or under 0.50 B. If masking every candidate together would free less than
    0.20 B, no mask is written: the cache break is not worth it, and the run
