@@ -264,13 +264,15 @@ async fn a_step_limit_end_is_not_asked_again() {
 }
 
 #[tokio::test]
-async fn a_length_cut_after_tools_is_not_asked_again_but_reported() {
+async fn a_length_cut_after_tools_gets_the_length_rescue_not_this_reask() {
     let replies = vec![Call("echo", "{}"), Text("", "length")];
     let turn = Turn::run(replies, AgentExecutorOptions::default()).await;
     assert_eq!(turn.status().await, TaskStatus::Completed);
-    assert_eq!(turn.requests(), 2);
-    assert!(turn.warnings("retry_pass").await.is_empty());
-    assert_eq!(turn.warnings("empty_response").await.len(), 1);
+    assert_eq!(turn.requests(), 3);
+    let boundaries = turn.warnings("retry_pass").await;
+    assert_eq!(boundaries.len(), 1);
+    assert_eq!(boundaries[0]["reason"], "length_rescue");
+    assert!(turn.warnings("empty_response").await.is_empty());
 }
 
 #[tokio::test]

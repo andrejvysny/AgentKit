@@ -8,6 +8,7 @@ use agentkit_store::MessageInput;
 use futures::StreamExt;
 use std::collections::HashSet;
 mod empty_after_tools;
+mod length_rescue;
 mod messages;
 use empty_after_tools::{earlier_tool_calls, reply_is_empty, unanswered_after_tools};
 use messages::*;
@@ -192,6 +193,9 @@ impl ChatSession {
             pass = self
                 .run_pass(messages, Arc::new(ToolRegistry::new()), 1)
                 .await?;
+        } else if self.length_rescue_due(&pass) {
+            passes += 1;
+            pass = self.length_rescue(pass, passes).await?;
         } else if pass.terminal == Terminal::Completed
             && pass.content.trim().is_empty()
             && pass.tool_calls == 0
