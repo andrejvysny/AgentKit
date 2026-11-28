@@ -233,20 +233,26 @@ amd64 under Rosetta emulation:
 | Unpacked root filesystem (`du -sxb /`) | 653 MB | 686 MB |
 | Compressed layers (15) | 226 MB | 226 MB |
 | Debian packages | 149 | 149 |
-| `agentkit-sandboxd` | 1 356 576 bytes, sha256 `cdcc41ac…` | 1 249 552 bytes, sha256 `b0a07a6d…` |
+| `agentkit-sandboxd` | 1 418 016 bytes, sha256 `bfa088cf…` | 1 315 088 bytes, sha256 `8dcf8eb4…` |
 | `sandbox-selftest` | 21 of 21 pass | 21 of 21 pass |
+
+Rebuilt on 2026-11-28 (same host, BuildKit and base pins) with the
+`agentkit-sandboxd` that adds the microVM vsock transport. The sandboxd
+row, the digests below and both `verify` and `selftest` (21 of 21 on each
+platform) are from that build; the size and package rows are from
+2026-11-26 and were not measured again.
 
 Digests (also in `lock/image-digests.txt`; the full sandboxd sha256s are
 in `manifest.env`):
 
 | | Digest |
 |---|---|
-| index (the image reference) | `sha256:78e813b333317aef6ad8bdc4cf3682b9752b05f54f88eb8051535dd27a07de93` |
-| linux/amd64 manifest | `sha256:c0eec9f411447d46d6b38ffba549464234a31679f6a21cabe5ca0f8752973959` |
-| linux/amd64 config (Docker classic store and Podman image id) | `sha256:687fe67511222c7fbb32c7f7230a929cd77038c88ab82169c3501841eae935d9` |
-| linux/arm64 manifest | `sha256:6fcb57337145e46cf39809c40041793093920ca1e729bc89a958531518dbfa16` |
-| linux/arm64 config | `sha256:2a4258daebe0a62554ef7d23f12089cd4e20e0edfb0dfe61504006a29a308f32` |
-| `out/image.oci.tar` | sha256 `f6f21eb6ad3c2735ea747a2bc00fbf8339aac6fc33b6dab8d54cd3b7e66d9a7f`, 452 567 040 bytes |
+| index (the image reference) | `sha256:939b7856ca0fc7ece1a6c871fe067f4211c7b0adfcf1aecdf91ae11406146832` |
+| linux/amd64 manifest | `sha256:835c22abb08e4531aea37e27d5c5d22c32ed6bc3547f97a159955080ddf29be2` |
+| linux/amd64 config (Docker classic store and Podman image id) | `sha256:5c2030027f711b988e82304d5af5bc804a6f306545e2ea6f4ecf9c99dfc9baa5` |
+| linux/arm64 manifest | `sha256:4f84abe67093b837da572e50c9148bbb9f24fb69aed20ad6b75ef9ae4363b0e4` |
+| linux/arm64 config | `sha256:d1fc9b13345b4d1ba8ec3f93f09ae411dd64e074f96a0a71303ca656fe339a35` |
+| `out/image.oci.tar` | sha256 `0e61f45aecf0e12ee8ca3a076f6d26ea4fbdb22d834cdd91737d6de0e66d0d4e`, 452 608 000 bytes |
 
 `./build.sh verify`: the warm build and a cold build (fresh builder,
 `--no-cache`) gave the same index, manifest and config digests, and the two
