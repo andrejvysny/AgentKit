@@ -9,7 +9,7 @@ use futures::StreamExt;
 use std::collections::HashSet;
 mod empty_after_tools;
 mod messages;
-use empty_after_tools::{reply_is_empty, unanswered_after_tools};
+use empty_after_tools::{earlier_tool_calls, reply_is_empty, unanswered_after_tools};
 use messages::*;
 #[derive(Clone)]
 pub struct CorrectionConfig {
@@ -84,6 +84,9 @@ struct Pass {
     terminal: Terminal,
     suspended: bool,
     content: String,
+    /// Calls made by this turn so far, not by this pass alone: every
+    /// correction branch and the verification gate judge the whole turn,
+    /// including calls from an earlier attempt that parked for approval.
     tool_calls: usize,
     failure: Option<ExecutionFailure>,
     messages: Vec<ChatMessage>,
@@ -150,6 +153,7 @@ impl ChatSession {
     }
     async fn drive(&mut self) -> ChatResult<Pass> {
         let initial = self.base.request.messages.clone();
+        let earlier_calls = earlier_tool_calls(&self.base);
         let mut pass = self
             .run_pass(
                 initial.clone(),
@@ -157,6 +161,10 @@ impl ChatSession {
                 self.options.max_tool_iterations,
             )
             .await?;
+        // The approved calls ran in that pass; every later pass clones
+        // `base`, and must not dispatch them again.
+        self.base.resume_calls.clear();
+        pass.tool_calls += earlier_calls;
         if pass.suspended {
             return Ok(pass);
         }
@@ -521,6 +529,7 @@ impl ChatSession {
                 );
             }
             let superseded = pass.content.clone();
+            let turn_calls = pass.tool_calls;
             pass = self
                 .run_pass(
                     messages,
@@ -528,6 +537,7 @@ impl ChatSession {
                     self.options.max_tool_iterations,
                 )
                 .await?;
+            pass.tool_calls += turn_calls;
             if pass.suspended {
                 return Ok(pass);
             }

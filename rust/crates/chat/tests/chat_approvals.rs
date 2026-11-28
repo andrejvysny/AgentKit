@@ -8,7 +8,7 @@ use agentkit_core::{
     ChatMessage, ChatProvider, ChatRequest, CoreError, ProviderEvent, ProviderStream, Tool,
     ToolContext, ToolDefinition, ToolRegistry, ToolResult,
 };
-use agentkit_engine::{SystemRuntime, TaskExecutor};
+use agentkit_engine::{SystemRuntime, TaskExecutor, VerificationHook, VerificationReport};
 use agentkit_governance::{
     ApprovalAsk, GovernanceResult, ToolGuard, ToolGuardContext, ToolGuardVerdict, args_sha256,
 };
@@ -31,9 +31,20 @@ use tokio_util::sync::CancellationToken;
 const CHAT: &str = "chat";
 const TURN: &str = "t1";
 
-/// Calls `forget` once, then answers with text.
+/// What the model does for a request after the first.
+#[derive(Clone, Copy)]
+enum Step {
+    /// A text reply ending `stop`; `""` is an empty reply.
+    Reply(&'static str),
+    /// One call to this tool.
+    Call(&'static str),
+}
+
+/// Calls `forget` once, then answers request n + 1 with `script[n - 1]`,
+/// and with "done" once the script runs out.
 struct Scripted {
     requests: Arc<Mutex<Vec<ChatRequest>>>,
+    script: Vec<Step>,
 }
 
 #[async_trait]
@@ -42,25 +53,65 @@ impl ChatProvider for Scripted {
         "test"
     }
     fn stream_chat(&self, input: ChatRequest, _: CancellationToken) -> ProviderStream {
-        let first = {
+        let index = {
             let mut requests = self.requests.lock().unwrap();
             requests.push(input);
-            requests.len() == 1
+            requests.len() - 1
         };
-        let calls = if first {
-            vec![agentkit_core::ToolCall {
-                id: "call-1".into(),
-                name: "forget".into(),
-                arguments_json: "{\"id\":\"m1\"}".into(),
-            }]
-        } else {
-            vec![]
+        let step = match index {
+            0 => Step::Call("forget"),
+            _ => self
+                .script
+                .get(index - 1)
+                .copied()
+                .unwrap_or(Step::Reply("done")),
+        };
+        let (content, calls) = match step {
+            Step::Reply(text) => (text, vec![]),
+            Step::Call(name) => (
+                "",
+                vec![agentkit_core::ToolCall {
+                    id: format!("call-{}", index + 1),
+                    name: name.into(),
+                    arguments_json: "{\"id\":\"m1\"}".into(),
+                }],
+            ),
         };
         Box::pin(futures::stream::iter(vec![Ok(ProviderEvent::Completed {
-            content: if first { "" } else { "done" }.into(),
-            finish_reason: if first { "tool_calls" } else { "stop" }.into(),
+            content: content.into(),
+            finish_reason: if calls.is_empty() {
+                "stop"
+            } else {
+                "tool_calls"
+            }
+            .into(),
             tool_calls: calls,
         })]))
+    }
+}
+
+/// Passes every turn and records the tool-call count it was shown.
+struct Verify {
+    seen: Mutex<Vec<usize>>,
+}
+
+#[async_trait]
+impl VerificationHook<SqliteStore> for Verify {
+    async fn verify(
+        &self,
+        _: ExecutionContext,
+    ) -> agentkit_engine::EngineResult<VerificationReport, agentkit_store::StoreError> {
+        panic!("typed pass verifier expected")
+    }
+    async fn verify_pass(
+        &self,
+        input: VerificationInput,
+    ) -> agentkit_engine::EngineResult<VerificationReport, agentkit_store::StoreError> {
+        self.seen.lock().unwrap().push(input.tool_call_count);
+        Ok(VerificationReport {
+            status: "pass".into(),
+            deficiencies: vec![],
+        })
     }
 }
 
@@ -113,36 +164,52 @@ struct Fixture {
     store: SqliteStore,
     host: AgentHost,
     hits: Arc<AtomicUsize>,
+    /// Runs of `echo`, which needs no approval.
+    echo_hits: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<ChatRequest>>>,
 }
 
-async fn parked() -> Fixture {
-    let store = SqliteStore::memory(64).unwrap();
-    store.create_chat(CHAT, None, json!({}), 0).await.unwrap();
-    let hits = Arc::new(AtomicUsize::new(0));
-    let requests = Arc::new(Mutex::new(vec![]));
+/// Counts its runs in `hits`; `forget` needs the owner, `echo` does not.
+fn counting_tool(name: &str, hits: &Arc<AtomicUsize>) -> Arc<Forget> {
     let definition: ToolDefinition = serde_json::from_value(json!({
-        "name": "forget", "version": "1", "effect": "write",
+        "name": name, "version": "1", "effect": "write",
         "capability": "memory.write", "description": "forget a memory",
         "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}},
     }))
     .unwrap();
+    Arc::new(Forget {
+        definition,
+        hits: hits.clone(),
+    })
+}
+
+async fn parked() -> Fixture {
+    parked_with(vec![], None).await
+}
+
+async fn parked_with(
+    script: Vec<Step>,
+    verification: Option<Arc<dyn VerificationHook<SqliteStore>>>,
+) -> Fixture {
+    let store = SqliteStore::memory(64).unwrap();
+    store.create_chat(CHAT, None, json!({}), 0).await.unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let echo_hits = Arc::new(AtomicUsize::new(0));
+    let requests = Arc::new(Mutex::new(vec![]));
     let mut tools = ToolRegistry::new();
-    tools
-        .register(Arc::new(Forget {
-            definition,
-            hits: hits.clone(),
-        }))
-        .unwrap();
+    tools.register(counting_tool("forget", &hits)).unwrap();
+    tools.register(counting_tool("echo", &echo_hits)).unwrap();
     let executor: Arc<dyn TaskExecutor<SqliteStore>> = Arc::new(
         AgentExecutor::new(
             Arc::new(Scripted {
                 requests: requests.clone(),
+                script,
             }),
             Arc::new(tools),
         )
         .with_options(AgentExecutorOptions {
             tool_guards: vec![Arc::new(AskGuard)],
+            verification,
             ..Default::default()
         }),
     );
@@ -167,6 +234,7 @@ async fn parked() -> Fixture {
         store,
         host,
         hits,
+        echo_hits,
         requests,
     };
     assert_eq!(fixture.status().await, TaskStatus::WaitingApproval);
@@ -362,4 +430,115 @@ async fn an_approval_for_other_arguments_never_runs_the_call() {
     );
     let result = f.result_seen_by_model();
     assert_eq!(error_code(&result), Some("approval_mismatch"), "{result}");
+}
+
+impl Fixture {
+    async fn warnings(&self, code: &str) -> Vec<Value> {
+        self.store
+            .events(TURN, None, 10_000)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.event["type"] == "run.warning")
+            .map(|event| event.event["data"].clone())
+            .filter(|data| data["code"] == code)
+            .collect()
+    }
+
+    /// Every tool result any request carried, as text.
+    fn tool_results_seen(&self) -> Vec<String> {
+        let requests = self.requests.lock().unwrap();
+        requests
+            .iter()
+            .flat_map(|request| request.messages.iter())
+            .filter(|message| message.role == "tool")
+            .map(|message| message.content.to_string())
+            .collect()
+    }
+
+    async fn approve_and_resume(&self) {
+        let request = self.pending().await.into_iter().next().expect("one ask");
+        self.answer(&request.input_id, "approve").await;
+        self.resume().await;
+    }
+}
+
+/// The approved call came from the parked attempt; the resumed attempt's
+/// reply is empty. The turn used a tool, so it is nudged with its tools, and
+/// the approved call is never dispatched again.
+#[tokio::test]
+async fn an_empty_reply_after_a_resumed_call_is_nudged_with_tools() {
+    let f = parked_with(vec![Step::Reply("")], None).await;
+    f.approve_and_resume().await;
+    assert_eq!(
+        f.hits.load(Ordering::SeqCst),
+        1,
+        "the approved call ran once"
+    );
+    let boundaries = f.warnings("retry_pass").await;
+    assert_eq!(boundaries.len(), 1, "{boundaries:?}");
+    assert_eq!(boundaries[0]["reason"], "empty_after_tools");
+    assert!(f.warnings("tool_less_retry").await.is_empty());
+    assert!(f.warnings("empty_response").await.is_empty());
+    assert_eq!(
+        tool_outcomes(&f).await,
+        vec![("run.tool.succeeded".to_owned(), None)]
+    );
+    let results = f.tool_results_seen();
+    assert!(
+        results
+            .iter()
+            .all(|result| !result.contains("not registered")),
+        "{results:?}"
+    );
+    let requests = f.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3, "park, resumed reply, nudge");
+    assert!(!requests[2].tools.is_empty(), "the nudge keeps its tools");
+}
+
+/// The nudge pass makes a call of its own and answers: the approved call
+/// still ran exactly once.
+#[tokio::test]
+async fn a_resumed_call_runs_once_when_the_nudge_calls_another_tool() {
+    let f = parked_with(vec![Step::Reply(""), Step::Call("echo")], None).await;
+    f.approve_and_resume().await;
+    assert_eq!(
+        f.hits.load(Ordering::SeqCst),
+        1,
+        "the approved call ran once"
+    );
+    assert_eq!(f.echo_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        tool_outcomes(&f).await,
+        vec![("run.tool.succeeded".to_owned(), None)]
+    );
+    assert_eq!(f.requests.lock().unwrap().len(), 4);
+}
+
+/// The turn's only call came from the resume: verification still judges a
+/// turn that used tools.
+#[tokio::test]
+async fn verification_runs_for_a_turn_whose_only_call_was_resumed() {
+    let verifier = Arc::new(Verify {
+        seen: Mutex::new(vec![]),
+    });
+    let f = parked_with(vec![], Some(verifier.clone())).await;
+    f.approve_and_resume().await;
+    assert_eq!(f.hits.load(Ordering::SeqCst), 1);
+    assert_eq!(*verifier.seen.lock().unwrap(), [1]);
+}
+
+/// A denial is a result already in the history, not a resumed call: the
+/// turn still counts it, so an empty reply after it is nudged with tools.
+#[tokio::test]
+async fn an_empty_reply_after_a_denied_call_is_nudged_with_tools() {
+    let f = parked_with(vec![Step::Reply("")], None).await;
+    let request = f.pending().await.into_iter().next().expect("one ask");
+    f.answer(&request.input_id, "deny").await;
+    f.resume().await;
+    assert_eq!(f.hits.load(Ordering::SeqCst), 0, "a denied call never runs");
+    let boundaries = f.warnings("retry_pass").await;
+    assert_eq!(boundaries.len(), 1, "{boundaries:?}");
+    assert_eq!(boundaries[0]["reason"], "empty_after_tools");
+    assert!(f.warnings("tool_less_retry").await.is_empty());
 }

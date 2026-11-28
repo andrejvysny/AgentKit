@@ -2,14 +2,15 @@
 //! more to continue, with its tools and the steps it has left.
 use super::super::hooks::message_text;
 use super::{ChatResult, ChatSession, Pass};
-use agentkit_core::{ChatMessage, Terminal};
+use agentkit_core::{ChatMessage, RunOptions, Terminal};
 
 const NUDGE: &str = "Your last reply was empty. Continue the task from where you stopped: make the next tool call, or give your final answer. Do not repeat steps that already succeeded.";
 
 impl ChatSession {
     /// Only a reply the model ended itself (`stop`): `repeated_failure` and
-    /// `max_iterations` ends are deliberate and a re-ask would undo them; a
-    /// `length` cut would only repeat.
+    /// `max_iterations` ends are deliberate and a re-ask would undo them. A
+    /// `length` cut is not re-asked here: a plain repeat is mostly cut again,
+    /// so it gets the length rescue (`length_rescue`) instead.
     pub(super) fn reask_after_tools_due(&self, pass: &Pass) -> bool {
         pass.terminal == Terminal::Completed
             && !pass.suspended
@@ -70,9 +71,33 @@ pub(super) fn reply_is_empty(appended: &[ChatMessage]) -> bool {
     })
 }
 
+/// Calls the turn made before this attempt: the tool results already in its
+/// history and the approved calls it resumes with. An approval resume is a
+/// new attempt whose passes announce none of them, so without this a turn of
+/// many calls would read as one that never used a tool.
+pub(super) fn earlier_tool_calls(base: &RunOptions) -> usize {
+    let messages = &base.request.messages;
+    let start = base
+        .turn_start
+        .or_else(|| turn_user(messages))
+        .map_or(0, |user| user + 1);
+    // A resumed call's history already holds a stand-in result for it.
+    let resumed = |id: &Option<String>| {
+        base.resume_calls
+            .iter()
+            .any(|call| id.as_deref() == Some(call.id.as_str()))
+    };
+    let results = messages
+        .iter()
+        .skip(start)
+        .filter(|message| message.role == "tool" && !resumed(&message.tool_call_id))
+        .count();
+    results + base.resume_calls.len()
+}
+
 /// The rule the quoted-call guard applies to the original request: its last
 /// typed user message.
-fn turn_user(messages: &[ChatMessage]) -> Option<usize> {
+pub(super) fn turn_user(messages: &[ChatMessage]) -> Option<usize> {
     messages
         .iter()
         .rposition(|message| message.role == "user" && message.tool_call_id.is_none())
