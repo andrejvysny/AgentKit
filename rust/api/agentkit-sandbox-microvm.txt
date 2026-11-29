@@ -24,7 +24,7 @@ pub const agentkit_sandbox_microvm::helper::CONTROL_PORT: u32
 pub const agentkit_sandbox_microvm::helper::EGRESS_PORT: u32
 pub const agentkit_sandbox_microvm::helper::EVENT_LINE_MAX_BYTES: usize
 pub const agentkit_sandbox_microvm::helper::HELPER_PROTOCOL: u32
-pub fn agentkit_sandbox_microvm::helper::kernel_cmdline(u64, &str, &str) -> alloc::string::String
+pub fn agentkit_sandbox_microvm::helper::kernel_cmdline(u64, &str, &str, u32) -> alloc::string::String
 pub enum agentkit_sandbox_microvm::VmConfigError
 pub agentkit_sandbox_microvm::VmConfigError::Invalid(&'static str)
 pub enum agentkit_sandbox_microvm::VmShutdownError
@@ -40,6 +40,11 @@ pub agentkit_sandbox_microvm::VmStartupError::State(alloc::string::String)
 pub struct agentkit_sandbox_microvm::ImageFile
 pub agentkit_sandbox_microvm::ImageFile::path: std::path::PathBuf
 pub agentkit_sandbox_microvm::ImageFile::sha256: alloc::string::String
+pub struct agentkit_sandbox_microvm::VmImage
+pub agentkit_sandbox_microvm::VmImage::kernel: agentkit_sandbox_microvm::ImageFile
+pub agentkit_sandbox_microvm::VmImage::root_disk: agentkit_sandbox_microvm::ImageFile
+impl agentkit_sandbox_microvm::VmImage
+pub fn agentkit_sandbox_microvm::VmImage::digest(&self) -> alloc::string::String
 pub struct agentkit_sandbox_microvm::VmLauncher
 impl agentkit_sandbox_microvm::VmLauncher
 pub async fn agentkit_sandbox_microvm::VmLauncher::close(self)
@@ -60,6 +65,7 @@ pub agentkit_sandbox_microvm::VmLauncherConfig::home_disk_bytes: u64
 pub agentkit_sandbox_microvm::VmLauncherConfig::kernel: agentkit_sandbox_microvm::ImageFile
 pub agentkit_sandbox_microvm::VmLauncherConfig::max_connections: usize
 pub agentkit_sandbox_microvm::VmLauncherConfig::max_machines: usize
+pub agentkit_sandbox_microvm::VmLauncherConfig::retained_images: alloc::vec::Vec<agentkit_sandbox_microvm::VmImage>
 pub agentkit_sandbox_microvm::VmLauncherConfig::root_disk: agentkit_sandbox_microvm::ImageFile
 pub agentkit_sandbox_microvm::VmLauncherConfig::socket_root: std::path::PathBuf
 pub agentkit_sandbox_microvm::VmLauncherConfig::stop_grace_max_ms: u64

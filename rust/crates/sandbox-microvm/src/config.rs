@@ -275,6 +275,7 @@ impl VmLauncherConfig {
             .then(|| Shape {
                 cpus: vcpus(tier),
                 memory_bytes: tier.memory_bytes,
+                pids: tier.pids,
             })
     }
 }
@@ -284,6 +285,8 @@ impl VmLauncherConfig {
 pub(crate) struct Shape {
     pub(crate) cpus: u32,
     pub(crate) memory_bytes: u64,
+    /// The guest's process limit for uid 1000 (`agentkit.pids`).
+    pub(crate) pids: u32,
 }
 
 /// vCPUs of a tier: its CPU quota rounded up to whole CPUs.

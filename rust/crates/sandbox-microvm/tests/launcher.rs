@@ -28,7 +28,7 @@ async fn ensure_answers_the_running_generation_with_its_token() {
     );
     let seen: HelperConfig = serde_json::from_str(fixture.seen().trim()).unwrap();
     assert_eq!((seen.cpus, seen.memory_bytes), (2, 2 << 30));
-    assert_eq!(seen.cmdline, kernel_cmdline(1, &digest, &token));
+    assert_eq!(seen.cmdline, kernel_cmdline(1, &digest, &token, 512));
     let ws_dir = fixture.workspace_dir("ws-a");
     assert_eq!(
         seen.workspace_disk,
@@ -320,7 +320,7 @@ async fn a_retained_image_boots_its_own_files() {
     let seen: HelperConfig = serde_json::from_str(fixture.seen().trim()).unwrap();
     assert_eq!(seen.kernel, old_kernel.path.to_str().unwrap());
     assert_eq!(seen.root_disk, old_root.path.to_str().unwrap());
-    assert_eq!(seen.cmdline, kernel_cmdline(1, &old_digest, &token));
+    assert_eq!(seen.cmdline, kernel_cmdline(1, &old_digest, &token, 512));
     let unknown = format!("sha256:{}", "3".repeat(64));
     assert_eq!(
         refusal(call(&launcher, ensure("ws-b", 1, &unknown)).await),
@@ -377,5 +377,29 @@ async fn inventory_lists_machines_and_disks() {
         ]
     );
     assert!(fixture.workspace_dir("ws-b").join("workspace.img").exists());
+    launcher.shutdown().await.unwrap();
+}
+
+/// The requested tier's process limit reaches the guest on the command
+/// line (`agentkit.pids`), so the guest init can apply it.
+#[tokio::test]
+async fn the_tier_process_limit_is_on_the_command_line() {
+    let mut fixture = Fixture::new(NORMAL);
+    let small = agentkit_sandbox_proto::launcher::Tier { pids: 64, ..tier() };
+    fixture.config.tiers.insert("small".into(), small);
+    let digest = fixture.config.image_digest();
+    let launcher = fixture.start().await;
+    let mut request = ensure("ws-a", 1, &digest);
+    if let agentkit_sandbox_proto::launcher::Request::Ensure { tier, .. } = &mut request {
+        *tier = small;
+    }
+    let (_, token) = ensured(call(&launcher, request).await);
+    let seen: HelperConfig = serde_json::from_str(fixture.seen().trim()).unwrap();
+    assert!(
+        seen.cmdline.ends_with(" agentkit.pids=64"),
+        "{}",
+        seen.cmdline
+    );
+    assert_eq!(seen.cmdline, kernel_cmdline(1, &digest, &token, 64));
     launcher.shutdown().await.unwrap();
 }

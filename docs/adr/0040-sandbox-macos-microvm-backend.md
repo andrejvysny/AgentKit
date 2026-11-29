@@ -12,6 +12,12 @@ was built. Amended again 2026-11-28 after the review of the image build:
 the kernel hardening, the init's disk, boot-log and `/dev` rules, the
 manifest pin of `NOTICE`, the release step for the image lock, and the
 known difference in how the supervisor is protected (section 4).
+Amended 2026-11-29 after the Milestone 5 containment run found the tier's
+process limit unapplied (7,993 forks allowed): the command line carries
+`agentkit.pids` and the init sets it as `RLIMIT_NPROC` for uid 1000
+(section 4). The init powers off without the key, so a root disk with this
+init needs a launcher that sends it; older root disks ignore the key and
+run without the limit until the workspace is updated to the new image.
 
 ## Context
 
@@ -208,7 +214,7 @@ Kernel command line (the `VmLauncher` composes it; keys are fixed):
 ```
 console=hvc0 root=/dev/vda rootfstype=ext4 ro init=/usr/local/sbin/agentkit-vm-init panic=-1 quiet
 page_alloc.shuffle=1 agentkit.generation=<u64> agentkit.image=<sha256 of root disk> agentkit.token=<channel token>
-agentkit.control_port=1024 agentkit.egress_port=1025
+agentkit.control_port=1024 agentkit.egress_port=1025 agentkit.pids=<tier pids>
 ```
 
 `agentkit-vm-init` (PID 1, shell):
@@ -231,7 +237,11 @@ agentkit.control_port=1024 agentkit.egress_port=1025
    `/etc/sandbox/environment` and starts
    `agentkit-sandboxd` as uid 1000, gid 1000 with the supplementary groups
    cleared (`setpriv --reuid=1000 --regid=1000 --clear-groups`), never as
-   root, so no workload command runs as root, with
+   root, so no workload command runs as root, under `RLIMIT_NPROC`
+   (soft and hard) set to `agentkit.pids` by `prlimit` before the uid
+   drops. The guest kernel has no pids cgroup; every workload process
+   runs as uid 1000, so the per-uid count is the tier's process limit,
+   and with no capabilities nothing can raise it. It starts sandboxd with
    `AGENTKIT_CONTROL_VSOCK_PORT=1024`, `AGENTKIT_EGRESS_VSOCK_PORT=1025`,
    `AGENTKIT_GENERATION`, `AGENTKIT_IMAGE_DIGEST`,
    `AGENTKIT_CHANNEL_TOKEN`; powers off when it exits. (The init belongs

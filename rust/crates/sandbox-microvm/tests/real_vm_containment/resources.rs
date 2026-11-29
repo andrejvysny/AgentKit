@@ -163,8 +163,9 @@ fn check_contained(row: &str, seen: &Contained, problems: &mut Problems) {
     });
 }
 
-/// How many processes uid 1000 may fork (the spec's limit is 512), and its
-/// `RLIMIT_NPROC`. Reported, not asserted: C-8's Must is containment.
+/// How many processes uid 1000 may fork, and its `RLIMIT_NPROC`. The tier's
+/// limit (512, `ResourceLimits::DEFAULT`) reaches the guest as
+/// `agentkit.pids`; sandboxd and the probe's shell count against it too.
 const COUNT_PROBE: &str = r#"
 import resource, signal, time
 print("nproc-limit", *resource.getrlimit(resource.RLIMIT_NPROC))
@@ -202,8 +203,26 @@ async fn c8_a_fork_bomb_stays_inside_the_vm() {
     problems.check(seen.before.succeeded(), || {
         format!("C-8 fork count: {:?}", seen.before)
     });
+    check_process_limit(&seen.before.output, &mut problems);
     check_contained("C-8 fork bomb", &seen, &mut problems);
     problems.assert_none("C-8 fork bomb");
+}
+
+/// The probe saw `RLIMIT_NPROC` at 512 (soft and hard) and its forks ended
+/// with `EAGAIN` before 512.
+fn check_process_limit(output: &str, problems: &mut Problems) {
+    problems.check(output.contains("nproc-limit 512 512\n"), || {
+        format!("C-8 RLIMIT_NPROC is not 512: {output:?}")
+    });
+    let forked = output
+        .lines()
+        .find_map(|line| line.strip_prefix("forked "))
+        .and_then(|rest| rest.split_once(' '))
+        .and_then(|(count, ended)| Some((count.parse::<u32>().ok()?, ended)));
+    problems.check(
+        matches!(forked, Some((count, "EAGAIN")) if count < 512),
+        || format!("C-8 forks were not stopped below 512: {forked:?}"),
+    );
 }
 
 /// Touches 64 MiB at a time, up to 3 GiB in a 2 GiB machine.

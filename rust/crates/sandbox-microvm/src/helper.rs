@@ -100,12 +100,15 @@ pub enum HelperEvent {
 /// string `ensure` must name and the guest answers in `hello`.
 /// `page_alloc.shuffle=1` turns on the kernel's built-in page allocator
 /// randomization (`SHUFFLE_PAGE_ALLOCATOR`), which is off without it.
-pub fn kernel_cmdline(generation: u64, image_digest: &str, token: &str) -> String {
+/// `agentkit.pids` is the tier's process limit: the guest init sets it as
+/// `RLIMIT_NPROC` (soft and hard) for uid 1000, the only uid that runs
+/// workloads, since the guest kernel has no pids cgroup.
+pub fn kernel_cmdline(generation: u64, image_digest: &str, token: &str, pids: u32) -> String {
     format!(
         "console=hvc0 root=/dev/vda rootfstype=ext4 ro init=/usr/local/sbin/agentkit-vm-init \
          panic=-1 quiet page_alloc.shuffle=1 agentkit.generation={generation} agentkit.image={image_digest} \
          agentkit.token={token} agentkit.control_port={CONTROL_PORT} \
-         agentkit.egress_port={EGRESS_PORT}"
+         agentkit.egress_port={EGRESS_PORT} agentkit.pids={pids}"
     )
 }
 
@@ -115,12 +118,12 @@ mod tests {
 
     #[test]
     fn the_command_line_has_the_fixed_keys() {
-        let line = kernel_cmdline(7, "sha256:abc", "0123");
+        let line = kernel_cmdline(7, "sha256:abc", "0123", 512);
         assert_eq!(
             line,
             "console=hvc0 root=/dev/vda rootfstype=ext4 ro init=/usr/local/sbin/agentkit-vm-init \
              panic=-1 quiet page_alloc.shuffle=1 agentkit.generation=7 agentkit.image=sha256:abc agentkit.token=0123 \
-             agentkit.control_port=1024 agentkit.egress_port=1025"
+             agentkit.control_port=1024 agentkit.egress_port=1025 agentkit.pids=512"
         );
     }
 

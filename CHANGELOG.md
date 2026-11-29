@@ -2,6 +2,8 @@
 
 ## 0.8.0 — unreleased
 
+**Fix: the macOS microVM applies the tier's process limit.** The `VmLauncher` validated `tier.pids` but never passed it to the guest, so a workload could fork without bound (7,993 processes in the Milestone 5 run against a limit of 512). The kernel command line now carries `agentkit.pids=<n>`, and `agentkit-vm-init` starts `agentkit-sandboxd` under `RLIMIT_NPROC` of that value (soft and hard, set by `prlimit` before the drop to uid 1000). The guest kernel has no pids cgroup, and every workload process runs as uid 1000, so the per-uid count is the limit; sandboxd's own threads count against it, as they do under the container backend's `PidsLimit`. **Breaking:** `helper::kernel_cmdline` takes a fourth argument, `pids: u32`. The new init powers off without the key, so a root disk built with it needs this launcher; root disks built before ignore the key and stay unlimited until the workspace moves to a new image (ADR 0040, amended).
+
 **New crate `agentkit-toolpacks-web`: `web_search` and `web_fetch`.**
 - **`web_search`** (read effect, capability `net.search`, namespace `web`) is routed over SearXNG (optional basic or header auth), Brave and Exa.
   - Fallback is ordered. The router moves to the next backend on any error except cancellation or a bad request from the caller.

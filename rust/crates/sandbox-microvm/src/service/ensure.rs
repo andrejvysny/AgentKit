@@ -254,7 +254,7 @@ impl Service {
             home_disk: utf8(&files.home_disk)?,
             cpus: boot.shape.cpus,
             memory_bytes: boot.shape.memory_bytes,
-            cmdline: kernel_cmdline(generation, boot.image.digest(), token),
+            cmdline: kernel_cmdline(generation, boot.image.digest(), token, boot.shape.pids),
             control_socket: utf8(&socket_dir.join(CONTROL_SOCKET))?,
             egress_socket: utf8(&socket_dir.join(EGRESS_SOCKET))?,
             console_log: utf8(&files.console_log)?,

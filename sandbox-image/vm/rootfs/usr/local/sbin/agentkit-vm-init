@@ -11,8 +11,11 @@
 #    on /home/agent (owner 1000:1000); tmpfs on /tmp, /var/tmp and /run,
 #    plus the /dev entries a container runtime provides.
 # 3. Start agentkit-sandboxd as uid/gid 1000 (setpriv: groups cleared, no
-#    capabilities, no_new_privs) from /etc/sandbox/environment plus the
-#    AGENTKIT_* variables; power off when it exits. Workloads must never run
+#    capabilities, no_new_privs) under RLIMIT_NPROC = agentkit.pids (soft
+#    and hard; the kernel has no pids cgroup, and every workload runs as uid
+#    1000, so the per-uid count is the tier's process limit) from
+#    /etc/sandbox/environment plus the AGENTKIT_* variables; power off when
+#    it exits. Workloads must never run
 #    as root: root could read the token and remount the disks.
 #
 # Any failure powers the VM off: a PID 1 that exits is a kernel panic. So no
@@ -74,10 +77,10 @@ mount_early() {
     || fail "cannot mount /run"
 }
 
-# Sets generation, image, token, control_port, egress_port. The keys are
+# Sets generation, image, token, control_port, egress_port, pids. The keys are
 # fixed by the VmLauncher; sandboxd validates the values again.
 read_keys() {
-  generation='' image='' token='' control_port='' egress_port=''
+  generation='' image='' token='' control_port='' egress_port='' pids=''
   read -r cmdline < /proc/cmdline || fail "cannot read /proc/cmdline"
   set -f
   for word in $cmdline; do
@@ -87,17 +90,23 @@ read_keys() {
       agentkit.token=*) token=${word#*=} ;;
       agentkit.control_port=*) control_port=${word#*=} ;;
       agentkit.egress_port=*) egress_port=${word#*=} ;;
+      agentkit.pids=*) pids=${word#*=} ;;
     esac
   done
   set +f
   unset cmdline word
   [ -n "$token" ] || fail "agentkit.token is missing"
   [ -n "$image" ] || fail "agentkit.image is missing"
-  for pair in "generation:$generation" "control_port:$control_port" "egress_port:$egress_port"; do
+  for pair in "generation:$generation" "control_port:$control_port" "egress_port:$egress_port" "pids:$pids"; do
     case ${pair#*:} in
       ''|*[!0-9]*) fail "agentkit.${pair%%:*} is not a decimal number" ;;
     esac
   done
+  # The launcher allows 1..=4194304 (the kernel's PID_MAX_LIMIT).
+  case $pids in
+    0*|????????*) fail "agentkit.pids is out of range" ;;
+  esac
+  [ "$pids" -le 4194304 ] || fail "agentkit.pids is out of range"
 }
 
 # /proc/cmdline, and on a device-tree boot /chosen/bootargs, hold the token.
@@ -223,7 +232,9 @@ start_sandboxd() {
       AGENTKIT_CHANNEL_TOKEN="$token" AGENTKIT_CONTROL_VSOCK_PORT="$control_port" \
       AGENTKIT_EGRESS_VSOCK_PORT="$egress_port"
     cd /workspace || exit 2
-    exec setpriv --reuid=1000 --regid=1000 --clear-groups --inh-caps=-all \
+    # prlimit sets the limit as root, before setpriv drops to uid 1000 with
+    # no capabilities, so nothing in the workload can raise it again.
+    exec prlimit --nproc="$pids:$pids" -- setpriv --reuid=1000 --regid=1000 --clear-groups --inh-caps=-all \
       --bounding-set=-all --no-new-privs "$SANDBOXD"
   ) &
   sandboxd_pid=$!
@@ -240,6 +251,7 @@ mount_runtime
 loopback_up
 [ -r "$ENV_FILE" ] || fail "$ENV_FILE is missing"
 command -v setpriv >/dev/null || fail "setpriv is missing"
+command -v prlimit >/dev/null || fail "prlimit is missing"
 start_sandboxd
 # This shell is PID 1: wait also reaps orphans that reach it.
 wait "$sandboxd_pid"

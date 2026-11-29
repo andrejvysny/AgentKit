@@ -103,7 +103,7 @@ fn tiers_map_to_whole_vcpus_by_value() {
     config.tiers.insert("half".into(), half);
     config.validate().unwrap();
     let shape = config.shape_of(&half).unwrap();
-    assert_eq!((shape.cpus, shape.memory_bytes), (2, GIB));
+    assert_eq!((shape.cpus, shape.memory_bytes, shape.pids), (2, GIB, 128));
     let other = Tier { pids: 129, ..half };
     assert_eq!(config.shape_of(&other), None, "tiers match by value");
     let mut huge = config.clone();
