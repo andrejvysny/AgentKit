@@ -17,6 +17,7 @@ pub agentkit_sandbox_launcher::Config::listen_socket: std::path::PathBuf
 pub agentkit_sandbox_launcher::Config::max_connections: usize
 pub agentkit_sandbox_launcher::Config::max_containers: usize
 pub agentkit_sandbox_launcher::Config::name_prefix: alloc::string::String
+pub agentkit_sandbox_launcher::Config::retained_images: alloc::vec::Vec<agentkit_sandbox_launcher::config::RetainedImage>
 pub agentkit_sandbox_launcher::Config::runtime_socket: std::path::PathBuf
 pub agentkit_sandbox_launcher::Config::server_gid: u32
 pub agentkit_sandbox_launcher::Config::server_uid: u32

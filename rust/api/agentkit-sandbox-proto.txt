@@ -190,6 +190,8 @@ pub agentkit_sandbox_proto::launcher::Reply::Error(agentkit_sandbox_proto::launc
 pub agentkit_sandbox_proto::launcher::Reply::Inspected
 pub agentkit_sandbox_proto::launcher::Reply::Inspected::running: core::option::Option<u64>
 pub agentkit_sandbox_proto::launcher::Reply::Inspected::stopped_through: core::option::Option<u64>
+pub agentkit_sandbox_proto::launcher::Reply::Inventory
+pub agentkit_sandbox_proto::launcher::Reply::Inventory::workspaces: alloc::vec::Vec<agentkit_sandbox_proto::launcher::HeldWorkspace>
 pub agentkit_sandbox_proto::launcher::Reply::Stopped
 pub agentkit_sandbox_proto::launcher::Reply::Stopped::proven: bool
 pub agentkit_sandbox_proto::launcher::Reply::Stopped::reason: core::option::Option<alloc::string::String>
@@ -206,6 +208,7 @@ pub agentkit_sandbox_proto::launcher::Request::Ensure::tier: agentkit_sandbox_pr
 pub agentkit_sandbox_proto::launcher::Request::Ensure::workspace_id: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Request::Inspect
 pub agentkit_sandbox_proto::launcher::Request::Inspect::workspace_id: alloc::string::String
+pub agentkit_sandbox_proto::launcher::Request::Inventory
 pub agentkit_sandbox_proto::launcher::Request::ResetHome
 pub agentkit_sandbox_proto::launcher::Request::ResetHome::workspace_id: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Request::Stop
@@ -214,6 +217,10 @@ pub agentkit_sandbox_proto::launcher::Request::Stop::grace_ms: u64
 pub agentkit_sandbox_proto::launcher::Request::Stop::workspace_id: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Request::Usage
 pub agentkit_sandbox_proto::launcher::Request::Usage::workspace_id: alloc::string::String
+pub struct agentkit_sandbox_proto::launcher::HeldWorkspace
+pub agentkit_sandbox_proto::launcher::HeldWorkspace::has_storage: bool
+pub agentkit_sandbox_proto::launcher::HeldWorkspace::running: core::option::Option<u64>
+pub agentkit_sandbox_proto::launcher::HeldWorkspace::workspace_id: alloc::string::String
 pub struct agentkit_sandbox_proto::launcher::LauncherError
 pub agentkit_sandbox_proto::launcher::LauncherError::code: agentkit_sandbox_proto::launcher::LauncherErrorCode
 pub agentkit_sandbox_proto::launcher::LauncherError::message: alloc::string::String
@@ -221,6 +228,7 @@ pub struct agentkit_sandbox_proto::launcher::Tier
 pub agentkit_sandbox_proto::launcher::Tier::cpus_milli: u32
 pub agentkit_sandbox_proto::launcher::Tier::memory_bytes: u64
 pub agentkit_sandbox_proto::launcher::Tier::pids: u32
+pub const agentkit_sandbox_proto::launcher::INVENTORY_MAX: usize
 pub type agentkit_sandbox_proto::launcher::ReplyEnvelope = agentkit_sandbox_proto::Envelope<agentkit_sandbox_proto::launcher::Reply>
 pub type agentkit_sandbox_proto::launcher::RequestEnvelope = agentkit_sandbox_proto::Envelope<agentkit_sandbox_proto::launcher::Request>
 pub mod agentkit_sandbox_proto::stream

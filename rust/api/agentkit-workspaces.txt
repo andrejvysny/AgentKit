@@ -16,6 +16,13 @@ pub agentkit_workspaces::HostPortError::InvalidCharacter(char)
 pub agentkit_workspaces::HostPortError::InvalidLabel(alloc::string::String)
 pub agentkit_workspaces::HostPortError::PortZero
 pub agentkit_workspaces::HostPortError::Wildcard
+pub enum agentkit_workspaces::ImageChange
+pub agentkit_workspaces::ImageChange::Changed
+pub agentkit_workspaces::ImageChange::Changed::from: alloc::string::String
+pub agentkit_workspaces::ImageChange::Changed::generation: agentkit_workspaces::Generation
+pub agentkit_workspaces::ImageChange::Changed::to: alloc::string::String
+pub agentkit_workspaces::ImageChange::Unchanged
+pub agentkit_workspaces::ImageChange::Unchanged::image_digest: alloc::string::String
 pub enum agentkit_workspaces::LeaseAcquire
 pub agentkit_workspaces::LeaseAcquire::Acquired(agentkit_workspaces::LeaseToken)
 pub agentkit_workspaces::LeaseAcquire::Held
@@ -72,6 +79,9 @@ pub agentkit_workspaces::OperationState::Unknown
 impl agentkit_workspaces::OperationState
 pub fn agentkit_workspaces::OperationState::exit(&self) -> core::option::Option<i32>
 pub fn agentkit_workspaces::OperationState::is_terminal(&self) -> bool
+pub enum agentkit_workspaces::OrphanReason
+pub agentkit_workspaces::OrphanReason::Deleted
+pub agentkit_workspaces::OrphanReason::NoRecord
 pub enum agentkit_workspaces::PathRoot
 pub agentkit_workspaces::PathRoot::Home
 pub agentkit_workspaces::PathRoot::Workspace
@@ -134,6 +144,8 @@ pub agentkit_workspaces::SandboxError::Fenced::reason: alloc::string::String
 pub agentkit_workspaces::SandboxError::FileTooLarge
 pub agentkit_workspaces::SandboxError::FileTooLarge::limit: u64
 pub agentkit_workspaces::SandboxError::FileTooLarge::size: u64
+pub agentkit_workspaces::SandboxError::ImageUnavailable
+pub agentkit_workspaces::SandboxError::ImageUnavailable::image_digest: alloc::string::String
 pub agentkit_workspaces::SandboxError::NetworkDenied
 pub agentkit_workspaces::SandboxError::NetworkDenied::host: alloc::string::String
 pub agentkit_workspaces::SandboxError::NetworkDenied::port: u16
@@ -207,6 +219,10 @@ pub struct agentkit_workspaces::BackendDescriptor
 pub agentkit_workspaces::BackendDescriptor::enforces_disk_quota: bool
 pub agentkit_workspaces::BackendDescriptor::kind: alloc::string::String
 pub agentkit_workspaces::BackendDescriptor::supports_status_after_host_loss: bool
+pub struct agentkit_workspaces::BackendResource
+pub agentkit_workspaces::BackendResource::has_storage: bool
+pub agentkit_workspaces::BackendResource::running: core::option::Option<agentkit_workspaces::Generation>
+pub agentkit_workspaces::BackendResource::workspace_id: agentkit_workspaces::WorkspaceId
 pub struct agentkit_workspaces::Binding
 pub agentkit_workspaces::Binding::folder: core::option::Option<agentkit_workspaces::RelPath>
 pub agentkit_workspaces::Binding::key: agentkit_workspaces::WorkspaceKey
@@ -424,6 +440,9 @@ pub agentkit_workspaces::OperationUpdate::ended_at: core::option::Option<i64>
 pub agentkit_workspaces::OperationUpdate::log_path: core::option::Option<agentkit_workspaces::RelPath>
 pub agentkit_workspaces::OperationUpdate::phase: agentkit_workspaces::OperationPhase
 pub agentkit_workspaces::OperationUpdate::truncated: bool
+pub struct agentkit_workspaces::Orphan
+pub agentkit_workspaces::Orphan::reason: agentkit_workspaces::OrphanReason
+pub agentkit_workspaces::Orphan::resource: agentkit_workspaces::BackendResource
 pub struct agentkit_workspaces::OutputLimit
 pub agentkit_workspaces::OutputLimit::max_bytes: u64
 pub agentkit_workspaces::OutputLimit::max_lines: core::option::Option<u64>
@@ -498,7 +517,9 @@ pub agentkit_workspaces::ServiceConfig::limits: agentkit_workspaces::ResourceLim
 pub agentkit_workspaces::ServiceConfig::max_active_machines: usize
 pub agentkit_workspaces::ServiceConfig::model_output: agentkit_workspaces::OutputLimit
 pub agentkit_workspaces::ServiceConfig::poll_interval_ms: u64
+pub agentkit_workspaces::ServiceConfig::retained_images: alloc::vec::Vec<alloc::string::String>
 impl agentkit_workspaces::ServiceConfig
+pub fn agentkit_workspaces::ServiceConfig::boots(&self, &str) -> bool
 pub fn agentkit_workspaces::ServiceConfig::new(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn agentkit_workspaces::ServiceConfig::quota_bytes(&self) -> u64
 pub fn agentkit_workspaces::ServiceConfig::renewal_gap_ms(&self) -> u64
@@ -533,6 +554,7 @@ pub agentkit_workspaces::Workspace::key: agentkit_workspaces::WorkspaceKey
 pub agentkit_workspaces::Workspace::kind: agentkit_workspaces::WorkspaceKind
 pub agentkit_workspaces::Workspace::last_used_at: i64
 pub agentkit_workspaces::Workspace::owner_scope: alloc::string::String
+pub agentkit_workspaces::Workspace::previous_image_digest: core::option::Option<alloc::string::String>
 pub agentkit_workspaces::Workspace::state: agentkit_workspaces::WorkspaceState
 pub struct agentkit_workspaces::WorkspaceId(_)
 impl agentkit_workspaces::WorkspaceId
@@ -581,7 +603,12 @@ pub async fn agentkit_workspaces::WorkspaceService::read_file(&self, &agentkit_w
 pub async fn agentkit_workspaces::WorkspaceService::read_for_export(&self, &agentkit_workspaces::Binding, &agentkit_workspaces::AgentId, &agentkit_workspaces::FileRef) -> core::result::Result<agentkit_workspaces::ExportFile, agentkit_workspaces::SandboxError>
 pub async fn agentkit_workspaces::WorkspaceService::status(&self, &agentkit_workspaces::Binding, &agentkit_workspaces::AgentId) -> core::result::Result<agentkit_workspaces::WorkspaceStatus, agentkit_workspaces::SandboxError>
 impl agentkit_workspaces::WorkspaceService
+pub async fn agentkit_workspaces::WorkspaceService::orphans(&self) -> core::result::Result<alloc::vec::Vec<agentkit_workspaces::Orphan>, agentkit_workspaces::SandboxError>
+impl agentkit_workspaces::WorkspaceService
 pub async fn agentkit_workspaces::WorkspaceService::quiesce(&self) -> core::result::Result<agentkit_workspaces::QuiesceReport, agentkit_workspaces::SandboxError>
+impl agentkit_workspaces::WorkspaceService
+pub async fn agentkit_workspaces::WorkspaceService::rollback_image(&self, &agentkit_workspaces::WorkspaceId) -> core::result::Result<agentkit_workspaces::ImageChange, agentkit_workspaces::SandboxError>
+pub async fn agentkit_workspaces::WorkspaceService::update_image(&self, &agentkit_workspaces::WorkspaceId) -> core::result::Result<agentkit_workspaces::ImageChange, agentkit_workspaces::SandboxError>
 pub struct agentkit_workspaces::WorkspaceStatus
 pub agentkit_workspaces::WorkspaceStatus::grants: alloc::vec::Vec<agentkit_workspaces::NetworkGrant>
 pub agentkit_workspaces::WorkspaceStatus::pending_requests: alloc::vec::Vec<agentkit_workspaces::NetworkRequest>
@@ -625,6 +652,7 @@ pub fn agentkit_workspaces::SandboxBackend::destroy_storage<'life0, 'life1, 'asy
 pub fn agentkit_workspaces::SandboxBackend::dispatch<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::OperationRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::DispatchAck, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::drain_denials<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::DenialBatch, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::ensure_machine<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineSpec) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::MachineHandle, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_workspaces::SandboxBackend::inventory<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_workspaces::BackendResource>, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::list<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::ListEntries) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Listing, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::observe<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::OperationId, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Observation, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::read_file<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::ReadFile) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::FileChunk, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
