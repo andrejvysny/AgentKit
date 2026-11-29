@@ -2,10 +2,10 @@
 //! `.await` or a panic.
 
 use agentkit_workspaces::{
-    BackendDescriptor, DenialBatch, DispatchAck, FileChunk, Generation, ListEntries, Listing,
-    MachineHandle, MachineSpec, NetworkPolicy, Observation, OperationId, OperationKind,
-    OperationRequest, OperationState, ReadFile, SandboxBackend, SandboxError, StopProof,
-    StorageUsage, WorkspaceId,
+    BackendDescriptor, BackendResource, DenialBatch, DispatchAck, FileChunk, Generation,
+    ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy, Observation, OperationId,
+    OperationKind, OperationRequest, OperationState, ReadFile, SandboxBackend, SandboxError,
+    StopProof, StorageUsage, WorkspaceId,
 };
 use async_trait::async_trait;
 
@@ -252,7 +252,24 @@ impl SandboxBackend for FakeSandboxBackend {
             rec.volume = Default::default();
             rec.home = Default::default();
             rec.disk_full = false;
+            rec.destroyed = true;
         }
         Ok(())
+    }
+
+    async fn inventory(&self) -> Result<Vec<BackendResource>, SandboxError> {
+        let state = self.lock();
+        let mut held: Vec<BackendResource> = state
+            .workspaces
+            .iter()
+            .map(|(ws, rec)| BackendResource {
+                workspace_id: ws.clone(),
+                running: state.live_generation(ws),
+                has_storage: !rec.destroyed,
+            })
+            .filter(|held| held.running.is_some() || held.has_storage)
+            .collect();
+        held.sort_by(|a, b| a.workspace_id.as_str().cmp(b.workspace_id.as_str()));
+        Ok(held)
     }
 }

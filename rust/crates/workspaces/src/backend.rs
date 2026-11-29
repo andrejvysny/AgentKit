@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use crate::error::SandboxError;
 use crate::ids::{Generation, OperationId, WorkspaceId};
 use crate::machine::{
-    BackendDescriptor, DispatchAck, FileChunk, ListEntries, Listing, MachineHandle, MachineSpec,
-    Observation, ReadFile, StopProof, StorageUsage,
+    BackendDescriptor, BackendResource, DispatchAck, FileChunk, ListEntries, Listing,
+    MachineHandle, MachineSpec, Observation, ReadFile, StopProof, StorageUsage,
 };
 use crate::network::{DenialBatch, NetworkPolicy};
 use crate::operation::OperationRequest;
@@ -117,4 +117,10 @@ pub trait SandboxBackend: Send + Sync {
     /// Destroy the workspace volume. The machine must be stopped; a backend
     /// refuses while one runs.
     async fn destroy_storage(&self, ws: &WorkspaceId) -> Result<(), SandboxError>;
+
+    /// Every workspace this backend holds a machine or storage for, as its
+    /// runtime lists them, in no particular order. Changes nothing. The
+    /// service reports the ones with no live record and never deletes them
+    /// on its own (WP-5.2).
+    async fn inventory(&self) -> Result<Vec<BackendResource>, SandboxError>;
 }

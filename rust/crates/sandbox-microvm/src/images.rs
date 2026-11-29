@@ -1,5 +1,5 @@
 //! The read-only inputs every machine boots from: the kernel and the root
-//! disk. Their SHA-256 is checked against the configuration at startup;
+//! disk of the current image and of each retained older one (WP-5.3). Their SHA-256 is checked against the configuration at startup;
 //! before each machine starts, their identity (device, inode, size,
 //! modification time and change time) is checked against what was hashed,
 //! so a file replaced or rewritten since startup is refused without
@@ -50,20 +50,72 @@ struct Verified {
     fingerprint: Fingerprint,
 }
 
-/// The kernel and the root disk, verified.
+/// One image's kernel and root disk, verified.
 #[derive(Debug, Clone)]
-pub(crate) struct Images {
+pub(crate) struct ImageSet {
+    /// `sha256:<root disk sha256>`.
+    digest: String,
     kernel: Verified,
     root_disk: Verified,
 }
 
+/// Every image the launcher boots, the current one first.
+#[derive(Debug, Clone)]
+pub(crate) struct Images {
+    sets: Vec<ImageSet>,
+}
+
 impl Images {
-    /// Hash both files and compare with the configuration. Blocking.
+    /// Hash both files of one image and compare with the configuration.
+    /// Blocking.
+    #[cfg(test)]
     pub(crate) fn verify(kernel: &ImageFile, root_disk: &ImageFile) -> Result<Self, String> {
+        Self::verify_all(&[(kernel, root_disk)])
+    }
+
+    /// Hash the files of every image, the current one first. Blocking.
+    pub(crate) fn verify_all(images: &[(&ImageFile, &ImageFile)]) -> Result<Self, String> {
+        let sets = images
+            .iter()
+            .map(|(kernel, root_disk)| ImageSet::verify(kernel, root_disk))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { sets })
+    }
+
+    /// The image whose digest is `digest`.
+    pub(crate) fn find(&self, digest: &str) -> Option<&ImageSet> {
+        self.sets.iter().find(|set| set.digest == digest)
+    }
+
+    /// Every file is still the one hashed at startup.
+    #[cfg(test)]
+    pub(crate) fn check_unchanged(&self) -> Result<(), String> {
+        self.sets.iter().try_for_each(ImageSet::check_unchanged)
+    }
+}
+
+impl ImageSet {
+    fn verify(kernel: &ImageFile, root_disk: &ImageFile) -> Result<Self, String> {
         Ok(Self {
+            digest: format!("sha256:{}", root_disk.sha256),
             kernel: verify_one("kernel", kernel)?,
             root_disk: verify_one("root disk", root_disk)?,
         })
+    }
+
+    /// `sha256:<root disk sha256>`, the machines' image digest.
+    pub(crate) fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    /// The kernel's path.
+    pub(crate) fn kernel(&self) -> &Path {
+        &self.kernel.path
+    }
+
+    /// The root disk's path.
+    pub(crate) fn root_disk(&self) -> &Path {
+        &self.root_disk.path
     }
 
     /// Both files are still the ones hashed at startup.

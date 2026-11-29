@@ -87,6 +87,36 @@ impl Disks {
         Ok(files)
     }
 
+    /// Every workspace with a disk file, by its directory name. A name that
+    /// is no valid workspace id, a link and a missing root are skipped.
+    pub(crate) fn held(&self) -> io::Result<Vec<WorkspaceId>> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut held = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let Some(ws) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| WorkspaceId::parse(name).ok())
+            else {
+                continue;
+            };
+            let files = self.files(&ws);
+            if files.workspace_disk.exists() || files.home_disk.exists() {
+                held.push(ws);
+            }
+        }
+        held.sort();
+        Ok(held)
+    }
+
     /// Allocated bytes of the workspace disk and of the home disk; an
     /// absent disk counts 0.
     pub(crate) fn usage(&self, ws: &WorkspaceId) -> io::Result<(u64, u64)> {

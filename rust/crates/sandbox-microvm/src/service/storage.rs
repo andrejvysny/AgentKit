@@ -3,11 +3,21 @@
 //! stop proved it gone. `destroy` keeps the generation record (see
 //! [`crate::state`]) and removes the machine directories still left.
 
-use agentkit_sandbox_proto::launcher::Reply;
+use std::collections::BTreeMap;
+
+use agentkit_sandbox_proto::launcher::{HeldWorkspace, INVENTORY_MAX, Reply};
 
 use super::Service;
 use crate::error::ServiceError;
 use crate::naming::WorkspaceId;
+
+fn held(ws: &str, running: Option<u64>, has_storage: bool) -> HeldWorkspace {
+    HeldWorkspace {
+        workspace_id: ws.to_owned(),
+        running,
+        has_storage,
+    }
+}
 
 impl Service {
     pub(super) async fn inspect(&self, ws: &str) -> Result<Reply, ServiceError> {
@@ -21,6 +31,27 @@ impl Service {
             running,
             stopped_through: (record.stopped_through > 0).then_some(record.stopped_through),
         })
+    }
+
+    /// Every workspace with a running machine or a disk file (WP-5.2).
+    /// Changes nothing.
+    pub(super) fn inventory(&self) -> Result<Reply, ServiceError> {
+        let mut found: BTreeMap<String, HeldWorkspace> = BTreeMap::new();
+        for ws in self
+            .disks
+            .held()
+            .map_err(|error| ServiceError::Local(format!("disks unreadable: {error}")))?
+        {
+            found.insert(ws.as_str().to_owned(), held(ws.as_str(), None, true));
+        }
+        for (ws, generation) in self.running_machines() {
+            found
+                .entry(ws.clone())
+                .or_insert_with(|| held(&ws, None, false))
+                .running = Some(generation);
+        }
+        let workspaces = found.into_values().take(INVENTORY_MAX).collect();
+        Ok(Reply::Inventory { workspaces })
     }
 
     /// Allocated bytes of both disks.

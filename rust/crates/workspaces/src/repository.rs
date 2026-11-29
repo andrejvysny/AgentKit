@@ -117,7 +117,9 @@ pub trait WorkspaceRepository: Send + Sync {
 
     /// Fenced compare-and-swap: when the stored generation equals
     /// `expected_current`, store `expected_current + 1` and `image_digest`,
-    /// and turn `Busy` into `Ready` (`Fenced` stays fenced). Otherwise
+    /// and turn `Busy` into `Ready` (`Fenced` stays fenced). When
+    /// `image_digest` differs from the stored one, the stored one becomes
+    /// `previous_image_digest`; otherwise that stays as it was. Otherwise
     /// [`RepositoryError::StaleGeneration`]. The caller holds a
     /// `StopProof::Stopped` for `expected_current` or knows no machine was
     /// started (INV-5). Refused while an operation is open and on a
@@ -133,8 +135,9 @@ pub trait WorkspaceRepository: Send + Sync {
 
     /// Fenced compare-and-swap that recovers in one transaction: when the
     /// stored generation equals `expected_current`, store `next` and
-    /// `image_digest` and make the workspace `Ready` from `Busy`, `Fenced`
-    /// or `Ready`. `next` must be above `expected_current` and above the
+    /// `image_digest` (keeping the previous image as `advance_generation`
+    /// does) and make the workspace `Ready` from `Busy`, `Fenced` or
+    /// `Ready`. `next` must be above `expected_current` and above the
     /// fence generation of a fenced workspace, else
     /// [`RepositoryError::InvalidInput`]; another stored generation is
     /// [`RepositoryError::StaleGeneration`]. Refused while an operation is

@@ -26,7 +26,7 @@ use super::types::StopOutcome;
 use super::watch::Watch;
 
 /// What the stop proofs of a workspace showed.
-enum Proof {
+pub(super) enum Proof {
     /// Every generation that may have run is proven stopped; `next` is the
     /// first one past them.
     Stopped { next: Generation },
@@ -92,7 +92,7 @@ impl WorkspaceService {
                 match self.prove(&workspace).await? {
                     Proof::Stopped { next } => {
                         self.renew(lease).await?;
-                        let digest = &self.config.image_digest;
+                        let digest = &workspace.image_digest;
                         let (current, now) = (workspace.generation, self.now());
                         self.repo
                             .advance_and_unfence(lease, current, next, digest, now)
@@ -173,7 +173,7 @@ impl WorkspaceService {
         self.renew(lease).await?;
         if workspace.state == WorkspaceState::Busy {
             // An uncertain operation of the proven generation keeps it busy.
-            let digest = &self.config.image_digest;
+            let digest = &workspace.image_digest;
             self.repo
                 .advance_generation(lease, workspace.generation, digest, self.now())
                 .await?;
@@ -212,7 +212,7 @@ impl WorkspaceService {
         match self.prove(&workspace).await? {
             Proof::Stopped { .. } => {
                 self.renew(lease).await?;
-                let digest = &self.config.image_digest;
+                let digest = &workspace.image_digest;
                 let next = self
                     .repo
                     .advance_generation(lease, workspace.generation, digest, self.now())
@@ -245,7 +245,7 @@ impl WorkspaceService {
     /// there is no fence, and the current one below a newer fenced one
     /// when it ran here. While fenced the service starts no machine, so a
     /// current generation above the fenced one never ran.
-    async fn prove(&self, workspace: &Workspace) -> Result<Proof, SandboxError> {
+    pub(super) async fn prove(&self, workspace: &Workspace) -> Result<Proof, SandboxError> {
         let current = workspace.generation;
         let (target, fenced) = match &workspace.state {
             WorkspaceState::Fenced { generation, .. } => (*generation, true),

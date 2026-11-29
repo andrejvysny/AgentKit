@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agentkit_sandbox_proto::launcher::{
-    LauncherError, LauncherErrorCode, Reply, Request, RequestEnvelope,
+    HeldWorkspace, LauncherError, LauncherErrorCode, Reply, Request, RequestEnvelope,
 };
 use agentkit_sandbox_proto::{
     Envelope, Frame, FrameDecoder, encode_control, machine_dir_name, parse_control,
@@ -70,6 +70,9 @@ struct State {
     running: HashMap<String, Container>,
     stopped_through: HashMap<String, u64>,
     created_through: HashMap<String, u64>,
+    /// Workspaces whose volumes exist: from their first container until a
+    /// `destroy`.
+    storage: std::collections::BTreeSet<String>,
     calls: Vec<String>,
     fail_ensure: Option<LauncherError>,
     fail_usage: Option<LauncherError>,
@@ -111,6 +114,7 @@ impl FakeLauncher {
             running: HashMap::new(),
             stopped_through: HashMap::new(),
             created_through: HashMap::new(),
+            storage: std::collections::BTreeSet::new(),
             calls: Vec::new(),
             fail_ensure: None,
             fail_usage: None,
@@ -230,6 +234,7 @@ async fn handle(state: &Mutex<State>, request: Request) -> Reply {
         Request::Usage { workspace_id } => usage(state, &workspace_id),
         Request::ResetHome { workspace_id } => volumes(state, &workspace_id, false),
         Request::Destroy { workspace_id } => volumes(state, &workspace_id, true),
+        Request::Inventory => inventory(&lock(state)),
     }
 }
 
@@ -273,6 +278,7 @@ fn ensure(state: &Mutex<State>, ws: &str, generation: u64, digest: &str) -> Repl
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o711)).unwrap();
     state.created_through.insert(ws.to_owned(), generation);
+    state.storage.insert(ws.to_owned());
     let token = new_token(&mut state);
     let start = Start {
         workspace_id: ws.to_owned(),
@@ -347,6 +353,20 @@ async fn stop(state: &Mutex<State>, ws: &str, generation: u64, grace_ms: u64) ->
     }
 }
 
+fn inventory(state: &State) -> Reply {
+    let mut names: std::collections::BTreeSet<String> = state.storage.clone();
+    names.extend(state.running.keys().cloned());
+    let workspaces = names
+        .into_iter()
+        .map(|ws| HeldWorkspace {
+            running: live(state, &ws),
+            has_storage: state.storage.contains(&ws),
+            workspace_id: ws,
+        })
+        .collect();
+    Reply::Inventory { workspaces }
+}
+
 fn usage(state: &Mutex<State>, ws: &str) -> Reply {
     let mut state = lock(state);
     state.calls.push(format!("usage {ws}"));
@@ -372,6 +392,9 @@ fn volumes(state: &Mutex<State>, ws: &str, destroy: bool) -> Reply {
     state.calls.push(format!("{name} {ws}"));
     if live(&state, ws).is_some() {
         return refusal(LauncherErrorCode::Busy);
+    }
+    if destroy {
+        state.storage.remove(ws);
     }
     if let Some(data) = &state.data_dir {
         let root = data.join(ws);

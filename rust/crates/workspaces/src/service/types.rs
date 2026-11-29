@@ -5,7 +5,7 @@ use tokio_util::sync::CancellationToken;
 use crate::ids::{AgentId, Generation, OperationId, Sha256, WorkspaceId};
 use crate::lease::LeaseHolder;
 use crate::limits::OutputLimit;
-use crate::machine::StorageUsage;
+use crate::machine::{BackendResource, StorageUsage};
 use crate::network::{HostPort, NetworkGrant, NetworkRequest};
 use crate::operation::{FileMode, Operation, OperationState};
 use crate::path::{PathRoot, RelPath};
@@ -275,6 +275,46 @@ pub struct RecoveryReport {
     /// proven stopped and advanced (machines left over from before the
     /// restart).
     pub stopped: Vec<WorkspaceId>,
+}
+
+/// What an image update or rollback did (WP-5.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageChange {
+    /// The workspace already runs that image; nothing changed.
+    Unchanged {
+        /// Its image.
+        image_digest: String,
+    },
+    /// The machine was proven stopped, `/home/agent` emptied (user-level
+    /// packages are tied to the interpreter of the image), `/workspace`
+    /// kept, and the next generation starts from `to`.
+    Changed {
+        /// The image before.
+        from: String,
+        /// The image now.
+        to: String,
+        /// The generation the next machine serves.
+        generation: Generation,
+    },
+}
+
+/// Why a backend resource is an orphan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrphanReason {
+    /// No workspace record has its id.
+    NoRecord,
+    /// Its record is deleted.
+    Deleted,
+}
+
+/// A machine or storage the backend holds for a workspace with no live
+/// record (WP-5.2). Reported only; never deleted on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Orphan {
+    /// What the backend holds.
+    pub resource: BackendResource,
+    /// Why it is an orphan.
+    pub reason: OrphanReason,
 }
 
 /// What [`super::WorkspaceService::quiesce`] stopped. Each cancelled

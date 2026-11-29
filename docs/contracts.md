@@ -360,6 +360,7 @@ characters), or `Approve <tool>?`. It requests no mode.
 | `not_a_regular_file` | service | A file tool was pointed at a directory, link or special file. |
 | `sandbox_operation_conflict` | service | The execution id is known with other arguments; never reported as not started. |
 | `sandbox_stale_generation` | service, backend | The call named a machine generation older than the current one. |
+| `sandbox_image_unavailable` | service, backend | The workspace's recorded image is no longer one the backend boots; nothing started. The owner updates the workspace's image (home reset, `/workspace` kept). |
 | `sandbox_not_found` | service, backend | A file, machine or record does not exist. |
 | `sandbox_cancelled` | service | The caller cancelled before dispatch; nothing started. |
 | `sandbox_backend_failed` | service, backend | Backend fault (including a call that did not answer within the call timeout). |

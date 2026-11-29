@@ -35,6 +35,7 @@
 use agentkit_sandbox_proto::launcher::Tier;
 
 use super::{Found, Service, log};
+use crate::config::ImageRef;
 use crate::error::{ServiceError, bounded};
 use crate::naming::{LABEL_MANAGED, WorkspaceId, check_generation, managed_filter};
 use crate::runtime::RuntimeError;
@@ -68,11 +69,11 @@ impl Service {
     ) -> Result<Started, ServiceError> {
         let ws = WorkspaceId::parse(ws)?;
         let generation = check_generation(generation)?;
-        if image_digest != self.config.image_digest {
+        let Some(image) = self.config.image(image_digest) else {
             return Err(ServiceError::ImageMismatch(
-                "the requested image digest is not the launcher's".into(),
+                "the requested image digest is none of the launcher's images".into(),
             ));
-        }
+        };
         if !self.config.allows_tier(tier) {
             return Err(ServiceError::Invalid(
                 "the tier is not one of the configured tiers".into(),
@@ -81,9 +82,9 @@ impl Service {
         let _guard = self.locks.lock(&ws).await;
         let fence = self.state.get(&ws).await;
         let found = self.containers(&ws).await?;
-        match decide(generation, fence, &found, &self.config.image_digest)? {
+        match decide(generation, fence, &found, image.digest)? {
             Plan::Existing(id) => self.running(id).await,
-            Plan::Create => self.create(&ws, generation, tier, fence).await,
+            Plan::Create => self.create(&ws, generation, tier, image, fence).await,
         }
     }
 
@@ -107,6 +108,7 @@ impl Service {
         ws: &WorkspaceId,
         generation: u64,
         tier: &Tier,
+        image: ImageRef<'_>,
         fence: Fence,
     ) -> Result<Started, ServiceError> {
         let slot = self.creating.lock().await;
@@ -136,6 +138,7 @@ impl Service {
             ws,
             generation,
             tier,
+            image,
             socket_dir: &socket_dir,
             channel_token: &channel_token,
         };

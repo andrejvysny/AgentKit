@@ -300,6 +300,14 @@ impl FakeSandboxBackend {
         rec.volume.file(&path).map(|file| file.mode)
     }
 
+    /// The image the last machine of `ws` started from.
+    pub fn image_of(&self, ws: &WorkspaceId) -> Option<String> {
+        self.lock()
+            .workspaces
+            .get(ws)
+            .and_then(|rec| rec.image.clone())
+    }
+
     /// Successful `reset_home` calls for `ws` (each empties `/home/agent`).
     pub fn home_resets(&self, ws: &WorkspaceId) -> u32 {
         self.lock()

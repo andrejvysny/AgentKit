@@ -301,3 +301,81 @@ async fn a_shutdown_refuses_new_requests_and_stops_machines_at_once() {
         assert!(!agentkit_sys::pid_alive(pid), "pid {pid} was stopped");
     }
 }
+
+/// A retained image boots with its own kernel and root disk and its own
+/// digest on the command line (WP-5.3); a digest of neither is refused.
+#[tokio::test]
+async fn a_retained_image_boots_its_own_files() {
+    let mut fixture = Fixture::new(NORMAL);
+    let old_kernel = image(fixture.scratch.path(), "Image-old", b"old kernel");
+    let old_root = image(fixture.scratch.path(), "root-old.ext4", b"old root disk");
+    let retained = agentkit_sandbox_microvm::VmImage {
+        kernel: old_kernel.clone(),
+        root_disk: old_root.clone(),
+    };
+    let old_digest = retained.digest();
+    fixture.config.retained_images = vec![retained];
+    let launcher = fixture.start().await;
+    let (_, token) = ensured(call(&launcher, ensure("ws-a", 1, &old_digest)).await);
+    let seen: HelperConfig = serde_json::from_str(fixture.seen().trim()).unwrap();
+    assert_eq!(seen.kernel, old_kernel.path.to_str().unwrap());
+    assert_eq!(seen.root_disk, old_root.path.to_str().unwrap());
+    assert_eq!(seen.cmdline, kernel_cmdline(1, &old_digest, &token));
+    let unknown = format!("sha256:{}", "3".repeat(64));
+    assert_eq!(
+        refusal(call(&launcher, ensure("ws-b", 1, &unknown)).await),
+        LauncherErrorCode::ImageMismatch
+    );
+    launcher.shutdown().await.unwrap();
+}
+
+/// A retained image whose file does not match its pinned digest stops the
+/// launcher at startup, as the current image does.
+#[tokio::test]
+async fn a_retained_image_is_verified_at_startup() {
+    let mut fixture = Fixture::new(NORMAL);
+    let mut root = image(fixture.scratch.path(), "root-old.ext4", b"old root disk");
+    root.sha256 = "0".repeat(64);
+    fixture.config.retained_images = vec![agentkit_sandbox_microvm::VmImage {
+        kernel: image(fixture.scratch.path(), "Image-old", b"old kernel"),
+        root_disk: root,
+    }];
+    let refused = VmLauncher::start(fixture.config.clone()).await;
+    assert!(
+        matches!(refused, Err(VmStartupError::Image(_))),
+        "{refused:?}"
+    );
+}
+
+/// The inventory lists a running machine and the disks a stopped one left,
+/// and changes nothing.
+#[tokio::test]
+async fn inventory_lists_machines_and_disks() {
+    use agentkit_sandbox_proto::launcher::{HeldWorkspace, Reply, Request};
+    let fixture = Fixture::new(NORMAL);
+    let launcher = fixture.start().await;
+    let digest = launcher.image_digest().to_owned();
+    ensured(call(&launcher, ensure("ws-a", 1, &digest)).await);
+    ensured(call(&launcher, ensure("ws-b", 2, &digest)).await);
+    assert!(proven(call(&launcher, stop("ws-b", 2, 1_000)).await));
+    let Reply::Inventory { workspaces } = call(&launcher, Request::Inventory).await else {
+        panic!("expected inventory");
+    };
+    assert_eq!(
+        workspaces,
+        vec![
+            HeldWorkspace {
+                workspace_id: "ws-a".into(),
+                running: Some(1),
+                has_storage: true,
+            },
+            HeldWorkspace {
+                workspace_id: "ws-b".into(),
+                running: None,
+                has_storage: true,
+            },
+        ]
+    );
+    assert!(fixture.workspace_dir("ws-b").join("workspace.img").exists());
+    launcher.shutdown().await.unwrap();
+}

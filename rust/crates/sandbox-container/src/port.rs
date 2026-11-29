@@ -6,9 +6,9 @@
 use agentkit_egress::DenialReason;
 use agentkit_sandbox_proto::launcher::Request;
 use agentkit_workspaces::{
-    BackendDescriptor, Denial, DenialBatch, DispatchAck, FileChunk, Generation, ListEntries,
-    Listing, MachineHandle, MachineSpec, NetworkPolicy, Observation, OperationId, OperationRequest,
-    ReadFile, SandboxBackend, SandboxError, StopProof, StorageUsage, WorkspaceId,
+    BackendDescriptor, BackendResource, Denial, DenialBatch, DispatchAck, FileChunk, Generation,
+    ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy, Observation, OperationId,
+    OperationRequest, ReadFile, SandboxBackend, SandboxError, StopProof, StorageUsage, WorkspaceId,
 };
 use async_trait::async_trait;
 
@@ -43,13 +43,14 @@ impl SandboxBackend for ContainerBackend {
 
     async fn ensure_machine(&self, spec: &MachineSpec) -> Result<MachineHandle, SandboxError> {
         check_workspace(&spec.workspace_id)?;
-        let pinned = self.inner.config.image_digest.as_ref();
-        if let Some(installed) = pinned.filter(|digest| **digest != spec.image_digest) {
-            return Err(SandboxError::Unavailable {
-                reason: format!(
-                    "image {} is not installed; this server runs {installed}",
-                    spec.image_digest
-                ),
+        let config = &self.inner.config;
+        let installed = config.image_digest.as_ref().is_none_or(|current| {
+            *current == spec.image_digest
+                || config.retained_image_digests.contains(&spec.image_digest)
+        });
+        if !installed {
+            return Err(SandboxError::ImageUnavailable {
+                image_digest: spec.image_digest.clone(),
             });
         }
         let (inner, spec) = (self.inner.clone(), spec.clone());
@@ -174,6 +175,27 @@ impl SandboxBackend for ContainerBackend {
         let (inner, ws) = (self.inner.clone(), ws.clone());
         let request = Request::Destroy { workspace_id };
         detached(async move { inner.volumes(&ws, request).await }).await
+    }
+
+    async fn inventory(&self) -> Result<Vec<BackendResource>, SandboxError> {
+        let inner = self.inner.clone();
+        let held = detached(async move {
+            inner
+                .launcher
+                .inventory()
+                .await
+                .map_err(|failure| mapping::launcher(failure, None))
+        })
+        .await?;
+        Ok(held
+            .into_iter()
+            .filter(|item| agentkit_sandbox_proto::valid_workspace_id(&item.workspace_id))
+            .map(|item| BackendResource {
+                workspace_id: WorkspaceId::new(item.workspace_id),
+                running: item.running.map(Generation),
+                has_storage: item.has_storage,
+            })
+            .collect())
     }
 }
 

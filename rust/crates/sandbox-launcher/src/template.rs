@@ -12,7 +12,7 @@
 use agentkit_sandbox_proto::launcher::Tier;
 use serde_json::{Value, json};
 
-use crate::config::Config;
+use crate::config::{Config, ImageRef};
 use crate::naming::{Names, WorkspaceId, container_labels};
 use crate::token::TOKEN_ENV;
 
@@ -31,6 +31,8 @@ pub(crate) struct Machine<'a> {
     pub ws: &'a WorkspaceId,
     pub generation: u64,
     pub tier: &'a Tier,
+    /// The configured image the container is created from.
+    pub image: ImageRef<'a>,
     /// Host path of the machine directory (`<host>/<machine_dir_name>`).
     pub socket_dir: &'a str,
     /// The container's channel token, placed in its environment.
@@ -40,21 +42,21 @@ pub(crate) struct Machine<'a> {
 /// The create body for `machine`.
 pub(crate) fn container_body(config: &Config, machine: Machine<'_>) -> Value {
     json!({
-        "Image": config.image_reference,
+        "Image": machine.image.reference,
         "Entrypoint": [SUPERVISOR],
         "Cmd": [],
-        "Env": environment(config, machine),
+        "Env": environment(machine),
         "User": USER,
         "WorkingDir": "/workspace",
-        "Labels": container_labels(machine.ws, machine.generation, &config.image_digest),
+        "Labels": container_labels(machine.ws, machine.generation, machine.image.digest),
         "HostConfig": host_config(config, machine),
     })
 }
 
-fn environment(config: &Config, machine: Machine<'_>) -> Vec<String> {
+fn environment(machine: Machine<'_>) -> Vec<String> {
     vec![
         format!("AGENTKIT_GENERATION={}", machine.generation),
-        format!("AGENTKIT_IMAGE_DIGEST={}", config.image_digest),
+        format!("AGENTKIT_IMAGE_DIGEST={}", machine.image.digest),
         format!("{TOKEN_ENV}={}", machine.channel_token),
         format!("AGENTKIT_CONTROL_SOCKET={SOCKET_MOUNT}/control.sock"),
         format!("AGENTKIT_EGRESS_SOCKET={SOCKET_MOUNT}/egress.sock"),

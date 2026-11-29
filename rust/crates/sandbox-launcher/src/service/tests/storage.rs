@@ -105,3 +105,47 @@ async fn an_unknown_volume_size_is_an_error_not_zero() {
         LauncherErrorCode::RuntimeFailed
     );
 }
+
+fn inventory(reply: Reply) -> Vec<HeldWorkspace> {
+    match reply {
+        Reply::Inventory { workspaces } => workspaces,
+        other => panic!("expected inventory, got {other:?}"),
+    }
+}
+
+/// The inventory lists each workspace's running generation and its
+/// volumes from the runtime, and leaves everything in place.
+#[tokio::test]
+async fn inventory_lists_running_containers_and_volumes() {
+    let h = Harness::new();
+    ensured(h.ensure("ws-1", 1).await);
+    ensured(h.ensure("ws-2", 3).await);
+    assert!(proven(&h.stop("ws-2", 3).await));
+    let before = h.fake.calls().len();
+    let held = inventory(h.simple(Request::Inventory).await);
+    assert_eq!(
+        held,
+        vec![
+            HeldWorkspace {
+                workspace_id: "ws-1".into(),
+                running: Some(1),
+                has_storage: true,
+            },
+            HeldWorkspace {
+                workspace_id: "ws-2".into(),
+                running: None,
+                has_storage: true,
+            },
+        ]
+    );
+    let calls = h.fake.calls().split_off(before);
+    assert!(
+        calls
+            .iter()
+            .all(|call| !call.starts_with("remove") && !call.starts_with("stop")),
+        "{calls:?}"
+    );
+    h.simple(destroy("ws-2")).await;
+    let after = inventory(h.simple(Request::Inventory).await);
+    assert_eq!(after.len(), 1, "{after:?}");
+}

@@ -354,10 +354,24 @@ async fn a_pinned_digest_refuses_other_images_without_the_launcher() {
     let (launcher, backend) = backend_with(dir.path(), starter(honest()), tune, ports);
     let outcome = backend.ensure_machine(&spec("ws-1", 1)).await;
     assert!(
-        matches!(outcome, Err(SandboxError::Unavailable { .. })),
+        matches!(outcome, Err(SandboxError::ImageUnavailable { .. })),
         "{outcome:?}"
     );
     assert!(launcher.calls().is_empty());
+}
+
+/// A retained older digest passes the pin and reaches the launcher (WP-5.3).
+#[tokio::test]
+async fn a_retained_digest_passes_the_pin() {
+    let dir = tempfile::tempdir().unwrap();
+    let tune = |config: &mut agentkit_sandbox_container::ContainerBackendConfig| {
+        config.image_digest = Some("sha256:installed".to_owned());
+        config.retained_image_digests = vec![spec("ws-1", 1).image_digest];
+    };
+    let ports = EgressPorts::system();
+    let (launcher, backend) = backend_with(dir.path(), starter(honest()), tune, ports);
+    backend.ensure_machine(&spec("ws-1", 1)).await.unwrap();
+    assert_eq!(launcher.calls(), vec!["ensure ws-1 1".to_owned()]);
 }
 
 /// A stop of a generation covers every lower one, here as at the

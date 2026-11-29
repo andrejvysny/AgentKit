@@ -97,7 +97,9 @@ impl WorkspaceService {
         match self.stop_proof(&workspace.id, generation).await {
             StopProof::Stopped => {
                 self.machines.forget(&workspace.id);
-                let digest = &self.config.image_digest;
+                // A stop never changes the image: only the owner's update or
+                // rollback does (WP-5.3).
+                let digest = &workspace.image_digest;
                 self.renew(lease).await?;
                 self.repo
                     .advance_generation(lease, generation, digest, self.now())
@@ -195,6 +197,11 @@ impl WorkspaceService {
         &self,
         workspace: &Workspace,
     ) -> Result<MachineHandle, SandboxError> {
+        if !self.config.boots(&workspace.image_digest) {
+            return Err(SandboxError::ImageUnavailable {
+                image_digest: workspace.image_digest.clone(),
+            });
+        }
         let _room = self.room.lock().await;
         self.make_room(&workspace.id).await?;
         let spec = self.spec(workspace).await?;

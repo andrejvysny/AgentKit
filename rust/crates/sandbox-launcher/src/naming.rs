@@ -87,6 +87,16 @@ impl Names {
     pub(crate) fn home_volume(&self, ws: &WorkspaceId) -> String {
         format!("{}home-{}", self.prefix, ws.as_str())
     }
+
+    /// The workspace a volume named by [`Names::workspace_volume`] or
+    /// [`Names::home_volume`] belongs to; `None` for any other name.
+    pub(crate) fn volume_workspace(&self, name: &str) -> Option<WorkspaceId> {
+        let rest = name.strip_prefix(&self.prefix)?;
+        let id = rest
+            .strip_prefix("ws-")
+            .or_else(|| rest.strip_prefix("home-"))?;
+        WorkspaceId::parse(id).ok()
+    }
 }
 
 /// The label filter value that selects a workspace's containers.

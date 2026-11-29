@@ -177,7 +177,7 @@ impl WorkspaceRepository for InMemoryWorkspaceRepository {
                 .generation
                 .next()
                 .ok_or_else(|| invalid("generation overflow"))?;
-            ws.image_digest = image_digest.to_owned();
+            set_image(&mut ws, image_digest);
             if ws.state == WorkspaceState::Busy {
                 ws.state = WorkspaceState::Ready;
             }
@@ -213,7 +213,7 @@ impl WorkspaceRepository for InMemoryWorkspaceRepository {
             }
             state.open_operation(&ws)?;
             ws.generation = next;
-            ws.image_digest = image_digest.to_owned();
+            set_image(&mut ws, image_digest);
             ws.state = WorkspaceState::Ready;
             Ok(ws)
         })
@@ -436,5 +436,14 @@ impl WorkspaceRepository for InMemoryWorkspaceRepository {
         Ok(sorted(requests, |request| {
             (request.first_seen, request.id.clone())
         }))
+    }
+}
+
+/// Store `image_digest`; a different one moves the stored one to
+/// `previous_image_digest`, as the SQLite adapter does.
+fn set_image(ws: &mut Workspace, image_digest: &str) {
+    if ws.image_digest != image_digest {
+        let before = std::mem::replace(&mut ws.image_digest, image_digest.to_owned());
+        ws.previous_image_digest = Some(before);
     }
 }

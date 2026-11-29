@@ -14,6 +14,10 @@ pub type RequestEnvelope = Envelope<Request>;
 /// A launcher reply with its request's id.
 pub type ReplyEnvelope = Envelope<Reply>;
 
+/// Most workspaces one `inventory` answer lists; a launcher holding more
+/// lists these and the adapter treats the answer as incomplete.
+pub const INVENTORY_MAX: usize = 10_000;
+
 /// A request to the launcher. Tagged by `"type"`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -26,7 +30,9 @@ pub enum Request {
         workspace_id: String,
         /// Generation the container serves.
         generation: u64,
-        /// Expected image digest; refused unless it is the launcher's own.
+        /// Expected image digest; refused unless it is one of the images
+        /// the launcher was configured with (the current one or a retained
+        /// older one).
         image_digest: String,
         /// Resources.
         tier: Tier,
@@ -62,6 +68,20 @@ pub enum Request {
         /// Workspace id.
         workspace_id: String,
     },
+    /// Every workspace the launcher holds a container or volume for, as
+    /// the runtime lists them. Changes nothing. Answers `inventory`.
+    Inventory,
+}
+
+/// What the launcher holds for one workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldWorkspace {
+    /// Workspace id.
+    pub workspace_id: String,
+    /// Generation of its running container or VM, if any.
+    pub running: Option<u64>,
+    /// True when one of its volumes or disk files exists.
+    pub has_storage: bool,
 }
 
 /// Container resources.
@@ -110,6 +130,11 @@ pub enum Reply {
         /// Bytes used by the home volume.
         home_bytes: u64,
     },
+    /// Answer to `inventory`, at most [`INVENTORY_MAX`] entries.
+    Inventory {
+        /// The workspaces held, in no particular order.
+        workspaces: Vec<HeldWorkspace>,
+    },
     /// The request completed.
     Done,
     /// The request was refused or failed. The code's fields sit beside
@@ -146,7 +171,8 @@ pub enum LauncherErrorCode {
     InvalidRequest,
     /// The container runtime failed.
     RuntimeFailed,
-    /// The requested image digest is not the launcher's configured one.
+    /// The requested image digest is none of the launcher's configured
+    /// images.
     ImageMismatch,
 }
 

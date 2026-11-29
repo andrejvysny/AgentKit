@@ -178,6 +178,13 @@ pub enum SandboxError {
         /// Generation the backend serves.
         current: Generation,
     },
+    /// The workspace's image is no longer one the backend boots; the owner
+    /// updates the workspace to the current image (WP-5.3).
+    #[error("the sandbox image {image_digest} is no longer available; update the sandbox image")]
+    ImageUnavailable {
+        /// The workspace's recorded image.
+        image_digest: String,
+    },
     /// A file, machine or record does not exist.
     #[error("{what} not found")]
     NotFound {
@@ -216,6 +223,7 @@ impl SandboxError {
             SandboxError::NotARegularFile { .. } => "not_a_regular_file",
             SandboxError::OperationConflict(_) => "sandbox_operation_conflict",
             SandboxError::StaleGeneration { .. } => "sandbox_stale_generation",
+            SandboxError::ImageUnavailable { .. } => "sandbox_image_unavailable",
             SandboxError::NotFound { .. } => "sandbox_not_found",
             SandboxError::Cancelled => "sandbox_cancelled",
             SandboxError::Backend { .. } => "sandbox_backend_failed",

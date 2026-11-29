@@ -56,6 +56,23 @@ pub struct ImageFile {
     pub sha256: String,
 }
 
+/// An older image the launcher still boots (WP-5.3): its kernel and root
+/// disk, pinned like the current ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VmImage {
+    /// The arm64 kernel `Image`.
+    pub kernel: ImageFile,
+    /// The ext4 root disk; its SHA-256 is the image digest.
+    pub root_disk: ImageFile,
+}
+
+impl VmImage {
+    /// `sha256:<root disk sha256>`.
+    pub fn digest(&self) -> String {
+        format!("sha256:{}", self.root_disk.sha256)
+    }
+}
+
 /// Configuration of a [`crate::VmLauncher`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmLauncherConfig {
@@ -82,6 +99,10 @@ pub struct VmLauncherConfig {
     /// The ext4 root disk. Its digest is the machines' image digest,
     /// `sha256:<root sha256>` ([`VmLauncherConfig::image_digest`]).
     pub root_disk: ImageFile,
+    /// Older images existing workspaces may keep running until the owner
+    /// updates them (WP-5.3); hashed at startup like the current one.
+    /// Empty by default.
+    pub retained_images: Vec<VmImage>,
     /// Size of each workspace disk, created sparse (default 20 GiB).
     pub workspace_disk_bytes: u64,
     /// Size of each home disk, created sparse (default 4 GiB).
@@ -124,6 +145,7 @@ impl VmLauncherConfig {
             helper,
             kernel,
             root_disk,
+            retained_images: Vec::new(),
             workspace_disk_bytes: 20 * GIB,
             home_disk_bytes: 4 * GIB,
             max_machines: 4,
@@ -141,6 +163,18 @@ impl VmLauncherConfig {
         format!("sha256:{}", self.root_disk.sha256)
     }
 
+    /// Every image the launcher boots, kernel and root disk, the current
+    /// one first.
+    pub(crate) fn image_files(&self) -> Vec<(&ImageFile, &ImageFile)> {
+        std::iter::once((&self.kernel, &self.root_disk))
+            .chain(
+                self.retained_images
+                    .iter()
+                    .map(|image| (&image.kernel, &image.root_disk)),
+            )
+            .collect()
+    }
+
     /// The launcher's own socket, `<socket_root>/launcher.sock`: the
     /// adapter's `launcher_socket`.
     pub fn listen_socket(&self) -> PathBuf {
@@ -155,7 +189,9 @@ impl VmLauncherConfig {
         self.validate_tiers()?;
         let checks = [
             (
-                valid_sha256(&self.kernel.sha256) && valid_sha256(&self.root_disk.sha256),
+                self.image_files().iter().all(|(kernel, root)| {
+                    valid_sha256(&kernel.sha256) && valid_sha256(&root.sha256)
+                }),
                 "kernel and root_disk sha256 must be 64 lowercase hex digits",
             ),
             (
@@ -190,13 +226,12 @@ impl VmLauncherConfig {
     }
 
     fn validate_paths(&self) -> Result<(), VmConfigError> {
-        let paths = [
-            &self.data_root,
-            &self.socket_root,
-            &self.helper,
-            &self.kernel.path,
-            &self.root_disk.path,
-        ];
+        let images = self.image_files();
+        let image_paths = images
+            .iter()
+            .flat_map(|(kernel, root)| [&kernel.path, &root.path]);
+        let mut paths = vec![&self.data_root, &self.socket_root, &self.helper];
+        paths.extend(image_paths);
         if !paths.iter().all(|path| plain_absolute(path)) {
             return Err(VmConfigError::Invalid(
                 "every path must be absolute, UTF-8 and without . or .. components",

@@ -101,6 +101,10 @@ pub struct Workspace {
     pub generation: Generation,
     /// Image digest the current generation runs.
     pub image_digest: String,
+    /// The image before the last change of `image_digest`, the target of a
+    /// rollback (WP-5.3). `None` until the image first changes.
+    #[serde(default)]
+    pub previous_image_digest: Option<String>,
     /// Set by the first copy-in of user files; arms the disclosure gate.
     pub holds_user_files: bool,
     /// Epoch milliseconds.

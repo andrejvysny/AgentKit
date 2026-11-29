@@ -7,8 +7,15 @@ use crate::network::{DEFAULT_GRANTS, HostPort};
 /// Settings of one [`super::WorkspaceService`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceConfig {
-    /// Image every new generation starts from, by digest.
+    /// Image new workspaces start from, and the target of an image update,
+    /// by digest.
     pub image_digest: String,
+    /// Older images the backend still boots, by digest (WP-5.3). A
+    /// workspace keeps the image it was created or last updated with until
+    /// the owner updates it; one whose image is neither `image_digest` nor
+    /// listed here answers `sandbox_image_unavailable`, and a rollback may
+    /// only go to an image listed here.
+    pub retained_images: Vec<String>,
     /// Machine resources. `disk_gib` is also the soft quota the service
     /// checks before each mutating operation.
     pub limits: ResourceLimits,
@@ -76,6 +83,7 @@ impl ServiceConfig {
     pub fn new(image_digest: impl Into<String>) -> Self {
         Self {
             image_digest: image_digest.into(),
+            retained_images: Vec::new(),
             limits: ResourceLimits::DEFAULT,
             lease_wait_ms: LEASE_WAIT_MS,
             lease_ttl_ms: 60_000,
@@ -119,6 +127,12 @@ impl ServiceConfig {
         Ok(())
     }
 
+    /// True when the backend boots `digest`: the current image or a
+    /// retained one.
+    pub fn boots(&self, digest: &str) -> bool {
+        self.image_digest == digest || self.retained_images.iter().any(|kept| kept == digest)
+    }
+
     /// The soft disk quota in bytes.
     pub fn quota_bytes(&self) -> u64 {
         self.limits.disk_gib.saturating_mul(1024 * 1024 * 1024)
@@ -150,5 +164,16 @@ mod tests {
             ..config
         };
         assert_eq!(zero.validate(), Err(ServiceConfigError::ZeroInterval));
+    }
+
+    #[test]
+    fn boots_the_current_and_the_retained_images_only() {
+        let config = ServiceConfig {
+            retained_images: vec!["sha256:old".into()],
+            ..ServiceConfig::new("sha256:new")
+        };
+        assert!(config.boots("sha256:new"));
+        assert!(config.boots("sha256:old"));
+        assert!(!config.boots("sha256:gone"));
     }
 }

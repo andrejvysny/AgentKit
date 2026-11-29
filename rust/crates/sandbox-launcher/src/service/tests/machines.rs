@@ -563,3 +563,55 @@ async fn a_foreign_volume_of_the_same_name_is_refused() {
     assert_eq!(code(&reply), LauncherErrorCode::RuntimeFailed);
     assert_eq!(h.fake.count("create aks-"), 0);
 }
+
+const OLD: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+
+/// A retained image still starts containers, labelled with its own digest
+/// and created from its own reference; an unknown one is refused.
+#[tokio::test]
+async fn a_retained_image_still_starts_containers() {
+    let mut h = Harness::new();
+    h.reconfigure(|config| {
+        config.retained_images = vec![crate::config::RetainedImage {
+            image_reference: format!("localhost/agentkit-sandbox@{OLD}"),
+            image_digest: OLD.into(),
+        }];
+    });
+    let old = h
+        .simple(Request::Ensure {
+            workspace_id: "ws-1".into(),
+            generation: 1,
+            image_digest: OLD.into(),
+            tier: tier(),
+        })
+        .await;
+    let id = ensured(old);
+    let (image, label) = h.fake.with(|s| {
+        let container = s.containers.iter().find(|c| c.id == id).unwrap();
+        (
+            container.body["Image"].as_str().unwrap().to_owned(),
+            container.labels[crate::naming::LABEL_IMAGE].clone(),
+        )
+    });
+    assert_eq!(image, format!("localhost/agentkit-sandbox@{OLD}"));
+    assert_eq!(label, OLD);
+    let current = h
+        .simple(Request::Ensure {
+            workspace_id: "ws-1".into(),
+            generation: 1,
+            image_digest: DIGEST.into(),
+            tier: tier(),
+        })
+        .await;
+    assert_eq!(code(&current), LauncherErrorCode::ImageMismatch);
+    let unknown = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+    let refused = h
+        .simple(Request::Ensure {
+            workspace_id: "ws-2".into(),
+            generation: 1,
+            image_digest: unknown.into(),
+            tier: tier(),
+        })
+        .await;
+    assert_eq!(code(&refused), LauncherErrorCode::ImageMismatch);
+}

@@ -12,7 +12,8 @@ use agentkit_workspaces::{
 use rusqlite::{Row, types::Type};
 
 pub(super) const WORKSPACE_COLUMNS: &str = "id,kind,key,owner_scope,state,fence_reason,\
-generation,image_digest,holds_user_files,created_at,last_used_at,fence_generation";
+generation,image_digest,holds_user_files,created_at,last_used_at,fence_generation,\
+previous_image_digest";
 
 pub(super) const LEASE_COLUMNS: &str =
     "workspace_id,token,fencing,expires_at,agent_id,run_id,label,host_id,boot_id";
@@ -99,6 +100,7 @@ pub(super) fn workspace_from(row: &Row<'_>) -> rusqlite::Result<Workspace> {
         state: state_from(row)?,
         generation: Generation(unsigned(row, 6)?),
         image_digest: row.get(7)?,
+        previous_image_digest: row.get(12)?,
         holds_user_files: row.get::<_, i64>(8)? != 0,
         created_at: row.get(9)?,
         last_used_at: row.get(10)?,

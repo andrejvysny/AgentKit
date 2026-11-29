@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 
 use agentkit_workspaces::{
-    BackendDescriptor, DenialBatch, DispatchAck, FileChunk, Generation, ListEntries, Listing,
-    MachineHandle, MachineSpec, NetworkPolicy, Observation, OperationId, OperationRequest,
-    ReadFile, SandboxBackend, SandboxError, StopProof, StorageUsage, WorkspaceId,
+    BackendDescriptor, BackendResource, DenialBatch, DispatchAck, FileChunk, Generation,
+    ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy, Observation, OperationId,
+    OperationRequest, ReadFile, SandboxBackend, SandboxError, StopProof, StorageUsage, WorkspaceId,
 };
 use async_trait::async_trait;
 use tokio::sync::Notify;
@@ -189,5 +189,9 @@ impl SandboxBackend for Hooked {
             });
         }
         self.inner.destroy_storage(ws).await
+    }
+
+    async fn inventory(&self) -> Result<Vec<BackendResource>, SandboxError> {
+        self.inner.inventory().await
     }
 }

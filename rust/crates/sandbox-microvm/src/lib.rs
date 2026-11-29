@@ -49,7 +49,7 @@ use std::sync::Arc;
 
 use tokio::task::JoinHandle;
 
-pub use config::{ImageFile, VmLauncherConfig};
+pub use config::{ImageFile, VmImage, VmLauncherConfig};
 pub use error::{VmConfigError, VmShutdownError, VmStartupError};
 
 use crate::dirs::{SocketDirs, private_child};
@@ -89,11 +89,18 @@ impl VmLauncher {
         prepare_dirs(&config, own_uid)?;
         let socket_lock = lock_socket_root(&config.socket_root)?;
         check_helper(&config.helper)?;
-        let (kernel, root) = (config.kernel.clone(), config.root_disk.clone());
-        let images = tokio::task::spawn_blocking(move || Images::verify(&kernel, &root))
-            .await
-            .map_err(|error| VmStartupError::Image(error.to_string()))?
-            .map_err(VmStartupError::Image)?;
+        let files: Vec<_> = config
+            .image_files()
+            .into_iter()
+            .map(|(kernel, root)| (kernel.clone(), root.clone()))
+            .collect();
+        let images = tokio::task::spawn_blocking(move || {
+            let pairs: Vec<_> = files.iter().map(|(kernel, root)| (kernel, root)).collect();
+            Images::verify_all(&pairs)
+        })
+        .await
+        .map_err(|error| VmStartupError::Image(error.to_string()))?
+        .map_err(VmStartupError::Image)?;
         let state = StateStore::open(&config.data_root.join("state"))
             .map_err(|error| VmStartupError::State(error.to_string()))?;
         let sockets = SocketDirs::new(config.socket_root.clone(), own_uid);

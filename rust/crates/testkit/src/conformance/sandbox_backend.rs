@@ -82,9 +82,9 @@ use files::{
 };
 use machines::{
     describe_is_stable, ensure_machine_is_idempotent, home_and_storage_refused_while_running,
-    operations_belong_to_their_generation, proven_generations_never_start,
-    stale_generation_is_refused_everywhere, stop_proves_stopped_then_next_generation_starts,
-    stopped_generation_does_not_restart,
+    inventory_lists_machines_and_storage, operations_belong_to_their_generation,
+    proven_generations_never_start, stale_generation_is_refused_everywhere,
+    stop_proves_stopped_then_next_generation_starts, stopped_generation_does_not_restart,
 };
 use network::{network_denied_without_grant_is_drained, network_policy_applies_live};
 use operations::{
@@ -104,6 +104,7 @@ backend_cases!(
     stop_proves_stopped_then_next_generation_starts,
     operations_belong_to_their_generation,
     home_and_storage_refused_while_running,
+    inventory_lists_machines_and_storage,
     exit_status_and_output_are_reported,
     same_id_and_args_is_idempotent,
     same_id_other_args_conflicts,

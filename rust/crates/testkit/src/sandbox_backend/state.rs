@@ -51,6 +51,10 @@ pub(super) struct WorkspaceRec {
     pub(super) home: Volume,
     pub(super) disk_full: bool,
     pub(super) home_resets: u32,
+    /// The image the last machine started from.
+    pub(super) image: Option<String>,
+    /// `destroy_storage` ran and no machine started since.
+    pub(super) destroyed: bool,
 }
 
 impl WorkspaceRec {
@@ -63,6 +67,8 @@ impl WorkspaceRec {
             home: Volume::default(),
             disk_full: false,
             home_resets: 0,
+            image: None,
+            destroyed: false,
         }
     }
 
@@ -194,6 +200,8 @@ impl State {
             .or_insert_with(|| WorkspaceRec::new(spec.generation, 0));
         rec.served = spec.generation;
         rec.quota_bytes = quota_of(&spec.limits);
+        rec.image = Some(spec.image_digest.clone());
+        rec.destroyed = false;
         self.counters.machines_started += 1;
         let machine = Machine {
             opaque: format!(

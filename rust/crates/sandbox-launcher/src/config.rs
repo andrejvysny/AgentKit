@@ -32,6 +32,23 @@ const CONNECTIONS_MAX: usize = 1024;
 /// Largest `max_containers`.
 const CONTAINERS_MAX: usize = 4096;
 
+/// An older image the launcher still starts containers from.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetainedImage {
+    /// `<repository>@<image_digest>`, as [`Config::image_reference`].
+    pub image_reference: String,
+    /// `sha256:<hex>`.
+    pub image_digest: String,
+}
+
+/// The image one container is created from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ImageRef<'a> {
+    pub reference: &'a str,
+    pub digest: &'a str,
+}
+
 /// The launcher's configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,8 +71,14 @@ pub struct Config {
     /// `localhost/agentkit-sandbox@sha256:<index digest>`.
     pub image_reference: String,
     /// The digest that reference names (`sha256:<hex>`); `ensure` must name
-    /// it, and every container carries it as a label.
+    /// it or a retained one, and every container carries its image's digest
+    /// as a label.
     pub image_digest: String,
+    /// Older images still pulled on this host that existing workspaces may
+    /// keep running until the owner updates them (WP-5.3). Empty by
+    /// default.
+    #[serde(default)]
+    pub retained_images: Vec<RetainedImage>,
     /// Host directory under which each machine gets one directory, named
     /// `agentkit_sandbox_proto::machine_dir_name(ws, generation)`,
     /// bind-mounted read-only at `/run/agentkit`. Absolute, reached
@@ -220,17 +243,39 @@ impl Config {
         Ok(())
     }
 
+    /// The configured image with this digest: the current one or a
+    /// retained one.
+    pub(crate) fn image(&self, digest: &str) -> Option<ImageRef<'_>> {
+        let current = ImageRef {
+            reference: &self.image_reference,
+            digest: &self.image_digest,
+        };
+        let retained = self.retained_images.iter().map(|image| ImageRef {
+            reference: &image.image_reference,
+            digest: &image.image_digest,
+        });
+        std::iter::once(current)
+            .chain(retained)
+            .find(|image| image.digest == digest)
+    }
+
     fn validate_image(&self) -> Result<(), ConfigError> {
-        let digest_ok = self
-            .image_digest
-            .strip_prefix("sha256:")
-            .is_some_and(valid_sha256);
+        check_image(&self.image_reference, &self.image_digest)?;
+        for image in &self.retained_images {
+            check_image(&image.image_reference, &image.image_digest)?;
+        }
+        Ok(())
+    }
+}
+
+fn check_image(reference: &str, digest: &str) -> Result<(), ConfigError> {
+    {
+        let digest_ok = digest.strip_prefix("sha256:").is_some_and(valid_sha256);
         if !digest_ok {
             return Err(invalid("image_digest must be sha256:<64 lowercase hex>"));
         }
-        let repository = self
-            .image_reference
-            .strip_suffix(&self.image_digest)
+        let repository = reference
+            .strip_suffix(digest)
             .and_then(|rest| rest.strip_suffix('@'));
         let repository_ok = repository.is_some_and(|repo| {
             (1..=255).contains(&repo.len())
@@ -245,7 +290,9 @@ impl Config {
         }
         Ok(())
     }
+}
 
+impl Config {
     fn validate_tiers(&self) -> Result<(), ConfigError> {
         if self.tiers.is_empty() {
             return Err(invalid("at least one tier is required"));

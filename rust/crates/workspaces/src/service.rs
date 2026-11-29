@@ -23,10 +23,12 @@
 mod config;
 mod denials;
 mod gate;
+mod image;
 mod lease;
 mod lifecycle;
 mod machines;
 mod network;
+mod orphans;
 mod output;
 mod paths;
 mod pause;
@@ -55,9 +57,9 @@ use crate::workspace::Workspace;
 pub use config::{ServiceConfig, ServiceConfigError};
 pub use pause::{Pause, TokioPause};
 pub use types::{
-    Binding, ExecRequest, ExportFile, FileRef, NetworkDecision, OpContext, OperationOutcome,
-    QuiesceReport, RecoveryReport, RunningOperation, Settlement, StopOutcome, WorkspaceStatus,
-    WriteRequest,
+    Binding, ExecRequest, ExportFile, FileRef, ImageChange, NetworkDecision, OpContext,
+    OperationOutcome, Orphan, OrphanReason, QuiesceReport, RecoveryReport, RunningOperation,
+    Settlement, StopOutcome, WorkspaceStatus, WriteRequest,
 };
 
 use gate::Gate;

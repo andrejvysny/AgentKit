@@ -37,6 +37,7 @@ fn requests() -> Vec<Request> {
         Request::Usage { workspace_id: ws() },
         Request::ResetHome { workspace_id: ws() },
         Request::Destroy { workspace_id: ws() },
+        Request::Inventory,
     ]
 }
 
@@ -66,6 +67,21 @@ fn replies() -> Vec<Reply> {
             workspace_bytes: 1,
             home_bytes: u64::MAX,
         },
+        Reply::Inventory {
+            workspaces: vec![
+                HeldWorkspace {
+                    workspace_id: "019a7c3e-ws".into(),
+                    running: Some(3),
+                    has_storage: true,
+                },
+                HeldWorkspace {
+                    workspace_id: "019a7c3e-old".into(),
+                    running: None,
+                    has_storage: true,
+                },
+            ],
+        },
+        Reply::Inventory { workspaces: vec![] },
         Reply::Done,
     ];
     for code in [
@@ -129,4 +145,10 @@ fn refuses_requests_outside_the_closed_api() {
             "{bad}"
         );
     }
+}
+
+#[test]
+fn inventory_is_a_bare_tagged_request() {
+    let inventory = serde_json::to_value(RequestEnvelope::new(9, Request::Inventory)).unwrap();
+    assert_eq!(inventory, json!({"id": 9, "body": {"type": "inventory"}}));
 }

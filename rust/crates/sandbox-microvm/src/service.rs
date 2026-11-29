@@ -30,7 +30,6 @@ use crate::state::StateStore;
 /// The request handler shared by every connection.
 pub(crate) struct Service {
     config: Arc<VmLauncherConfig>,
-    image_digest: String,
     images: Images,
     state: StateStore,
     locks: WorkspaceLocks,
@@ -60,7 +59,6 @@ impl Service {
     ) -> Self {
         let sockets = SocketDirs::new(config.socket_root.clone(), own_uid);
         Self {
-            image_digest: config.image_digest(),
             config,
             images,
             state,
@@ -106,6 +104,7 @@ impl Service {
             Request::Destroy { workspace_id } => {
                 self.destroy(&workspace_id).await.map(|()| Reply::Done)
             }
+            Request::Inventory => self.inventory(),
         };
         let reply = outcome.unwrap_or_else(|error| Reply::Error(error.to_wire()));
         if let Some(summary) = summary {
@@ -153,6 +152,15 @@ impl Service {
         }
     }
 
+    /// Workspaces whose helper process has not exited, with its generation.
+    fn running_machines(&self) -> Vec<(String, u64)> {
+        self.machines_lock()
+            .iter()
+            .filter(|(_, machine)| machine.running())
+            .map(|(ws, machine)| (ws.clone(), machine.generation))
+            .collect()
+    }
+
     /// Helpers whose process has not exited.
     fn running_count(&self) -> usize {
         self.machines_lock()
@@ -186,7 +194,7 @@ fn describe(request: &Request) -> Option<String> {
         } => format!("stop {} g{generation}", bounded(workspace_id)),
         Request::ResetHome { workspace_id } => format!("reset_home {}", bounded(workspace_id)),
         Request::Destroy { workspace_id } => format!("destroy {}", bounded(workspace_id)),
-        Request::Inspect { .. } | Request::Usage { .. } => return None,
+        Request::Inspect { .. } | Request::Usage { .. } | Request::Inventory => return None,
     };
     Some(text)
 }

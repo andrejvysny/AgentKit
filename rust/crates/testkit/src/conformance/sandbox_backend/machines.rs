@@ -148,3 +148,31 @@ pub(super) async fn home_and_storage_refused_while_running(h: Arc<SandboxHarness
     assert_eq!(stop(&h, 2).await, StopProof::Stopped);
     port(h.backend.destroy_storage(&h.workspace_id).await);
 }
+
+/// The inventory lists what the backend holds for the workspace, read from
+/// the runtime: a running machine with its generation, then storage alone
+/// after a stop, then nothing once the storage is destroyed. Other
+/// workspaces the runtime holds may be listed too.
+pub(super) async fn inventory_lists_machines_and_storage(h: Arc<SandboxHarness>) {
+    let held = |list: Vec<agentkit_workspaces::BackendResource>| {
+        list.into_iter()
+            .find(|resource| resource.workspace_id == h.workspace_id)
+    };
+    assert_eq!(held(port(h.backend.inventory().await)), None);
+    start(&h, 1).await;
+    let running = held(port(h.backend.inventory().await)).expect("listed while running");
+    assert_eq!(
+        (running.running, running.has_storage),
+        (Some(Generation(1)), true)
+    );
+    assert_eq!(stop(&h, 1).await, StopProof::Stopped);
+    let stopped = held(port(h.backend.inventory().await)).expect("storage listed after a stop");
+    assert_eq!((stopped.running, stopped.has_storage), (None, true));
+    port(h.backend.destroy_storage(&h.workspace_id).await);
+    let gone = held(port(h.backend.inventory().await));
+    assert!(
+        gone.as_ref()
+            .is_none_or(|resource| resource.running.is_none() && !resource.has_storage),
+        "{gone:?}"
+    );
+}

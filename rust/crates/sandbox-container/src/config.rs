@@ -56,8 +56,12 @@ pub struct ContainerBackendConfig {
     /// Grace the launcher gives a container before it kills it at a stop.
     pub stop_grace_ms: u64,
     /// The image digest the deployment installed. When set, a machine spec
-    /// naming another digest is refused without asking the launcher.
+    /// naming neither it nor one of `retained_image_digests` is refused
+    /// without asking the launcher.
     pub image_digest: Option<String>,
+    /// Older images the launcher still starts (WP-5.3); read only when
+    /// `image_digest` is set.
+    pub retained_image_digests: Vec<String>,
     /// Limits of each machine's egress proxy (NET-8).
     pub egress: EgressConfig,
     /// `Some` when the launcher starts microVMs (ADR 0040): the workspace
@@ -94,6 +98,7 @@ impl ContainerBackendConfig {
             launcher_timeout: Duration::from_secs(120),
             stop_grace_ms: 10_000,
             image_digest: None,
+            retained_image_digests: Vec::new(),
             egress: EgressConfig::default(),
             microvm_disk_bytes: None,
         }

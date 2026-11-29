@@ -338,6 +338,11 @@ pub(super) async fn advance_generation_compares_and_swaps<T: WorkspaceRepository
         (Generation(2), "sha256:image-2")
     );
     assert_eq!(advanced.state, WorkspaceState::Ready);
+    assert_eq!(
+        advanced.previous_image_digest.as_deref(),
+        Some(ws.image_digest.as_str()),
+        "a changed image keeps the one before"
+    );
     let again = repo
         .advance_generation(&lease, Generation::FIRST, "sha256:image-3", DURING)
         .await;
@@ -361,6 +366,10 @@ pub(super) async fn advance_generation_compares_and_swaps<T: WorkspaceRepository
     );
     assert_eq!(fenced_advance.generation, Generation(3));
     assert_eq!(fenced_advance.state, fenced_at("recovering", 2));
+    assert_eq!(
+        fenced_advance.previous_image_digest.as_deref(),
+        Some("sha256:image-2")
+    );
     port(repo.mark_deleted(&lease, DURING).await);
     let deleted = repo
         .advance_generation(&lease, Generation(3), "sha256:image-4", DURING)

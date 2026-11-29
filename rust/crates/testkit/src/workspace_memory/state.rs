@@ -202,6 +202,7 @@ impl State {
             state: WorkspaceState::Ready,
             generation: Generation::FIRST,
             image_digest: new.image_digest.clone(),
+            previous_image_digest: None,
             holds_user_files: false,
             created_at: new.now,
             last_used_at: new.now,

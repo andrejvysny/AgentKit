@@ -14,10 +14,10 @@ use std::sync::{Arc, Mutex};
 use agentkit_kernel::Runtime;
 use agentkit_testkit::{FakeSandboxBackend, InMemoryWorkspaceRepository, ManualClock, Program};
 use agentkit_workspaces::{
-    AgentId, BackendDescriptor, Binding, DenialBatch, DispatchAck, ExecRequest, FileChunk,
-    Generation, ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy, Observation,
-    OpContext, OperationId, OperationOutcome, OperationRequest, OperationState, Pause, ReadFile,
-    RelPath, SandboxBackend, SandboxError, ServiceConfig, Settlement, Sha256, StopProof,
+    AgentId, BackendDescriptor, BackendResource, Binding, DenialBatch, DispatchAck, ExecRequest,
+    FileChunk, Generation, ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy,
+    Observation, OpContext, OperationId, OperationOutcome, OperationRequest, OperationState, Pause,
+    ReadFile, RelPath, SandboxBackend, SandboxError, ServiceConfig, Settlement, Sha256, StopProof,
     StorageUsage, WorkspaceId, WorkspaceKey, WorkspaceKind, WorkspaceRepository, WorkspaceService,
 };
 use async_trait::async_trait;
@@ -242,6 +242,10 @@ impl SandboxBackend for Recording {
 
     async fn destroy_storage(&self, ws: &WorkspaceId) -> Result<(), SandboxError> {
         self.fake.destroy_storage(ws).await
+    }
+
+    async fn inventory(&self) -> Result<Vec<BackendResource>, SandboxError> {
+        self.fake.inventory().await
     }
 }
 

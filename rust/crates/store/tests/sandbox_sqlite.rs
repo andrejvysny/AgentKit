@@ -196,3 +196,29 @@ async fn a_version_22_database_gains_the_sandbox_tables_on_open() {
         .expect("version");
     assert_eq!(version, agentkit_store::SCHEMA_VERSION);
 }
+
+#[tokio::test]
+async fn a_version_23_database_gains_the_previous_image_column_on_open() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (store, path) = file_store(directory.path());
+    let op = seed(&SqliteWorkspaceRepository::new(store.clone())).await;
+    drop(store);
+    {
+        let raw = rusqlite::Connection::open(&path).expect("raw connection");
+        raw.execute_batch("ALTER TABLE sandbox_workspace DROP COLUMN previous_image_digest;")
+            .expect("drop column");
+        raw.pragma_update(None, "user_version", 23)
+            .expect("downgrade");
+    }
+    let store = SqliteStore::open(&path, 16).expect("migrate");
+    let repo = SqliteWorkspaceRepository::new(store.clone());
+    assert_seeded(&repo, &op).await;
+    let ws = port(repo.workspace(&WorkspaceId::new("ws-1")).await).expect("workspace");
+    assert_eq!(ws.previous_image_digest, None);
+    drop(store);
+    let raw = rusqlite::Connection::open(&path).expect("raw connection");
+    let version: i64 = raw
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(version, agentkit_store::SCHEMA_VERSION);
+}

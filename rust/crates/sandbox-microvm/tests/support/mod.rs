@@ -116,7 +116,7 @@ fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
-fn image(dir: &Path, name: &str, bytes: &[u8]) -> ImageFile {
+pub fn image(dir: &Path, name: &str, bytes: &[u8]) -> ImageFile {
     let path = dir.join(name);
     std::fs::write(&path, bytes).unwrap();
     ImageFile {

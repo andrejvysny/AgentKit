@@ -37,8 +37,8 @@ pub use limits::{
     ResourceLimits, WRITE_FILE_MAX_BYTES,
 };
 pub use machine::{
-    BackendDescriptor, DispatchAck, EntryKind, FileChunk, ListEntries, ListEntry, Listing,
-    MachineHandle, MachineSpec, Observation, ReadFile, StopProof, StorageUsage,
+    BackendDescriptor, BackendResource, DispatchAck, EntryKind, FileChunk, ListEntries, ListEntry,
+    Listing, MachineHandle, MachineSpec, Observation, ReadFile, StopProof, StorageUsage,
 };
 pub use network::{
     DEFAULT_GRANTS, Denial, DenialBatch, DenialRecord, GrantSource, HOST_MAX_BYTES, HostPort,
@@ -52,9 +52,10 @@ pub use operation::{
 pub use path::{PathRoot, REL_PATH_MAX_BYTES, REL_PATH_SEGMENT_MAX_BYTES, RelPath, RelPathError};
 pub use repository::WorkspaceRepository;
 pub use service::{
-    Binding, ExecRequest, ExportFile, FileRef, NetworkDecision, OpContext, OperationOutcome, Pause,
-    QuiesceReport, RecoveryReport, RunningOperation, ServiceConfig, ServiceConfigError, Settlement,
-    StopOutcome, TokioPause, WorkspaceService, WorkspaceStatus, WriteRequest,
+    Binding, ExecRequest, ExportFile, FileRef, ImageChange, NetworkDecision, OpContext,
+    OperationOutcome, Orphan, OrphanReason, Pause, QuiesceReport, RecoveryReport, RunningOperation,
+    ServiceConfig, ServiceConfigError, Settlement, StopOutcome, TokioPause, WorkspaceService,
+    WorkspaceStatus, WriteRequest,
 };
 pub use workspace::{
     Member, MemberRole, NewWorkspace, Workspace, WorkspaceKey, WorkspaceKind, WorkspaceState,

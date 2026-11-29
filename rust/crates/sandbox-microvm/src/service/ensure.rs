@@ -34,6 +34,7 @@ use crate::config::{CONTROL_SOCKET, EGRESS_SOCKET, Shape};
 use crate::disks::{WorkspaceFiles, open_log};
 use crate::error::ServiceError;
 use crate::helper::{HELPER_PROTOCOL, HelperConfig, kernel_cmdline};
+use crate::images::ImageSet;
 use crate::machine::Machine;
 use crate::naming::{WorkspaceId, check_generation, new_token};
 use crate::state::{HelperRecord, Record};
@@ -70,11 +71,11 @@ impl Service {
     ) -> Result<Started, ServiceError> {
         let ws = WorkspaceId::parse(ws)?;
         let generation = check_generation(generation)?;
-        if image_digest != self.image_digest {
+        let Some(image) = self.images.find(image_digest) else {
             return Err(ServiceError::ImageMismatch(
-                "the requested image digest is not the launcher's".into(),
+                "the requested image digest is none of the launcher's images".into(),
             ));
-        }
+        };
         let shape = self.config.shape_of(tier).ok_or_else(|| {
             ServiceError::Invalid("the tier is not one of the configured tiers".into())
         })?;
@@ -90,7 +91,7 @@ impl Service {
                 machine_id: machine_id(&machine),
                 channel_token: machine.token.clone(),
             }),
-            (Plan::Create, _) => self.create(&ws, generation, shape, record).await,
+            (Plan::Create, _) => self.create(&ws, generation, shape, image, record).await,
             (Plan::Existing, None) => Err(ServiceError::Local("no machine is held".into())),
         }
     }
@@ -100,6 +101,7 @@ impl Service {
         ws: &WorkspaceId,
         generation: u64,
         shape: Shape,
+        image: &ImageSet,
         record: Record,
     ) -> Result<Started, ServiceError> {
         self.disks_released(ws)
@@ -107,11 +109,12 @@ impl Service {
             .map_err(ServiceError::DisksHeld)?;
         let slot = self.creating.lock().await;
         self.refuse_at_capacity()?;
-        self.images
+        image
             .check_unchanged()
             .map_err(ServiceError::ImageMismatch)?;
         let token = new_token();
-        let (line, stderr) = self.prepare_files(ws, generation, shape, record, &token)?;
+        let boot = Boot { shape, image };
+        let (line, stderr) = self.prepare_files(ws, generation, boot, record, &token)?;
         // Durable before the spawn: the generation's one helper.
         self.state
             .record_created(ws, generation)
@@ -140,7 +143,7 @@ impl Service {
         &self,
         ws: &WorkspaceId,
         generation: u64,
-        shape: Shape,
+        boot: Boot<'_>,
         record: Record,
         token: &str,
     ) -> Result<(String, std::fs::File), ServiceError> {
@@ -163,7 +166,7 @@ impl Service {
             .sockets
             .prepare(ws, generation)
             .map_err(|error| local("socket directory", error))?;
-        let line = self.helper_line(generation, shape, &files, &socket_dir, token)?;
+        let line = self.helper_line(generation, boot, &files, &socket_dir, token)?;
         let stderr = open_log(&files.helper_log).map_err(|error| local("helper log", error))?;
         Ok((line, stderr))
     }
@@ -238,26 +241,33 @@ impl Service {
     fn helper_line(
         &self,
         generation: u64,
-        shape: Shape,
+        boot: Boot<'_>,
         files: &WorkspaceFiles,
         socket_dir: &Path,
         token: &str,
     ) -> Result<String, ServiceError> {
         let config = HelperConfig {
             protocol: HELPER_PROTOCOL,
-            kernel: utf8(&self.config.kernel.path)?,
-            root_disk: utf8(&self.config.root_disk.path)?,
+            kernel: utf8(boot.image.kernel())?,
+            root_disk: utf8(boot.image.root_disk())?,
             workspace_disk: utf8(&files.workspace_disk)?,
             home_disk: utf8(&files.home_disk)?,
-            cpus: shape.cpus,
-            memory_bytes: shape.memory_bytes,
-            cmdline: kernel_cmdline(generation, &self.image_digest, token),
+            cpus: boot.shape.cpus,
+            memory_bytes: boot.shape.memory_bytes,
+            cmdline: kernel_cmdline(generation, boot.image.digest(), token),
             control_socket: utf8(&socket_dir.join(CONTROL_SOCKET))?,
             egress_socket: utf8(&socket_dir.join(EGRESS_SOCKET))?,
             console_log: utf8(&files.console_log)?,
         };
         serde_json::to_string(&config).map_err(|error| ServiceError::Local(error.to_string()))
     }
+}
+
+/// What one new machine boots: its shape and its image.
+#[derive(Clone, Copy)]
+struct Boot<'a> {
+    shape: Shape,
+    image: &'a ImageSet,
 }
 
 /// Decide from the record and the held machine.

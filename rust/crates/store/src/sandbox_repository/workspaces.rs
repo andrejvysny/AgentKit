@@ -106,7 +106,8 @@ fn save(db: &Connection, workspace: &Workspace) -> Work<Workspace> {
     let (state, reason, fence_generation) = state_columns(&workspace.state)?;
     db.execute(
         "UPDATE sandbox_workspace SET state=?1, fence_reason=?2, generation=?3, image_digest=?4, \
-         holds_user_files=?5, last_used_at=?6, fence_generation=?8 WHERE id=?7",
+         holds_user_files=?5, last_used_at=?6, fence_generation=?8, previous_image_digest=?9 \
+         WHERE id=?7",
         params![
             state,
             reason,
@@ -115,7 +116,8 @@ fn save(db: &Connection, workspace: &Workspace) -> Work<Workspace> {
             workspace.holds_user_files,
             workspace.last_used_at,
             workspace.id.as_str(),
-            fence_generation
+            fence_generation,
+            workspace.previous_image_digest
         ],
     )?;
     Ok(workspace.clone())
@@ -247,10 +249,18 @@ pub(super) fn advance_and_unfence(
         }
         no_open_operation(db, &ws)?;
         ws.generation = next;
-        ws.image_digest = image_digest;
+        set_image(&mut ws, image_digest);
         ws.state = WorkspaceState::Ready;
         Ok(ws)
     })
+}
+
+/// Store `image_digest`; a different one moves the stored one to
+/// `previous_image_digest`.
+fn set_image(ws: &mut Workspace, image_digest: String) {
+    if ws.image_digest != image_digest {
+        ws.previous_image_digest = Some(std::mem::replace(&mut ws.image_digest, image_digest));
+    }
 }
 
 pub(super) fn unfence(db: &Connection, lease: &Lease, now: i64) -> Work<Workspace> {
@@ -288,7 +298,7 @@ pub(super) fn advance_generation(
             .generation
             .next()
             .ok_or_else(|| invalid("generation overflow"))?;
-        ws.image_digest = image_digest;
+        set_image(&mut ws, image_digest);
         if ws.state == WorkspaceState::Busy {
             ws.state = WorkspaceState::Ready;
         }

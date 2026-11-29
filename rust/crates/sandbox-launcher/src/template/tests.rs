@@ -23,6 +23,7 @@ fn body() -> Value {
         ws: &ws,
         generation: 7,
         tier: &tier,
+        image: config.image(DIGEST).expect("the configured image"),
         socket_dir: "/run/aks/m0123456789abcdef0123456",
         channel_token: TOKEN,
     };

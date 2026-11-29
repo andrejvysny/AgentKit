@@ -76,7 +76,7 @@ async fn held_disks_refuse_a_stop_proof_and_a_start() {
         other => panic!("expected an unproven stop, got {other:?}"),
     }
     assert_eq!(service.state.get(&ws).await.stopped_through, 0);
-    let digest = service.image_digest.clone();
+    let digest = service.config.image_digest();
     match service.handle(ensure("ws", &digest)).await {
         Reply::Error(error) => {
             assert_eq!(error.code, LauncherErrorCode::RuntimeFailed);

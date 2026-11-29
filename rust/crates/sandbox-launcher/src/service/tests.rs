@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use agentkit_sandbox_proto::launcher::{LauncherErrorCode, Tier};
+use agentkit_sandbox_proto::launcher::{HeldWorkspace, LauncherErrorCode, Tier};
 
 use super::*;
 use crate::fake::{DIGEST, FakeRuntime, scratch, test_config};

@@ -24,6 +24,19 @@ pub struct BackendDescriptor {
     pub enforces_disk_quota: bool,
 }
 
+/// What a backend holds for one workspace, read from the runtime itself
+/// (WP-5.2): the host compares it with the records to report orphans.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendResource {
+    /// The workspace the machine or storage belongs to.
+    pub workspace_id: WorkspaceId,
+    /// Generation of a machine that runs for it, if any.
+    pub running: Option<Generation>,
+    /// True when its volumes or disk files exist.
+    pub has_storage: bool,
+}
+
 /// What to start for one workspace generation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

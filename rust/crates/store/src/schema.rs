@@ -21,8 +21,9 @@ pub(crate) const APPLICATION_ID: i64 = 0x414b5253;
 /// `agent_inputs` that turns the durable input queue into a per-agent
 /// ordered mailbox; version 16 adds the `tasks_agent` expression index so
 /// per-agent task reads (reconcile, history pages, deletion gate) are not
-/// full scans; version 23 adds the sandbox workspace tables (ADR 0038).
-pub const SCHEMA_VERSION: i64 = 23;
+/// full scans; version 23 adds the sandbox workspace tables (ADR 0038);
+/// version 24 records a sandbox workspace's previous image (WP-5.3).
+pub const SCHEMA_VERSION: i64 = 24;
 const VERSION: i64 = SCHEMA_VERSION;
 
 /// Exclusive-ownership locks for one database file: the lock beside the
@@ -336,6 +337,9 @@ pub(crate) fn open(path: &Path) -> Result<(Connection, Option<Vec<File>>)> {
         if version < 23 {
             migrate_sandbox(&mut connection)?;
         }
+        if version < 24 {
+            migrate_sandbox_images(&mut connection)?;
+        }
     }
     if path != Path::new(":memory:") {
         connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -479,6 +483,9 @@ fn schema_sql(version: i64) -> String {
     if version >= 23 {
         sql.push_str(SANDBOX_SCHEMA);
     }
+    if version >= 24 {
+        sql.push_str(SANDBOX_IMAGES_SCHEMA);
+    }
     sql
 }
 
@@ -583,6 +590,21 @@ fn migrate_sandbox(connection: &mut Connection) -> Result<()> {
     let transaction = connection.transaction()?;
     transaction.execute_batch(SANDBOX_SCHEMA)?;
     transaction.pragma_update(None, "user_version", 23)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// The image a sandbox workspace ran before its last image change, the
+/// target of a rollback (WP-5.3), additive at schema version 24. NULL until
+/// the image first changes.
+const SANDBOX_IMAGES_SCHEMA: &str = r#"
+ALTER TABLE sandbox_workspace ADD COLUMN previous_image_digest TEXT;
+"#;
+
+fn migrate_sandbox_images(connection: &mut Connection) -> Result<()> {
+    let transaction = connection.transaction()?;
+    transaction.execute_batch(SANDBOX_IMAGES_SCHEMA)?;
+    transaction.pragma_update(None, "user_version", 24)?;
     transaction.commit()?;
     Ok(())
 }

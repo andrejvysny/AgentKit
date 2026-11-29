@@ -220,7 +220,12 @@ impl RuntimeApi for FakeRuntime {
 
     async fn volume_sizes(&self) -> Result<BTreeMap<String, Option<u64>>, RuntimeError> {
         let s = self.enter("df".into())?;
-        Ok(s.sizes.clone())
+        // `/system/df` lists every volume; a size set in `sizes` wins.
+        let mut sizes = s.sizes.clone();
+        for name in s.volumes.keys() {
+            sizes.entry(name.clone()).or_insert(Some(0));
+        }
+        Ok(sizes)
     }
 }
 

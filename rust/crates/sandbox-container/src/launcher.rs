@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use agentkit_sandbox_proto::launcher::{LauncherError, Reply, ReplyEnvelope, Request, Tier};
+use agentkit_sandbox_proto::launcher::{
+    HeldWorkspace, LauncherError, Reply, ReplyEnvelope, Request, Tier,
+};
 use agentkit_sandbox_proto::{Envelope, Frame, FrameDecoder, encode_control, parse_control};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -122,6 +124,14 @@ impl LauncherClient {
         }
     }
 
+    /// What the launcher holds, workspace by workspace.
+    pub(crate) async fn inventory(&self) -> Result<Vec<HeldWorkspace>, LauncherFailure> {
+        match self.call(Request::Inventory).await? {
+            Reply::Inventory { workspaces } => Ok(workspaces),
+            other => Err(unexpected("inventory", &other)),
+        }
+    }
+
     /// `reset_home` or `destroy`, which answer `done`.
     pub(crate) async fn done(&self, request: Request) -> Result<(), LauncherFailure> {
         match self.call(request).await? {
@@ -196,6 +206,7 @@ fn unexpected(what: &str, reply: &Reply) -> LauncherFailure {
         Reply::Stopped { .. } => "stopped",
         Reply::Inspected { .. } => "inspected",
         Reply::Usage { .. } => "usage",
+        Reply::Inventory { .. } => "inventory",
         Reply::Done => "done",
         Reply::Error(_) => "error",
     };

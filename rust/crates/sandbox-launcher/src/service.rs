@@ -9,6 +9,7 @@
 //! every decision that needs the workspace empty or a generation absent.
 
 mod ensure;
+mod inventory;
 mod stop;
 mod storage;
 
@@ -143,6 +144,7 @@ impl Service {
             Request::Destroy { workspace_id } => {
                 self.destroy(&workspace_id).await.map(|()| Reply::Done)
             }
+            Request::Inventory => self.inventory().await,
         };
         let reply = outcome.unwrap_or_else(|error| Reply::Error(error.to_wire()));
         if let Some(summary) = summary {
@@ -219,7 +221,7 @@ fn describe(request: &Request) -> Option<String> {
         } => format!("stop {} g{generation}", bounded(workspace_id)),
         Request::ResetHome { workspace_id } => format!("reset_home {}", bounded(workspace_id)),
         Request::Destroy { workspace_id } => format!("destroy {}", bounded(workspace_id)),
-        Request::Inspect { .. } | Request::Usage { .. } => return None,
+        Request::Inspect { .. } | Request::Usage { .. } | Request::Inventory => return None,
     };
     Some(text)
 }
