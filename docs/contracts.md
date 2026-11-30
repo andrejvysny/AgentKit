@@ -110,6 +110,8 @@ TS type narrows it to the union below while still accepting any string.
 | `context_budget_fallback` | host (`turn/turn-runner.ts`, `context/budget.ts`) | Agent-session turns only. No session `context.windowTokens`, stored model `contextWindowTokens` or provider `maxContextTokens` says how large the window is, so the budget assumed 32768 tokens. Refresh the provider's models or set `context.windowTokens` on the session. |
 | `context_trimmed` | host (`turn/turn-runner.ts`, `context/budget.ts`) | Agent-session turns only. The transcript exceeded the window budget (window − reserve − tool definitions), so the oldest whole turns were left out of this pass. The message carries the turns dropped and the estimated tokens. Stored history is untouched. |
 | `compaction_failed` | host (`turn/turn-runner.ts`, `context/compactor.ts`) | Agent-session turns only. The summarizer request failed (provider error, non-completed run, empty summary), so the pass fell back to `context_trimmed` trimming. The message carries no model text. |
+| `advisor_config_invalid` | Rust (`chat/chat.rs`) | The turn's frozen `advisor` object (payload, or the session descriptor's `context.advisor` for a subagent child) is invalid: no `model`, a `providerSnapshot` whose model differs, or an unknown `profile`. The message names the reason. The turn runs without the advisor tool (ADR 0042). |
+| `advisor_unavailable` | Rust (`chat/chat.rs`) | The turn asked for an advisor, but its provider could not be resolved (unknown `providerId`, a snapshot the host's factory refused, or no factory for a snapshot), or the tool could not join the turn's registry. The turn runs without the advisor tool (ADR 0042). A failed consult is not this warning: it is a failed `advisor` tool result with its own `errorCode` (`max_uses_exceeded`, `prompt_too_long`, `too_many_requests`, `overloaded`, `execution_time_exceeded`, `advisor_consent_required`, `cancelled`, `unavailable`). |
 | `skill_unavailable` | host (`turn/turn-runner.ts`) | Agent-session turns only. A Skill the session carries over could not be activated (missing, or its revision or content hash changed). The message names the skill id; the turn went on without it. |
 | `project_instructions_unavailable` | host (`turn/turn-runner.ts`, `context/instructions.ts`) | Agent-session turns only. An `AGENTS.md` / `CLAUDE.md` in the session workspace could not be read (symlink or outside the root) or exceeded 64 KiB and was truncated. |
 | `prefix_refrozen` | Rust (`chat/prefix.rs`) | Agent-session turns only. The frozen prompt head (tools, system text, project rules, core memory or request parameters) differs from the session's recorded prefix, so the record was replaced under a new revision. `data` also carries `revision` and `changed` (names among `tools`, `system`, `rules`, `memoryCore`, `params`). A provider cache restarts from this request (ADR 0028). |
@@ -404,6 +406,13 @@ optional throughout: `OpenAiCompatibleClient` only emits `run.usage` when
 the server actually reported usage (it sets `stream_options: { include_usage:
 true }` on every streamed request to ask for it, but not every
 OpenAI-compatible server honors that).
+
+An advisor consult (ADR 0042) reports the advisor's provider calls as
+`run.usage` events of the executor's run with three more fields: `role:
+"advisor"`, `toolCallId` (the `advisor` call they answered) and `providerId`
+(the advisor's provider). A consumer that sums the executor's context use
+must skip them; a billing consumer must charge them to that provider and
+`model`, not to the executor's.
 
 Normalized `run.usage` counters are additive snake_case fields:
 `input_uncached`, `cache_read`, `cache_write_short`, `cache_write_long`,

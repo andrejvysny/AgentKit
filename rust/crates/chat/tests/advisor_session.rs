@@ -1,0 +1,187 @@
+//! Advisor consult in a durable session turn (ADR 0042): the advisor the
+//! session descriptor carries (a subagent child's inherited one) survives the
+//! session's profile filter and frozen manifest, and a direct call is
+//! answered by the advisor model on the executor's provider.
+#![cfg(unix)]
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+use agentkit_chat::*;
+use agentkit_core::{
+    ChatProvider, ChatRequest, ProviderEvent, ProviderStream, ToolCall, ToolRegistry,
+};
+use agentkit_engine::{SharedRuntime, SystemRuntime, TaskExecutor};
+use agentkit_sessions::*;
+use agentkit_store::{SqliteStore, TaskStatus};
+use async_trait::async_trait;
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+/// Executor model "small" calls the advisor once, then answers; the advisor
+/// model "big" answers with advice. One provider serves both.
+struct Shared {
+    seen: Arc<Mutex<Vec<ChatRequest>>>,
+}
+#[async_trait]
+impl ChatProvider for Shared {
+    fn id(&self) -> &str {
+        "test"
+    }
+    fn stream_chat(&self, input: ChatRequest, _: CancellationToken) -> ProviderStream {
+        let executor_calls = self
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.model == "small")
+            .count();
+        let advisor = input.model == "big";
+        self.seen.lock().unwrap().push(input);
+        let event = if advisor {
+            ProviderEvent::Completed {
+                content: "Run the tests before answering.".into(),
+                tool_calls: vec![],
+                finish_reason: "stop".into(),
+            }
+        } else if executor_calls == 0 {
+            ProviderEvent::Completed {
+                content: String::new(),
+                tool_calls: vec![ToolCall {
+                    id: "adv1".into(),
+                    name: "advisor".into(),
+                    arguments_json: "{}".into(),
+                }],
+                finish_reason: "tool_calls".into(),
+            }
+        } else {
+            ProviderEvent::Completed {
+                content: "answer".into(),
+                tool_calls: vec![],
+                finish_reason: "stop".into(),
+            }
+        };
+        Box::pin(futures::stream::iter(vec![Ok(event)]))
+    }
+}
+
+#[tokio::test]
+async fn an_inherited_advisor_is_offered_and_answers_in_a_session() {
+    let store = SqliteStore::memory(64).expect("store");
+    let seen = Arc::new(Mutex::new(vec![]));
+    let executor: Arc<dyn TaskExecutor<SqliteStore>> = Arc::new(AgentExecutor::new(
+        Arc::new(Shared {
+            seen: Arc::clone(&seen),
+        }),
+        Arc::new(ToolRegistry::new()),
+    ));
+    let runtime: SharedRuntime = Arc::new(SystemRuntime);
+    let host = AgentHost::new(
+        store.clone(),
+        HashMap::from([(CHAT_TURN_TASK_KIND.to_owned(), executor)]),
+        Arc::clone(&runtime),
+        HostOptions::default(),
+    )
+    .unwrap();
+    let service = AgentSessionService::new(AgentSessionServiceDeps {
+        store: store.clone(),
+        runtime,
+        plan_approval: None,
+        wake: Some(host.wake_handle()),
+    });
+    service
+        .create_session(&CreateSessionInput {
+            session_id: Some("s1".into()),
+            title: None,
+            profile_id: "coding".into(),
+            profile_digest: None,
+            reasoning_effort: None,
+            content_selection: None,
+            provider_id: None,
+            model: Some("small".into()),
+            workspace: None,
+            context: Some(json!({"advisor": {"model": "big", "profile": "strict"}})),
+            skills: None,
+            turn_kind: None,
+            execution_mode: None,
+            metadata: None,
+        })
+        .await
+        .unwrap();
+    host.set_session_flush_planner(Arc::new(service.clone()))
+        .await;
+    let sent = service
+        .send(
+            "s1",
+            &SendInput {
+                frozen_payload: None,
+                content: json!("fix it"),
+                input_id: Some("in1".into()),
+                when_busy: WhenBusy::Reject,
+                turn_id: None,
+                on_settled: None,
+            },
+        )
+        .await
+        .unwrap();
+    let AgentSendResult::Turn { turn_id, .. } = sent else {
+        panic!("an idle session starts the turn");
+    };
+    for _ in 0..10 {
+        host.run_once().await.expect("run");
+        if store
+            .get_task(&turn_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status
+            .is_terminal()
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        store.get_task(&turn_id).await.unwrap().unwrap().status,
+        TaskStatus::Completed
+    );
+    let seen = seen.lock().unwrap();
+    let first = seen
+        .iter()
+        .find(|request| request.model == "small")
+        .unwrap();
+    assert!(first.tools.iter().any(|tool| tool.name == "advisor"));
+    let system: String = first
+        .messages
+        .iter()
+        .filter(|message| message.role == "system")
+        .map(|message| message.content.as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert!(
+        system.contains("Rule: your first write"),
+        "strict block in S2"
+    );
+    assert_eq!(
+        seen.iter().filter(|request| request.model == "big").count(),
+        1
+    );
+    let last = seen
+        .iter()
+        .rev()
+        .find(|request| request.model == "small")
+        .unwrap();
+    let advice = last
+        .messages
+        .iter()
+        .find(|message| message.tool_call_id.as_deref() == Some("adv1"))
+        .expect("the consult result is in the executor's history");
+    assert!(
+        advice
+            .content
+            .as_str()
+            .unwrap()
+            .contains("Run the tests before answering.")
+    );
+}

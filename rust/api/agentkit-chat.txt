@@ -2,6 +2,14 @@ pub mod agentkit_chat
 pub use agentkit_chat::Authorization
 pub use agentkit_chat::MutationIdentity
 pub use agentkit_chat::ProposalApplier
+pub enum agentkit_chat::AdvisorPolicyError
+pub agentkit_chat::AdvisorPolicyError::MissingModel
+pub agentkit_chat::AdvisorPolicyError::NotAnObject
+pub agentkit_chat::AdvisorPolicyError::SnapshotModelMismatch
+pub agentkit_chat::AdvisorPolicyError::UnknownProfile
+pub enum agentkit_chat::AdvisorProfile
+pub agentkit_chat::AdvisorProfile::Standard
+pub agentkit_chat::AdvisorProfile::Strict
 pub enum agentkit_chat::ChatError
 pub agentkit_chat::ChatError::ActorAllowanceRequiresExactScopeAndPayload
 pub agentkit_chat::ChatError::AssistantPlaceholderRequired
@@ -92,6 +100,18 @@ pub agentkit_chat::TurnNoteKind::ToolNamespaceRemoved
 pub agentkit_chat::TurnNoteKind::ToolsetRecommendation
 impl agentkit_chat::TurnNoteKind
 pub fn agentkit_chat::TurnNoteKind::as_str(self) -> &'static str
+pub struct agentkit_chat::AdvisorPolicy
+pub agentkit_chat::AdvisorPolicy::context_tokens: u64
+pub agentkit_chat::AdvisorPolicy::max_output_tokens: u64
+pub agentkit_chat::AdvisorPolicy::max_uses_per_turn: u32
+pub agentkit_chat::AdvisorPolicy::model: alloc::string::String
+pub agentkit_chat::AdvisorPolicy::profile: agentkit_chat::AdvisorProfile
+pub agentkit_chat::AdvisorPolicy::provider_id: core::option::Option<alloc::string::String>
+pub agentkit_chat::AdvisorPolicy::provider_snapshot: core::option::Option<serde_json::value::Value>
+pub agentkit_chat::AdvisorPolicy::triggers: agentkit_core::consult::ConsultTriggers
+impl agentkit_chat::AdvisorPolicy
+pub fn agentkit_chat::AdvisorPolicy::from_payload(&serde_json::value::Value) -> core::result::Result<core::option::Option<Self>, agentkit_chat::AdvisorPolicyError>
+pub fn agentkit_chat::AdvisorPolicy::word_limit(&self) -> u64
 pub struct agentkit_chat::AgentExecutor
 impl agentkit_chat::AgentExecutor
 pub fn agentkit_chat::AgentExecutor::new(alloc::rcs::arc::Arc<dyn agentkit_core::types::ChatProvider>, alloc::rcs::arc::Arc<agentkit_core::registry::ToolRegistry>) -> Self
@@ -121,6 +141,7 @@ pub agentkit_chat::AgentExecutorOptions::max_output_tokens: core::option::Option
 pub agentkit_chat::AgentExecutorOptions::max_tool_calls_per_iteration: usize
 pub agentkit_chat::AgentExecutorOptions::max_tool_iterations: u32
 pub agentkit_chat::AgentExecutorOptions::output: core::option::Option<alloc::rcs::arc::Arc<agentkit_core::output::OutputGate>>
+pub agentkit_chat::AgentExecutorOptions::parallel_read_tools: bool
 pub agentkit_chat::AgentExecutorOptions::project_instructions: core::option::Option<alloc::rcs::arc::Arc<dyn agentkit_chat::ProjectInstructionsSource>>
 pub agentkit_chat::AgentExecutorOptions::provider_factory: core::option::Option<alloc::rcs::arc::Arc<dyn agentkit_sessions::ports::ChatProviderFactory>>
 pub agentkit_chat::AgentExecutorOptions::providers: core::option::Option<alloc::rcs::arc::Arc<agentkit_chat::ProviderRegistry>>
@@ -146,6 +167,9 @@ impl core::default::Default for agentkit_chat::AttachmentBudgets
 pub fn agentkit_chat::AttachmentBudgets::default() -> Self
 pub struct agentkit_chat::AttachmentResolveContext
 pub agentkit_chat::AttachmentResolveContext::chat_id: alloc::string::String
+pub struct agentkit_chat::ChatConsultant
+impl agentkit_core::consult::Consultant for agentkit_chat::ChatConsultant
+pub fn agentkit_chat::ChatConsultant::consult<'life0, 'async_trait>(&'life0 self, agentkit_core::consult::ConsultRequest, tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = agentkit_core::consult::ConsultOutcome> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub struct agentkit_chat::ChatHookTimeouts
 pub agentkit_chat::ChatHookTimeouts::attachments_ms: u64
 pub agentkit_chat::ChatHookTimeouts::context_ms: u64
@@ -223,6 +247,8 @@ pub agentkit_chat::TurnNote::subject: core::option::Option<alloc::string::String
 pub agentkit_chat::TurnNote::text: alloc::string::String
 impl agentkit_chat::TurnNote
 pub fn agentkit_chat::TurnNote::new(agentkit_chat::TurnNoteKind, core::option::Option<&str>, &str) -> Self
+pub const agentkit_chat::ADVISOR_DEFAULT_MAX_OUTPUT_TOKENS: u64
+pub const agentkit_chat::ADVISOR_DEFAULT_MAX_USES_PER_TURN: u32
 pub const agentkit_chat::CORE_MEMORY_METADATA_KEY: &str
 pub const agentkit_chat::EMULATED_TOOL_CALL_MESSAGE: &str
 pub const agentkit_chat::MAX_INSTRUCTION_BYTES: usize
@@ -266,6 +292,7 @@ pub fn agentkit_chat::UsageAuthorizer::authorize<'life0, 'life1, 'life2, 'async_
 pub fn agentkit_chat::UsageAuthorizer::record<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = agentkit_chat::ChatResult<()>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_chat::append_to_system_prompt(core::option::Option<&str>, &str) -> core::option::Option<alloc::string::String>
 pub async fn agentkit_chat::append_turn_note(&agentkit_store::actor::SqliteStore, &str, agentkit_chat::TurnNote, i64) -> agentkit_chat::ChatResult<()>
+pub fn agentkit_chat::executor_prompt_block(agentkit_chat::AdvisorProfile) -> alloc::string::String
 pub fn agentkit_chat::is_mutating_subagent_tool(&str) -> bool
 pub async fn agentkit_chat::load_project_instructions(&dyn agentkit_chat::ProjectInstructionsSource, &str, bool) -> core::option::Option<agentkit_chat::ProjectInstructionsBlock>
 pub fn agentkit_chat::looks_like_emulated_tool_call(&str, &std::collections::hash::set::HashSet<alloc::string::String>) -> bool

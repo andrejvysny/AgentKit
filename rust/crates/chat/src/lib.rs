@@ -14,6 +14,12 @@ mod turn_context;
 pub use budget::{
     RoleTaskOverrides, parse_budget_limits, restore_execution_budget, task_overrides,
 };
+pub use chat::consult::{
+    AdvisorPolicy, AdvisorProfile, ChatConsultant,
+    DEFAULT_MAX_OUTPUT_TOKENS as ADVISOR_DEFAULT_MAX_OUTPUT_TOKENS,
+    DEFAULT_MAX_USES_PER_TURN as ADVISOR_DEFAULT_MAX_USES_PER_TURN,
+    PolicyError as AdvisorPolicyError, executor_prompt_block,
+};
 pub use chat::{
     AgentExecutor, AgentExecutorOptions, AttachmentBudgets, ChatHookTimeouts, ChatHostExt,
     CorrectionConfig, SubmitChat,

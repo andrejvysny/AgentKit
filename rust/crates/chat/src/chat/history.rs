@@ -736,7 +736,11 @@ impl DurableEvents {
             && let Some(usage) = &self.usage
         {
             let mut record = event["data"].clone();
-            record["providerId"] = self.provider_id.clone().into();
+            // An advisor consult (ADR 0042) bills its own provider.
+            let advisor = record["role"] == "advisor" && record["providerId"].is_string();
+            if !advisor {
+                record["providerId"] = self.provider_id.clone().into();
+            }
             record["runId"] = self.context.task.task_id.clone().into();
             record["at"] = event["timestamp"].clone();
             // Durable usage remains authoritative when an external meter is unavailable.
@@ -748,7 +752,9 @@ impl DurableEvents {
             )
             .await;
         }
+        // The calibration learns the executor's estimate error only.
         if event["type"] == "run.usage"
+            && event["data"]["role"] != "advisor"
             && let Some(tracker) = &self.calibration
         {
             tracker.observe(&event["data"]).await;

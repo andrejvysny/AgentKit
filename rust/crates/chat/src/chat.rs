@@ -11,6 +11,7 @@ mod compaction;
 mod compaction_prompts;
 mod compaction_request;
 mod compaction_runner;
+pub(crate) mod consult;
 mod context_budget;
 mod hooks;
 mod masking;
@@ -313,6 +314,10 @@ impl AgentExecutor {
             Some(profile) => profile.filter_tools(&registry)?,
             None => registry,
         };
+        // Advisor consult (ADR 0042): the tool joins after the profile
+        // filter, because the host's frozen policy, not the profile, decides.
+        let turn = consult::Turn::of(&options, &context, chat_id, &self.provider, &provider);
+        let (registry, advisor) = consult::attach(&turn, registry, stage_tools).await?;
         // Deferred tools (roadmap 2.3): bind the meta tools and read this
         // session's classification before the system prompt is built, because
         // the catalog index is part of S2.
@@ -369,6 +374,7 @@ impl AgentExecutor {
         // surfaced as a `run.warning` event (TS turn-runner parity). It is
         // segment S3 of the prompt layout (ADR 0028), a system block of its
         // own behind the S2 policy text.
+        let base_prompt = consult::with_prompt_block(base_prompt, advisor.as_ref());
         let base_prompt = match deferred_index.as_deref() {
             Some(index) => Some(match base_prompt {
                 Some(existing) if !existing.is_empty() => format!("{existing}\n\n{index}"),
@@ -867,6 +873,8 @@ impl AgentExecutor {
             turn_start,
             record_identity,
             output: options.output.clone(),
+            consult_triggers: consult::triggers(advisor.as_ref()),
+            consultant: consult::consultant(advisor, &options, &context, chat_id),
             tool_metadata: serde_json::Map::from_iter((!live_reads.is_empty()).then(|| {
                 (
                     agentkit_core::LIVE_READS_METADATA_KEY.to_owned(),
