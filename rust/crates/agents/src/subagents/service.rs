@@ -3495,6 +3495,15 @@ fn child_context(
     child_pair: (Option<&str>, Option<&str>),
 ) -> Option<Value> {
     let mut context = parent.filter(|value| value.is_object()).cloned();
+    // The parent turn's frozen advisor (ADR 0042) carries over: a child
+    // consults the same advisor under the same caps.
+    if let Some(advisor) = parent_payload
+        .get("advisor")
+        .filter(|value| value.is_object())
+    {
+        let context = context.get_or_insert_with(|| serde_json::json!({}));
+        context["advisor"] = advisor.clone();
+    }
     let admitted = parent_payload
         .get("contextWindowTokens")
         .and_then(Value::as_u64)
@@ -3509,4 +3518,18 @@ fn child_context(
         context["windowTokens"] = window.into();
     }
     context
+}
+
+#[cfg(test)]
+mod child_advisor_tests {
+    use super::child_context;
+    use serde_json::json;
+
+    #[test]
+    fn the_parent_turns_advisor_carries_into_the_child_context() {
+        let payload = json!({"advisor": {"model": "big", "maxUsesPerTurn": 2}});
+        let context = child_context(None, &payload, (None, None), (None, None)).unwrap();
+        assert_eq!(context["advisor"]["model"], "big");
+        assert!(child_context(None, &json!({}), (None, None), (None, None)).is_none());
+    }
 }

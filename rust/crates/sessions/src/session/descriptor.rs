@@ -23,6 +23,7 @@
 //!   `0 < target < trigger <= 1` and `0 < minGain < 1`) and positive integers
 //!   (`keepRecentTurns`, `keepRecentTokens`, `imageMaxAgeTurns`); a retired `toolResultElision`
 //!   key is dropped, except `false` reads as `masking.enabled = false`;
+//!   `advisor` is absent or a record (ADR 0042), checked by the chat executor;
 //!   `autoCompaction` is absent or a bool: the session's own switch for
 //!   automatic compaction, which overrides the executor's default (roadmap
 //!   2.5), so any profile can turn it on or off;
@@ -250,6 +251,15 @@ fn read_context(raw: Option<&Value>) -> Field<Value> {
         }
         Some(_) => return Field::Malformed,
     }
+    // A frozen advisor (ADR 0042) inherited from a parent turn; the chat
+    // executor validates its content and skips a bad one with a warning.
+    match raw.get("advisor") {
+        None | Some(Value::Null) => {}
+        Some(advisor @ Value::Object(_)) => {
+            out.insert("advisor".into(), advisor.clone());
+        }
+        Some(_) => return Field::Malformed,
+    }
     // `toolResultElision` is retired (ADR 0034 addendum): the key is dropped,
     // except that the legacy opt-out (`false`) still reads as masking off.
     let legacy_off = raw.get("toolResultElision") == Some(&Value::Bool(false));
@@ -439,4 +449,24 @@ pub fn session_content_selection(descriptor: &Value) -> Option<Value> {
         return None;
     }
     serde_json::to_value(selection).ok()
+}
+
+#[cfg(test)]
+mod advisor_context_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_inherited_advisor_record_is_kept_and_a_scalar_is_malformed() {
+        let kept = read_context(Some(&json!({"advisor": {"model": "big"}})));
+        assert!(matches!(kept, Field::Valid(value) if value["advisor"]["model"] == "big"));
+        assert!(matches!(
+            read_context(Some(&json!({"advisor": "big"}))),
+            Field::Malformed
+        ));
+        assert!(matches!(
+            read_context(Some(&json!({"advisor": null}))),
+            Field::Valid(value) if value.get("advisor").is_none()
+        ));
+    }
 }
