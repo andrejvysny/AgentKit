@@ -149,6 +149,10 @@ impl Classification {
     }
 
     fn is_direct(&self, name: &str) -> bool {
+        // The advisor is only useful when the model sees it (ADR 0042).
+        if name == crate::ADVISOR_TOOL {
+            return true;
+        }
         match &self.direct {
             DirectSet::Names(names) => names.contains(name),
             DirectSet::Unspecified => !self.deferred_hints.contains(name),
@@ -228,6 +232,9 @@ impl Classification {
         for definition in direct.iter().rev() {
             if excess == 0 {
                 break;
+            }
+            if definition.name == crate::ADVISOR_TOOL {
+                continue;
             }
             if out.insert(definition.name.clone()) {
                 excess -= 1;

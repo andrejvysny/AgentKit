@@ -2,6 +2,7 @@
 mod budget;
 mod cache;
 mod call_pipeline;
+mod consult;
 mod deferred;
 mod dialect;
 mod dispatch;
@@ -37,6 +38,11 @@ mod types;
 pub use budget::{BudgetCheckpoint, BudgetLimits, BudgetSnapshot, ExecutionBudget};
 pub use call_pipeline::{
     AliasRule, AliasTable, Normalised, UNNAMED_TOOL, closest_names, normalise,
+};
+pub use consult::{
+    ADVISOR_TOOL, AdvisorTool, CONSULT_CAPABILITY, ConsultFailure, ConsultOutcome, ConsultReply,
+    ConsultRequest, ConsultTriggers, Consultant, MAX_QUESTION_CHARS, advisor_tool_definition,
+    consult_question, consult_result,
 };
 // The event type names the public `RunHandle`/`RunEventSink` surfaces; hosts
 // (and this crate's own tests) need it without a parallel contracts import.

@@ -36,6 +36,24 @@ pub(crate) fn append_stop_retrying(outcome: &mut ToolOutcome) {
     model["summary"] = crate::failure_catalog::with_stop_retrying(&current).into();
     outcome.model_json = envelope::stringify(&model);
 }
+/// Add a harness line to a result's summary (ADR 0042 nudge).
+pub(crate) fn append_line(outcome: &mut ToolOutcome, line: &str) {
+    let Ok(mut model) = serde_json::from_str::<Value>(&outcome.model_json) else {
+        return;
+    };
+    let current = model["summary"]
+        .as_str()
+        .or_else(|| outcome.data["errorMessage"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    model["summary"] = if current.is_empty() {
+        line.to_owned()
+    } else {
+        format!("{current}\n{line}")
+    }
+    .into();
+    outcome.model_json = envelope::stringify(&model);
+}
 const CUT_OFF_HINT: &str = "Your output reached its limit before this call was complete. Send the content in smaller parts, for example several shorter calls.";
 /// A call whose arguments broke because the output limit cut the turn: tell
 /// the model why, so it splits the work instead of resending the same call.
@@ -277,7 +295,7 @@ where
     }
 }
 
-fn outcome(
+pub(crate) fn outcome(
     call: &ToolCall,
     result: Result<crate::ToolResult, CoreError>,
     max: usize,

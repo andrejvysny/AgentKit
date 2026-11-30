@@ -473,6 +473,12 @@ impl ToolRegistry {
         })
     }
     pub(crate) fn is_deferred(&self, name: &str) -> bool {
+        // The advisor answers direct calls even when it joined a session
+        // after its manifest was fixed: the harness triggers and the prompt
+        // block call it by name (ADR 0042 §8).
+        if name == crate::ADVISOR_TOOL {
+            return false;
+        }
         self.frozen.get().is_some_and(|frozen| {
             frozen.deferred.iter().any(|deferred| {
                 self.canonical_in_surface(deferred) == name

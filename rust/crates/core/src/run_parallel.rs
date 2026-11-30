@@ -38,7 +38,11 @@ impl State {
     /// that is neither a plan tool, a meta tool nor a `tool_call` pass-through
     /// (their effect is the inner tool's, so they stay sequential).
     fn parallel_readable(&self, registry: &ToolRegistry, prepared: &Prepared) -> bool {
-        if prepared.failure.is_some() || prepared.outer.is_some() {
+        // A consult must see the results of the calls before it.
+        if prepared.failure.is_some()
+            || prepared.outer.is_some()
+            || prepared.call.name == crate::ADVISOR_TOOL
+        {
             return false;
         }
         let Some(tool) = registry.get(&prepared.call.name) else {

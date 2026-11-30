@@ -74,6 +74,11 @@ pub struct RunOptions {
     /// (at most four at a time). Results, events and records keep the call
     /// order, and every other call stays sequential. On by default.
     pub parallel_read_tools: bool,
+    /// Advisor consult (ADR 0042): when set, a call of the `advisor` tool is
+    /// answered by this consultant instead of the registry tool.
+    pub consultant: Option<Arc<dyn crate::Consultant>>,
+    /// Harness-fired consults; inert without a consultant.
+    pub consult_triggers: crate::ConsultTriggers,
     /// Index in `request.messages` of the current turn's user message, when
     /// the host knows it. The quoted-call guard reads the turn's output from
     /// there, so a user message seeded after it (a steer, a correction
@@ -114,6 +119,8 @@ impl Default for RunOptions {
             record_identity: crate::RecordIdentity::default(),
             output: None,
             parallel_read_tools: true,
+            consultant: None,
+            consult_triggers: crate::ConsultTriggers::default(),
             turn_start: None,
         }
     }
@@ -193,6 +200,8 @@ struct State {
     /// Per identical call (`tool_record::call_identity`): the last step it
     /// failed in and how many separate steps it failed in.
     failed_steps: HashMap<(String, String), (u32, u32)>,
+    /// Advisor trigger bookkeeping (ADR 0042).
+    consults: crate::consult::ConsultTracker,
 }
 /// How long a terminal/usage event may wait for a full channel after the run
 /// was cancelled.
@@ -251,6 +260,7 @@ impl State {
             step_finish: String::new(),
             repeated_failure: false,
             failed_steps: HashMap::new(),
+            consults: Default::default(),
             options,
             sender,
         }
@@ -509,6 +519,23 @@ impl State {
                 if self.repeated_failure && !self.interrupted() {
                     return self.end_repeated_failure().await;
                 }
+                if self.options.consultant.is_some()
+                    && self
+                        .consults
+                        .wants_failure_consult(&self.options.consult_triggers)
+                    && !self.interrupted()
+                {
+                    self.consults.forced_failure = true;
+                    let call = self.consults.forced_call(
+                        self.options.runtime.id_with_prefix("advisor_h"),
+                        crate::consult::FAILURE_QUESTION,
+                    );
+                    self.tools(&registry, &HashSet::new(), "", vec![call], 1, true)
+                        .await?;
+                    if self.suspended {
+                        return Ok(Terminal::Completed);
+                    }
+                }
                 // Steers are polled ONLY here: after tools ran and another
                 // model call follows. Not before the first request, after a
                 // final answer, or on the last iteration; leftovers stay
@@ -519,6 +546,27 @@ impl State {
                 }
             } else {
                 self.check()?;
+                if self.options.consultant.is_some()
+                    && iteration < self.options.max_tool_iterations
+                    && self
+                        .consults
+                        .wants_finish_consult(&self.options.consult_triggers)
+                    && !self.interrupted()
+                {
+                    // The answer becomes the text of the step that consults;
+                    // the model answers again with the advice in view.
+                    self.consults.forced_finish = true;
+                    let call = self.consults.forced_call(
+                        self.options.runtime.id_with_prefix("advisor_h"),
+                        crate::consult::FINISH_QUESTION,
+                    );
+                    self.tools(&registry, &HashSet::new(), &content, vec![call], 1, true)
+                        .await?;
+                    if self.suspended {
+                        return Ok(Terminal::Completed);
+                    }
+                    continue;
+                }
                 if turn.finish == "tool_calls" && !turn.saw_no_tool_warning {
                     self.warning("tool_call_unparseable","Provider reported finish_reason=tool_calls but emitted no usable tool call.").await?;
                 }
@@ -554,6 +602,40 @@ impl State {
         .await?;
         Ok(Terminal::Completed)
     }
+    /// One advisor consult (ADR 0042) over the request as the executor sees
+    /// it now. Its usage is reported as `run.usage` with `role: "advisor"`.
+    async fn consult(
+        &mut self,
+        consultant: &dyn crate::Consultant,
+        call: &ToolCall,
+    ) -> Result<tool_execution::ToolOutcome, CoreError> {
+        let request = crate::ConsultRequest {
+            run_id: self.run_id.clone(),
+            tool_call_id: call.id.clone(),
+            executor_model: self.options.request.model.clone(),
+            messages: self.messages.clone(),
+            tools: self.options.request.tools.clone(),
+            question: crate::consult_question(call),
+            turn_start: self.options.turn_start,
+            step: self.iteration,
+        };
+        let outcome = consultant
+            .consult(request, self.options.cancellation.child_token())
+            .await;
+        for mut usage in outcome.usage.iter().cloned() {
+            usage["step"] = self.iteration.into();
+            usage["role"] = "advisor".into();
+            usage["toolCallId"] = call.id.clone().into();
+            self.emit("run.usage", usage).await?;
+        }
+        let result = crate::consult_result(&outcome, self.options.limits.clone());
+        Ok(tool_execution::outcome(
+            call,
+            Ok(result),
+            self.options.limits.max_bytes,
+            &self.options.limits,
+        ))
+    }
     /// Asking again would only repeat the call that already failed three
     /// times, so the run completes instead of spending its iterations.
     async fn end_repeated_failure(&mut self) -> Result<Terminal, CoreError> {
@@ -573,6 +655,10 @@ impl State {
     /// failed in three separate model steps. Identical calls in one reply
     /// count once, so the model has read the failure before it repeats.
     fn failed_in_third_step(&mut self, call: &ToolCall) -> bool {
+        // A failed consult never ends the turn (ADR 0042 §4).
+        if call.name == crate::ADVISOR_TOOL {
+            return false;
+        }
         let key = crate::tool_record::call_identity(&call.name, &call.arguments_json);
         let (last_step, steps) = self.failed_steps.entry(key).or_insert((0, 0));
         if *last_step != self.iteration {
@@ -1031,6 +1117,10 @@ impl State {
                         call_started_ms = early.started_ms;
                         call_finished_ms = Some(early.finished_ms);
                         early.outcome
+                    } else if call.name == crate::ADVISOR_TOOL
+                        && let Some(consultant) = self.options.consultant.clone()
+                    {
+                        self.consult(consultant.as_ref(), call).await?
                     } else {
                         tool_execution::execute(
                             registry,
@@ -1144,6 +1234,23 @@ impl State {
             }
             if verdict.stop_retrying {
                 tool_execution::append_stop_retrying(&mut outcome);
+            }
+            if self.options.consultant.is_some() {
+                let effect = registry
+                    .get(&call.name)
+                    .map(|tool| tool.definition().effect.clone());
+                self.consults.observe(
+                    &call.name,
+                    effect.as_deref(),
+                    outcome.kind == "run.tool.succeeded",
+                );
+                if self
+                    .consults
+                    .wants_nudge(&self.options.consult_triggers, self.iteration)
+                {
+                    self.consults.nudged = true;
+                    tool_execution::append_line(&mut outcome, crate::consult::NUDGE_LINE);
+                }
             }
             let mut message = ChatMessage::text("tool", &outcome.model_json);
             message.tool_call_id = Some(call.id.clone());

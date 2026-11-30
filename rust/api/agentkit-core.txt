@@ -103,6 +103,17 @@ pub agentkit_core::CallFailure::Class(agentkit_contracts::dto::ai_run_tool_recor
 pub agentkit_core::CallFailure::Code
 pub agentkit_core::CallFailure::Code::code: &'a str
 pub agentkit_core::CallFailure::Code::message: &'a str
+pub enum agentkit_core::ConsultFailure
+pub agentkit_core::ConsultFailure::Cancelled
+pub agentkit_core::ConsultFailure::ConsentRequired
+pub agentkit_core::ConsultFailure::MaxUsesExceeded
+pub agentkit_core::ConsultFailure::Overloaded
+pub agentkit_core::ConsultFailure::PromptTooLong
+pub agentkit_core::ConsultFailure::RateLimited
+pub agentkit_core::ConsultFailure::TimedOut
+pub agentkit_core::ConsultFailure::Unavailable(alloc::string::String)
+impl agentkit_core::ConsultFailure
+pub fn agentkit_core::ConsultFailure::code(&self) -> &'static str
 pub enum agentkit_core::DirectSet
 pub agentkit_core::DirectSet::Names(alloc::collections::btree::set::BTreeSet<alloc::string::String>)
 pub agentkit_core::DirectSet::Unspecified
@@ -206,6 +217,22 @@ pub agentkit_core::ToolLane::Responses
 pub enum agentkit_core::ToolLoading
 pub agentkit_core::ToolLoading::Deferred
 pub agentkit_core::ToolLoading::Direct
+pub struct agentkit_core::AdvisorTool
+impl agentkit_core::AdvisorTool
+pub fn agentkit_core::AdvisorTool::new() -> Self
+impl agentkit_core::Tool for agentkit_core::AdvisorTool
+pub fn agentkit_core::AdvisorTool::arg_aliases(&self) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn agentkit_core::AdvisorTool::check_constraints(&self, &serde_json::value::Value) -> core::option::Option<alloc::string::String>
+pub fn agentkit_core::AdvisorTool::constraints(&self) -> alloc::vec::Vec<agentkit_core::ToolConstraint>
+pub fn agentkit_core::AdvisorTool::definition(&self) -> &agentkit_core::ToolDefinition
+pub fn agentkit_core::AdvisorTool::effect_context(&self) -> core::option::Option<serde_json::value::Value>
+pub fn agentkit_core::AdvisorTool::execute<'life0, 'async_trait>(&'life0 self, agentkit_core::ToolContext, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_core::ToolResult, agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_core::AdvisorTool::loading(&self) -> agentkit_core::ToolLoading
+pub fn agentkit_core::AdvisorTool::record_schema_refusal<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_core::ToolContext, &'life2 serde_json::value::Value, &'life3 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
+pub fn agentkit_core::AdvisorTool::records_command_start(&self) -> bool
+pub fn agentkit_core::AdvisorTool::toolset(&self) -> core::option::Option<&str>
+impl core::default::Default for agentkit_core::AdvisorTool
+pub fn agentkit_core::AdvisorTool::default() -> Self
 pub struct agentkit_core::AliasRule
 pub agentkit_core::AliasRule::alias: alloc::string::String
 pub agentkit_core::AliasRule::canonical: alloc::string::String
@@ -331,6 +358,27 @@ pub agentkit_core::ConnectionIdentity::connection_id: alloc::string::String
 pub agentkit_core::ConnectionIdentity::generation: u64
 pub agentkit_core::ConnectionIdentity::protocol: alloc::string::String
 pub agentkit_core::ConnectionIdentity::provider_id: alloc::string::String
+pub struct agentkit_core::ConsultOutcome
+pub agentkit_core::ConsultOutcome::result: core::result::Result<agentkit_core::ConsultReply, agentkit_core::ConsultFailure>
+pub agentkit_core::ConsultOutcome::usage: alloc::vec::Vec<serde_json::value::Value>
+pub struct agentkit_core::ConsultReply
+pub agentkit_core::ConsultReply::advisor_model: alloc::string::String
+pub agentkit_core::ConsultReply::advisor_provider: alloc::string::String
+pub agentkit_core::ConsultReply::text: alloc::string::String
+pub agentkit_core::ConsultReply::truncated: bool
+pub struct agentkit_core::ConsultRequest
+pub agentkit_core::ConsultRequest::executor_model: alloc::string::String
+pub agentkit_core::ConsultRequest::messages: alloc::vec::Vec<agentkit_core::ChatMessage>
+pub agentkit_core::ConsultRequest::question: core::option::Option<alloc::string::String>
+pub agentkit_core::ConsultRequest::run_id: alloc::string::String
+pub agentkit_core::ConsultRequest::step: u32
+pub agentkit_core::ConsultRequest::tool_call_id: alloc::string::String
+pub agentkit_core::ConsultRequest::tools: alloc::vec::Vec<agentkit_core::ToolDefinition>
+pub agentkit_core::ConsultRequest::turn_start: core::option::Option<usize>
+pub struct agentkit_core::ConsultTriggers
+pub agentkit_core::ConsultTriggers::before_finish: bool
+pub agentkit_core::ConsultTriggers::failure_streak: core::option::Option<u32>
+pub agentkit_core::ConsultTriggers::nudge_step: core::option::Option<u32>
 pub struct agentkit_core::ContinuationScope
 pub agentkit_core::ContinuationScope::branch_id: alloc::string::String
 pub agentkit_core::ContinuationScope::chat_id: alloc::string::String
@@ -581,6 +629,8 @@ pub agentkit_core::RunOptions::batch_suspension: bool
 pub agentkit_core::RunOptions::bindings: alloc::vec::Vec<serde_json::value::Value>
 pub agentkit_core::RunOptions::cancellation: tokio_util::sync::cancellation_token::CancellationToken
 pub agentkit_core::RunOptions::chat_id: core::option::Option<alloc::string::String>
+pub agentkit_core::RunOptions::consult_triggers: agentkit_core::ConsultTriggers
+pub agentkit_core::RunOptions::consultant: core::option::Option<alloc::rcs::arc::Arc<dyn agentkit_core::Consultant>>
 pub agentkit_core::RunOptions::default_tool_timeout_ms: core::option::Option<u64>
 pub agentkit_core::RunOptions::dispatch_guard: core::option::Option<alloc::rcs::arc::Arc<dyn agentkit_core::DispatchGuard>>
 pub agentkit_core::RunOptions::event_gate: core::option::Option<alloc::rcs::arc::Arc<dyn agentkit_core::RunEventGate>>
@@ -593,6 +643,7 @@ pub agentkit_core::RunOptions::limits: agentkit_core::ToolLimits
 pub agentkit_core::RunOptions::max_tool_calls_per_iteration: usize
 pub agentkit_core::RunOptions::max_tool_iterations: u32
 pub agentkit_core::RunOptions::output: core::option::Option<alloc::rcs::arc::Arc<agentkit_core::OutputGate>>
+pub agentkit_core::RunOptions::parallel_read_tools: bool
 pub agentkit_core::RunOptions::record_identity: agentkit_core::RecordIdentity
 pub agentkit_core::RunOptions::request: agentkit_core::ChatRequest
 pub agentkit_core::RunOptions::resume_calls: alloc::vec::Vec<agentkit_core::ToolCall>
@@ -604,6 +655,7 @@ pub agentkit_core::RunOptions::suspender: core::option::Option<alloc::rcs::arc::
 pub agentkit_core::RunOptions::tool_call_records: bool
 pub agentkit_core::RunOptions::tool_close: core::option::Option<tokio_util::sync::cancellation_token::CancellationToken>
 pub agentkit_core::RunOptions::tool_metadata: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub agentkit_core::RunOptions::turn_start: core::option::Option<usize>
 pub agentkit_core::RunOptions::user_id: core::option::Option<alloc::string::String>
 impl core::default::Default for agentkit_core::RunOptions
 pub fn agentkit_core::RunOptions::default() -> Self
@@ -808,6 +860,7 @@ pub agentkit_core::WireTool::description: core::option::Option<alloc::string::St
 pub agentkit_core::WireTool::fixed: alloc::vec::Vec<(alloc::string::String, serde_json::value::Value)>
 pub agentkit_core::WireTool::name: alloc::string::String
 pub agentkit_core::WireTool::params: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub const agentkit_core::ADVISOR_TOOL: &str
 pub const agentkit_core::ANTHROPIC_BASH_NAME: &str
 pub const agentkit_core::ANTHROPIC_BASH_TYPE: &str
 pub const agentkit_core::ANTHROPIC_DIALECT_ID: &str
@@ -819,9 +872,11 @@ pub const agentkit_core::BUILTIN_TOOL_KEY: &str
 pub const agentkit_core::CHILD_CACHE_SEED_KEY: &str
 pub const agentkit_core::COMMON_DIALECT_ID: &str
 pub const agentkit_core::COMMON_DIALECT_VERSION: &str
+pub const agentkit_core::CONSULT_CAPABILITY: &str
 pub const agentkit_core::DEFAULT_INLINE_LIMIT: usize
 pub const agentkit_core::GENERIC_PROFILE_ID: &str
 pub const agentkit_core::LIVE_READS_METADATA_KEY: &str
+pub const agentkit_core::MAX_QUESTION_CHARS: usize
 pub const agentkit_core::MAX_STORED_BYTES: usize
 pub const agentkit_core::META_TOOLS: [&str; 4]
 pub const agentkit_core::META_TOOLSET: &str
@@ -891,6 +946,8 @@ pub fn agentkit_core::RetryProvider::stream_chat(&self, agentkit_core::ChatReque
 pub fn agentkit_core::RetryProvider::supports_usage_cleanup(&self) -> bool
 pub fn agentkit_core::RetryProvider::tool_lane(&self) -> agentkit_core::ToolLane
 pub fn agentkit_core::RetryProvider::tracks_transport_requests(&self) -> bool
+pub trait agentkit_core::Consultant: core::marker::Send + core::marker::Sync
+pub fn agentkit_core::Consultant::consult<'life0, 'async_trait>(&'life0 self, agentkit_core::ConsultRequest, tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = agentkit_core::ConsultOutcome> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait agentkit_core::ContinuationStore: core::marker::Send + core::marker::Sync
 pub fn agentkit_core::ContinuationStore::save<'life0, 'async_trait>(&'life0 self, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait agentkit_core::DispatchGuard: core::marker::Send + core::marker::Sync + core::fmt::Debug
@@ -937,6 +994,17 @@ pub fn agentkit_core::Tool::loading(&self) -> agentkit_core::ToolLoading
 pub fn agentkit_core::Tool::record_schema_refusal<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_core::ToolContext, &'life2 serde_json::value::Value, &'life3 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_core::Tool::records_command_start(&self) -> bool
 pub fn agentkit_core::Tool::toolset(&self) -> core::option::Option<&str>
+impl agentkit_core::Tool for agentkit_core::AdvisorTool
+pub fn agentkit_core::AdvisorTool::arg_aliases(&self) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn agentkit_core::AdvisorTool::check_constraints(&self, &serde_json::value::Value) -> core::option::Option<alloc::string::String>
+pub fn agentkit_core::AdvisorTool::constraints(&self) -> alloc::vec::Vec<agentkit_core::ToolConstraint>
+pub fn agentkit_core::AdvisorTool::definition(&self) -> &agentkit_core::ToolDefinition
+pub fn agentkit_core::AdvisorTool::effect_context(&self) -> core::option::Option<serde_json::value::Value>
+pub fn agentkit_core::AdvisorTool::execute<'life0, 'async_trait>(&'life0 self, agentkit_core::ToolContext, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_core::ToolResult, agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_core::AdvisorTool::loading(&self) -> agentkit_core::ToolLoading
+pub fn agentkit_core::AdvisorTool::record_schema_refusal<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_core::ToolContext, &'life2 serde_json::value::Value, &'life3 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
+pub fn agentkit_core::AdvisorTool::records_command_start(&self) -> bool
+pub fn agentkit_core::AdvisorTool::toolset(&self) -> core::option::Option<&str>
 pub trait agentkit_core::ToolsetScorer: core::marker::Send + core::marker::Sync
 pub fn agentkit_core::ToolsetScorer::role(&self) -> agentkit_core::ScoreRole
 pub fn agentkit_core::ToolsetScorer::score(&self, &str, &[agentkit_core::ToolsetDoc]) -> alloc::vec::Vec<f64>
@@ -952,6 +1020,7 @@ pub fn agentkit_core::UsageStore::record_ok(&self, &str, &str)
 impl agentkit_core::UsageStore for agentkit_core::InMemoryUsage
 pub fn agentkit_core::InMemoryUsage::counts(&self, &str) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>
 pub fn agentkit_core::InMemoryUsage::record_ok(&self, &str, &str)
+pub fn agentkit_core::advisor_tool_definition() -> agentkit_core::ToolDefinition
 pub fn agentkit_core::anthropic_dialect() -> agentkit_core::Dialect
 pub fn agentkit_core::apply_message_rules(alloc::vec::Vec<agentkit_core::ChatMessage>, &agentkit_contracts::dto::ai_model_tool_profile::AiModelToolProfile) -> (alloc::vec::Vec<agentkit_core::ChatMessage>, alloc::vec::Vec<agentkit_core::ProfileNote>)
 pub fn agentkit_core::builtin_profile(&str) -> core::option::Option<agentkit_contracts::dto::ai_model_tool_profile::AiModelToolProfile>
@@ -962,6 +1031,8 @@ pub fn agentkit_core::child_cache_key(&str, u64) -> alloc::string::String
 pub fn agentkit_core::child_cache_seed(&str, &str, &[alloc::string::String]) -> alloc::string::String
 pub fn agentkit_core::closest_names(&str, &[alloc::string::String], usize) -> alloc::vec::Vec<alloc::string::String>
 pub fn agentkit_core::common_dialect() -> agentkit_core::Dialect
+pub fn agentkit_core::consult_question(&agentkit_core::ToolCall) -> core::option::Option<alloc::string::String>
+pub fn agentkit_core::consult_result(&agentkit_core::ConsultOutcome, agentkit_core::ToolLimits) -> agentkit_core::ToolResult
 pub fn agentkit_core::content_for_wire(&serde_json::value::Value) -> serde_json::value::Value
 pub fn agentkit_core::count_lines(&[u8]) -> u64
 pub fn agentkit_core::dedupe_tool_call_ids(&mut [agentkit_core::ToolCall]) -> alloc::vec::Vec<alloc::string::String>
