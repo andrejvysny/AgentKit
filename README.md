@@ -115,10 +115,9 @@ ledger); there is no TypeScript backend fallback.
   implementations are historical (deleted in 0.8.0).
 - [`docs/non-goals.md`](docs/non-goals.md) — what this repository
   deliberately does not include yet, and where it will live.
-- [`docs/roadmap.md`](docs/roadmap.md) — the sequenced backlog (P1–P5a, P5b,
-  P5c, P7, and the distribution/serving-surface work all shipped; P6
-  long-term memory is the next open phase; a Later list) this deferred
-  surface lands against.
+- [`docs/architecture/AgentKit_Target_Architecture.html`](docs/architecture/AgentKit_Target_Architecture.html)
+  — target architecture, work packages and roadmap. [`docs/roadmap.md`](docs/roadmap.md)
+  points there; the earlier phase list is in git history.
 - [`docs/adr/`](docs/adr/) — accepted architecture decision records.
 - [`CHANGELOG.md`](CHANGELOG.md) — what changed per contract version, and
   the working method (ADR gating, reference-repo extraction policy,

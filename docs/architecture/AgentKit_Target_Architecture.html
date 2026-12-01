@@ -1,0 +1,543 @@
+<meta charset="utf-8">
+<title>AgentKit Target Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: single reading column with a sticky contents rail on wide screens; tables scroll inside their own frames. */
+:root{
+  --bg:#f6f7f8; --paper:#ffffff; --ink:#16202a; --muted:#5b6876; --line:#dde2e8; --soft:#eef1f4;
+  --accent:#0d6e6e; --accent-soft:#e1f1f0;
+  --ok:#1f7a4a; --ok-soft:#e3f3ea; --warn:#9a5b00; --warn-soft:#fbefdc; --bad:#a8322b; --bad-soft:#fbe7e5; --info:#3c4fa8; --info-soft:#e8ebfa;
+  --sans:"IBM Plex Sans",-apple-system,"Segoe UI",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1418; --paper:#161d23; --ink:#e3e8ec; --muted:#97a4b0; --line:#2a343d; --soft:#1c252c;
+  --accent:#5cc4bf; --accent-soft:#163533;
+  --ok:#6fcf97; --ok-soft:#173326; --warn:#f0b35a; --warn-soft:#3a2a12; --bad:#f08a80; --bad-soft:#3a1c1a; --info:#9aa8f0; --info-soft:#1f2540; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1418; --paper:#161d23; --ink:#e3e8ec; --muted:#97a4b0; --line:#2a343d; --soft:#1c252c;
+  --accent:#5cc4bf; --accent-soft:#163533;
+  --ok:#6fcf97; --ok-soft:#173326; --warn:#f0b35a; --warn-soft:#3a2a12; --bad:#f08a80; --bad-soft:#3a1c1a; --info:#9aa8f0; --info-soft:#1f2540; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:15px/1.6 var(--sans);margin:0}
+.wrap{max-width:1280px;margin:0 auto;padding-block:28px 80px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;grid-template-columns:230px minmax(0,1fr);gap:36px}
+nav.toc{position:sticky;top:calc(env(safe-area-inset-top,0px) + 16px);align-self:start;font-size:13px;max-height:calc(100vh - 32px);overflow:auto}
+nav.toc a{display:block;color:var(--muted);text-decoration:none;padding:3px 0 3px 10px;border-left:2px solid var(--line)}
+nav.toc a:hover,nav.toc a:focus-visible{color:var(--accent);border-left-color:var(--accent);outline:none}
+nav.toc .brand{font-weight:700;color:var(--ink);margin-bottom:10px;letter-spacing:.02em}
+main{min-width:0}
+header.doc{border-bottom:1px solid var(--line);padding-bottom:22px;margin-bottom:8px}
+.eyebrow{font:500 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.15;margin:8px 0 12px;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:22px;margin:44px 0 12px;padding-top:8px;letter-spacing:-.01em;text-wrap:balance;scroll-margin-top:16px}
+h3{font-size:16px;margin:26px 0 8px}
+p,li{max-width:78ch}
+p{margin:0 0 12px}
+ul,ol{padding-left:22px;margin:0 0 12px}
+li{margin:3px 0}
+code,.mono{font-family:var(--mono);font-size:.88em}
+code{background:var(--soft);padding:1px 5px;border-radius:4px}
+a{color:var(--accent)}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chip{font:500 12px var(--mono);border:1px solid var(--line);background:var(--paper);border-radius:6px;padding:4px 8px;color:var(--muted)}
+.lead{font-size:16.5px;color:var(--ink);max-width:80ch}
+.callout{border:1px solid var(--line);border-left:4px solid var(--accent);background:var(--paper);border-radius:8px;padding:14px 16px;margin:14px 0}
+.callout.warn{border-left-color:var(--warn)}
+.callout.bad{border-left-color:var(--bad)}
+.callout strong:first-child{display:block;margin-bottom:4px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.card h3{margin-top:0}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--paper);margin:12px 0 18px}
+table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:720px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{background:var(--soft);font-weight:600;font-size:12.5px;color:var(--muted);position:sticky;top:0}
+tr:last-child td{border-bottom:0}
+td.id{font-family:var(--mono);font-size:12.5px;white-space:nowrap;font-weight:500}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pill{display:inline-block;font:600 11px var(--mono);padding:2px 7px;border-radius:99px;white-space:nowrap;letter-spacing:.02em}
+.ok{background:var(--ok-soft);color:var(--ok)} .warn{background:var(--warn-soft);color:var(--warn)} .bad{background:var(--bad-soft);color:var(--bad)} .info{background:var(--info-soft);color:var(--info)} .acc{background:var(--accent-soft);color:var(--accent)}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 4px}
+.filters button{font:500 12.5px var(--sans);border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:7px;padding:6px 11px;cursor:pointer}
+.filters button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--paper)}
+.filters button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.timeline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:12px 0}
+.timeline .card .when{font:500 12px var(--mono);color:var(--accent)}
+.small{font-size:13px;color:var(--muted)}
+.diagram{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto}
+.diagram svg{display:block;min-width:760px;width:100%;height:auto}
+.diagram text{font-family:var(--sans);fill:var(--ink)}
+.diagram .lbl{font-size:12px;fill:var(--muted)}
+.diagram .box{fill:var(--soft);stroke:var(--line)}
+.diagram .boxa{fill:var(--accent-soft);stroke:var(--accent)}
+.diagram .boxw{fill:var(--warn-soft);stroke:var(--warn)}
+footer{margin-top:50px;border-top:1px solid var(--line);padding-top:16px;color:var(--muted);font-size:13px}
+@media (max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}nav.toc{position:static;max-height:none;border-bottom:1px solid var(--line);padding-bottom:12px}.grid2,.timeline{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <div class="brand">AgentKit · Target</div>
+  <a href="#summary">Summary</a>
+  <a href="#state">Current state (measured)</a>
+  <a href="#principles">Principles</a>
+  <a href="#layers">Target layer map</a>
+  <a href="#concepts">Consolidation decisions</a>
+  <a href="#boundary">AgentKit ↔ OneMind boundary</a>
+  <a href="#delivery">Delivery without freeze</a>
+  <a href="#wps">Work packages</a>
+  <a href="#roadmap">Roadmap and milestones</a>
+  <a href="#pairs">Paired cross-repo work</a>
+  <a href="#disposition">Previous plan</a>
+  <a href="#decisions">Decision log</a>
+  <a href="#second">Second opinion (Codex)</a>
+  <a href="#open">Unresolved questions</a>
+</nav>
+
+<main>
+<header class="doc">
+  <div class="eyebrow">Target architecture · revision 3 · 26 Nov 2026</div>
+  <h1>AgentKit Target Architecture</h1>
+  <p class="lead">Where the agent runtime library is going, why, and the small work packages that get it there while feature work continues. This document replaces <code>docs/reviews/agentkit-target-architecture.html</code> (11–12 Nov) and the TS-era <code>docs/roadmap.md</code>.</p>
+  <div class="meta">
+    <span class="chip">baseline master 5a988d2e</span>
+    <span class="chip">vendored in OneMind at 5a988d2e (clean)</span>
+    <span class="chip">35 crates + testkit · ~262k Rust LOC</span>
+    <span class="chip">authority: rust/scripts/check-arch.mjs</span>
+    <span class="chip">companion: OneMind_Target_Architecture.html</span>
+  </div>
+</header>
+
+<section id="summary">
+<h2>Summary</h2>
+<p>The layered crate split, execution owners, open composition root, governance-as-context, memory and delegation from the previous target are in place. Since 12 Nov the tree grew from 25 to 35 crates, mostly through the agent sandbox (ADR 0038/0039) and the context-efficiency programme (ADR 0028–0037). The problem is no longer structure. It is <strong>parallel concepts</strong> that each feature added for itself, and <strong>gates that nobody enforces</strong>.</p>
+<div class="grid2">
+  <div class="card"><h3>What this revision decides</h3>
+  <ol>
+    <li><strong>One tool contribution contract.</strong> Coding, web, sandbox and MCP packs implement one <code>ToolContributor</code>; the classification table (direct, deferred, toolset, effect class, net class) has one source.</li>
+    <li><strong>One policy decision vocabulary.</strong> Small evaluators per domain, one combining rule, one capability ceiling handed in by the consumer. The authority decision is unified; enforcement stays where it is.</li>
+    <li><strong>Isolation as three separate concepts:</strong> workspace allocation, writer coordination, execution containment. No universal "workspace lease".</li>
+    <li><strong>Profiles stay distinct, resolve once.</strong> One <code>ResolvedRun</code> with provenance at admission.</li>
+    <li><strong>Track B binaries are deployables,</strong> not library crates. The library keeps the port, the client and the protocol.</li>
+    <li><strong>No freeze.</strong> A blocking new-violation gate on the merge candidate replaces phase gates. Every work package is one PR with its own evidence.</li>
+  </ol></div>
+  <div class="card"><h3>What it keeps</h3>
+  <ul>
+    <li>Six layers, inward dependencies, the context chain <code>engine ← governance ← sessions ← chat ← agents</code>.</li>
+    <li>Exactly one execution owner per admitted turn: model loop or vendor runtime (ADR 0026).</li>
+    <li>Per-context repository ports with in-memory twins and one conformance suite (ADR 0024).</li>
+    <li>Rust is the wire authority (ADR 0022); the allowlist and known-failures lists only shrink.</li>
+    <li>Library, not product: product composition (surfaces, modes, UI projection) lives in the consumer.</li>
+  </ul></div>
+</div>
+</section>
+
+<section id="state">
+<h2>Current state (measured 26 Nov 2026)</h2>
+<p>Gate results, the allowlist (109) and known failures (11) come from <code>bun run check:arch</code>, <code>rust/scripts/arch-allowlist.json</code> and <code>scripts/known-failures.json</code> on master <code>5a988d2e</code>. Line counts and store-reference counts come from a read-only survey and are approximate. Plane was not reachable from this session, so status comes from git, ADRs and docs only.</p>
+<div class="callout bad"><strong>check:arch is red on master.</strong>Two violations are not on the allowlist: <code>R12 agentkit-chat src/chat.rs</code> (1,005 lines) and <code>R5 agentkit-core src/run.rs #[path] run_parallel.rs</code>. They landed without the gate running. This is the clearest evidence that local gates need an enforcement point (WP AK-G.1, AK-G.3).</div>
+<div class="tbl"><table>
+<thead><tr><th>Measure</th><th class="num">Now</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Allowlisted violations</td><td class="num">109</td><td>R5 99 (36 mutable statics, 32 glob re-exports, 31 <code>#[path]</code>), R12 6, R1b 3 (chat, agents, governance → store), R11 1 (http → store)</td></tr>
+<tr><td>Unlisted violations</td><td class="num">2</td><td>See above; gate red</td></tr>
+<tr><td>Known failures</td><td class="num">11</td><td>All Bun; 0 Rust. Recorded 17 Nov at 4c002d43</td></tr>
+<tr><td>Files over 1,000 lines in L1–3/L5</td><td class="num">7</td><td><code>agents/subagents/service.rs</code> 3,512 · <code>native-exec/lib.rs</code> 1,718 · <code>core/run.rs</code> 1,342 · <code>chat/history.rs</code> 1,256 · <code>sessions/run_profiles.rs</code> 1,129 · <code>engine/runner.rs</code> 1,035 · <code>chat/chat.rs</code> 1,005</td></tr>
+<tr><td>Concrete store references in contexts</td><td class="num">123</td><td>chat 66, governance 38, agents 18, sessions 1 (plus http 25, runtime 42 which is allowed)</td></tr>
+<tr><td>Contexts with repository port + twin + suite</td><td class="num">5 of 8</td><td>Done: engine, sessions, memory, workspaces, native. Missing: chat, agents, governance</td></tr>
+<tr><td>Crates</td><td class="num">35</td><td>Target of 12 Nov said 25. New: workspaces, toolpacks-sandbox, sandbox-proto, sandboxd, egress, sandbox-launcher, sandbox-container, memory, embed-local, eval</td></tr>
+<tr><td>Wire contract copies</td><td class="num">3</td><td>Rust DTOs, 164 KB <code>schema_bundle.json</code>, TypeBox mirror; all hand-edited</td></tr>
+</tbody></table></div>
+
+<h3>Duplicated or parallel concepts</h3>
+<div class="tbl"><table>
+<thead><tr><th>Concept</th><th>Implementations today</th><th>Risk</th></tr></thead>
+<tbody>
+<tr><td>Tool contribution</td><td><code>CodingToolPack</code>, <code>WebToolPack</code>, <code>SandboxToolPack</code>, <code>McpToolSet</code>, <code>governance::ToolContributor</code> (+ <code>StaticToolContributor</code>, <code>WebToolContributor</code>), <code>core::ToolRegistry</code>, <code>toolpacks-coding/src/toolsets.rs</code></td><td>Tool classification (deferred, toolset, effect, net) decided in several places; consumers assemble lists four different ways</td></tr>
+<tr><td>Policy and guards</td><td>~15 types: <code>DispatchGuard</code>, <code>ToolGuard</code>, <code>ProposalApplyGuard</code>, <code>StandingApprovalPolicy</code>, <code>ToolWritePolicy</code>, <code>CodingPermissionGuard</code>, <code>HighRiskCommandGuard</code>, <code>SandboxPermissionGuard</code>, <code>WebGuard</code>, <code>SubagentRoleGuard</code>, <code>ExternalToolsPolicy</code>, <code>PlanApprovalPolicy</code>, …</td><td>No shared decision vocabulary or combining rule; delegation intersection is re-derived per guard</td></tr>
+<tr><td>Isolation and leases</td><td>toolpacks-coding <code>WorkspaceCoordinator</code> + lockdir (3.6k) + Seatbelt; workspaces single-writer queue, journal and fencing; delegation "writers under workspace lease"; planned Code worktree children</td><td>Three mechanisms claim "who may write" with different guarantees</td></tr>
+<tr><td>Network policy</td><td>web <code>NetPolicy</code>, workspaces <code>NetworkPolicy</code>, egress grants, connections network port</td><td>Address rules already moved to kernel (good); decisions still separate</td></tr>
+<tr><td>Profiles</td><td>sessions <code>AgentProfile</code>, engine <code>PinnedRunProfile</code>, native <code>NativeProfile</code>, contracts <code>AiModelToolProfile</code>, <code>run_profiles</code> in sessions and store, napi profiles</td><td>Effective settings of a run are hard to explain</td></tr>
+<tr><td>Process supervision</td><td><code>sys::ProcessGroup</code>, claude <code>OwnedProcessSupervisor</code>, toolpacks-coding <code>process.rs</code> (3.4k) and <code>process_tree.rs</code>, lsp</td><td>libc <code>unsafe</code> outside <code>sys</code> in 7 toolpacks-coding files</td></tr>
+<tr><td>Sandbox surfaces</td><td>Coding pack macOS Seatbelt commands and the sandbox pack workspace tools; runtime coding lane and <code>sandbox_lane</code></td><td>Two answers to "run this command safely"</td></tr>
+<tr><td>Status documents</td><td><code>docs/architecture.md</code> (says 24 crates, governance in L2), <code>docs/roadmap.md</code> (TS era), six workspace specs, ADRs, CHANGELOG</td><td>Specs contradict commits; agents read the wrong one</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="principles">
+<h2>Principles</h2>
+<div class="tbl"><table>
+<thead><tr><th>ID</th><th>Principle</th><th>Enforced by</th></tr></thead>
+<tbody>
+<tr><td class="id">AK-PR1</td><td>Each admitted turn has exactly one execution owner: the model loop (<code>core</code>, <code>chat</code>) or a vendor runtime (<code>native</code> family). Governed effects live in <code>governance</code> and work for both.</td><td>ADR 0026, review</td></tr>
+<tr><td class="id">AK-PR2</td><td>Dependencies point inward. Layers 1–3 never name <code>axum</code>, <code>napi</code>, <code>rusqlite</code>, <code>reqwest</code>, <code>rmcp</code>, <code>keyring</code>.</td><td>check-arch R1, R2</td></tr>
+<tr><td class="id">AK-PR3</td><td>A context owns its persistence port, an in-memory twin in <code>testkit</code> and one conformance suite that runs on both. Only <code>runtime</code> and <code>napi</code> name the concrete store.</td><td>R1b, R11, review</td></tr>
+<tr><td class="id">AK-PR4</td><td><strong>Unify the authority decision, keep enforcement where it is.</strong> One vocabulary decides allow, deny or approval. Each enforcement point (SSRF guard, egress proxy, Seatbelt, container) keeps its own mechanism and declares what it can enforce.</td><td>New: policy conformance suite</td></tr>
+<tr><td class="id">AK-PR5</td><td><strong>Resolve once, with provenance.</strong> Profiles, ceilings and tool lists are resolved at admission into one record that says where each value came from. Nothing re-resolves mid-run.</td><td>New: <code>ResolvedRun</code> snapshot test</td></tr>
+<tr><td class="id">AK-PR6</td><td><strong>Library, not product.</strong> AgentKit defines execution semantics, contracts and ports. Which surfaces exist, how product modes map and how events become UI belong to the consumer.</td><td>Review; no product names in L1–L5</td></tr>
+<tr><td class="id">AK-PR7</td><td>No new violation merges. The gate compares finding identities between the merge candidate and its merge base, so a new violation cannot hide behind an unrelated fix.</td><td>New: AK-G.2</td></tr>
+<tr><td class="id">AK-PR8</td><td>One status source. <code>docs/architecture.md</code> describes the tree as it is; ADRs record decisions; this document and Plane hold the plan. Feature specs become historical once their ADRs land.</td><td>Review</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="layers">
+<h2>Target layer map</h2>
+<p>Changes from today are marked. Layer placement stays in <code>LAYERS</code> and <code>CONTEXT_DEPS</code>; anything below that changes them is an ADR work package, not a fact.</p>
+<div class="diagram" role="img" aria-label="Layer diagram: L1 foundation, L2 execution-owner ports, L3 contexts, L4 adapters, L5 runtime, L6 driving adapters, plus a separate deployables group for Track B binaries.">
+<svg viewBox="0 0 1000 430" xmlns="http://www.w3.org/2000/svg">
+  <rect class="box" x="10" y="10" width="780" height="54" rx="8"/><text x="24" y="33" font-weight="600" font-size="14">L6 driving adapters</text><text class="lbl" x="24" y="52">napi · http · client · eval · agentkit (facade)</text>
+  <rect class="box" x="10" y="74" width="780" height="54" rx="8"/><text x="24" y="97" font-weight="600" font-size="14">L5 composition</text><text class="lbl" x="24" y="116">runtime: the only crate naming concrete adapters; resolves runs, registers owners and packs</text>
+  <rect class="box" x="10" y="138" width="780" height="70" rx="8"/><text x="24" y="161" font-weight="600" font-size="14">L4 driven adapters</text><text class="lbl" x="24" y="180">store · providers · toolpacks-coding · toolpacks-web · toolpacks-sandbox · lsp · mcp · connections · embed-local · sys</text><text class="lbl" x="24" y="198">native-broker · claude · sandbox-container (client of the launcher)</text>
+  <rect class="boxa" x="10" y="218" width="780" height="70" rx="8"/><text x="24" y="241" font-weight="600" font-size="14">L3 contexts</text><text class="lbl" x="24" y="260">engine ← governance ← sessions ← chat ← agents   ·   memory · native-exec · workspaces</text><text class="lbl" x="24" y="278">governance gains the policy decision vocabulary and capability ceiling</text>
+  <rect class="box" x="10" y="298" width="780" height="54" rx="8"/><text x="24" y="321" font-weight="600" font-size="14">L2 execution-owner ports</text><text class="lbl" x="24" y="340">core (model/tool loop, ToolContributor contract) · native (vendor runtime ports)</text>
+  <rect class="box" x="10" y="362" width="780" height="54" rx="8"/><text x="24" y="385" font-weight="600" font-size="14">L1 foundation</text><text class="lbl" x="24" y="404">kernel (runtime clock/ids, address rules) · contracts · sandbox-proto (versioned)</text>
+  <rect class="boxw" x="810" y="138" width="180" height="150" rx="8"/><text x="824" y="161" font-weight="600" font-size="14">Deployables</text><text class="lbl" x="824" y="182">sandboxd (guest)</text><text class="lbl" x="824" y="200">egress (proxy)</text><text class="lbl" x="824" y="218">sandbox-launcher</text><text class="lbl" x="824" y="244">binaries; depend on L1</text><text class="lbl" x="824" y="262">and sys only; nothing</text><text class="lbl" x="824" y="280">in L1–L6 depends on them</text>
+</svg></div>
+<div class="tbl"><table>
+<thead><tr><th>Change</th><th>From</th><th>To</th><th>Why</th><th>WP</th></tr></thead>
+<tbody>
+<tr><td>Track B binaries</td><td>L4 adapters</td><td>New "deployable" group: may depend on L1 and <code>sys</code>; no library crate may depend on them</td><td>They are processes with their own privileges and release cadence. <code>sandbox-launcher</code> holds the container socket and needs its own deployment boundary.</td><td>AK-X.2</td></tr>
+<tr><td>Reserved slots <code>automation</code>, <code>remote</code></td><td>Listed in <code>LAYERS</code> L3</td><td>Removed until an ADR adds them</td><td>Slots without crates invite drift</td><td>AK-G.5</td></tr>
+<tr><td>Tool contribution contract</td><td>Spread over governance, core, packs</td><td><code>core</code> (L2) owns the trait; packs implement it</td><td>Every pack already depends on core</td><td>AK-T.1</td></tr>
+<tr><td>Policy vocabulary and ceiling</td><td>Per-guard types</td><td><code>governance</code> (L3); guards become evaluators</td><td>Governance is already the execution context for effects (ADR 0027)</td><td>AK-P.1</td></tr>
+<tr><td>Process supervision, libc</td><td>toolpacks-coding, claude, sys</td><td><code>sys</code> only</td><td>CLAUDE.md rule: platform code and new <code>unsafe</code> go in <code>sys</code></td><td>AK-W.4, W.5</td></tr>
+<tr><td><code>run_profiles</code> in store</td><td>store and sessions</td><td>sessions owns the model; store implements the repository only</td><td>One profile model</td><td>AK-R.2</td></tr>
+<tr><td>ADR 0038, 0039</td><td>Proposed</td><td>Accepted, or amended then accepted</td><td>Code already ships and OneMind vendors it</td><td>AK-X.1</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="concepts">
+<h2>Consolidation decisions</h2>
+
+<h3>C1 · Tool contribution</h3>
+<p>One trait in <code>core</code>: a contributor yields tool specs with a stable identity, schema, availability predicate, effect class, net class and load mode (direct, deferred, toolset). Packs implement it. <code>core::ToolRegistry</code> becomes the assembled, ordered, de-duplicated result of contributors. The classification table from ADR 0031 and ADR 0033 moves into one module with a doc table generated from it.</p>
+<p>Conformance tests: duplicate names are refused, ordering is deterministic (cache-stable prompt, ADR 0028), and a deferred tool discovered after admission passes the same authorization as an eagerly listed one.</p>
+
+<h3>C2 · Policy decisions and capability ceiling</h3>
+<p>Governance defines <code>Decision = Allow | Deny(reason) | RequireApproval(obligation)</code>, one combining rule (deny wins, then approval, then allow) and a <code>CapabilityCeiling</code> per run. The consumer maps its product modes into the ceiling; AgentKit intersects it with the parent's ceiling for delegation and with resource scope. Existing guards become small evaluators (filesystem, command, network, tool, delegation role) that return a <code>Decision</code>. Each execution owner declares which capabilities it can enforce; an owner that cannot enforce the ceiling is ineligible for that run.</p>
+<p>Unattended runs need a defined outcome when approval is required and nobody is present: a durable pending decision or a typed denial, chosen by the ceiling.</p>
+
+<h3>C3 · Isolation: three concepts, not one</h3>
+<div class="tbl"><table>
+<thead><tr><th>Concept</th><th>Question it answers</th><th>Implementations</th><th>Guarantee to test</th></tr></thead>
+<tbody>
+<tr><td>Workspace allocation</td><td>Where does this run's file state live?</td><td>Host folder grant, git worktree, sandbox volume</td><td>Lifecycle: create, attach, export, delete</td></tr>
+<tr><td>Writer coordination</td><td>Who may write to this named resource now?</td><td>Coding coordinator (cooperative), workspaces queue + fencing (fenced)</td><td>Pause writer A, admit B, resume A and write: a fenced backend rejects A; a cooperative one documents that it cannot</td></tr>
+<tr><td>Execution containment</td><td>What can a spawned process touch?</td><td>Seatbelt, container, future microVM</td><td>Escape tests per backend</td></tr>
+</tbody></table></div>
+<p>Delegation's "writers serialized" rule consumes the coordination mechanism of whoever owns the workspace. It never acquires a second lease over the same resource. Worktree children for Code (OneMind U14) are a workspace allocation choice, not a new mechanism.</p>
+
+<h3>C4 · Network</h3>
+<p>Address classification stays in <code>kernel</code> (done in 7fd70982). Network decisions use the C2 vocabulary. Enforcement stays split: the web pack's SSRF guard checks fetches, the egress proxy enforces sandbox grants, <code>connections</code> is transport only.</p>
+
+<h3>C5 · Profiles and run resolution</h3>
+<p>The concepts stay separate because they have different lifecycles: requested profile (sessions), pinned run configuration (engine), vendor settings (native), model/tool dialect (contracts, ADR 0030). One function in <code>sessions</code> resolves them at admission into <code>ResolvedRun</code>, recording the source of each field. The pinned record is what replay and recovery read.</p>
+
+<h3>C6 · Persistence ports</h3>
+<p>Chat, agents and governance get repository ports with twins and suites, one transactionally coherent operation per PR. The 29-method <code>SessionRepository</code> splits by caller along real transaction boundaries (session lifecycle, input queue, profiles), not by noun.</p>
+
+<h3>C7 · Wire contracts</h3>
+<p>First, a fixture corpus of released wire shapes (tool names, task kinds, SSE frames, error codes) that any change must keep passing. Then a spike decides whether <code>schema_bundle.json</code> can be generated from the Rust DTOs and the TypeBox mirror from the bundle. If the spike fails, ADR 0022 stands and the corpus is the guard. Generation changes ADR 0022, so it is an ADR work package.</p>
+
+<h3>C8 · Sandbox (Track B)</h3>
+<p>Library side: <code>workspaces</code> context, <code>SandboxBackend</code> port, <code>sandbox-container</code> client, <code>toolpacks-sandbox</code>, <code>sandbox-proto</code>. Deployables: <code>sandboxd</code>, <code>egress</code>, <code>sandbox-launcher</code>. <code>sandbox-proto</code> gets an explicit version and compatibility tests between adjacent versions so launcher, guest and client can be upgraded independently. A separate repository is not justified until deployment cadence or maintainers diverge.</p>
+
+<h3>C9 · Output retention</h3>
+<p>Output store handles, sandbox logs (<code>.sandbox/logs</code>) and subagent overflow get named retention classes defined in AgentKit. The consumer configures limits and purge triggers. OneMind artifacts are product data and outside this policy.</p>
+
+<h3>C10 · Observability</h3>
+<p>Every structured run event carries admission id (the admission-ledger key where one exists), run id, execution owner and policy revision. "Accepted but not started", "awaiting approval" and "owner unavailable" are distinct states a consumer can show.</p>
+</section>
+
+<section id="boundary">
+<h2>AgentKit ↔ OneMind boundary</h2>
+<p>This table appears unchanged in both target documents.</p>
+<div class="tbl"><table>
+<thead><tr><th>Concern</th><th>AgentKit owns</th><th>OneMind owns</th></tr></thead>
+<tbody>
+<tr><td>Run execution</td><td>Admission ledger with caller keys (AGENTKIT-88), tasks, attempts, leases, recovery, one execution owner per turn, event log</td><td>Which product action admits which task kind, with which payload</td></tr>
+<tr><td>Surfaces</td><td>Execution semantics only; no notion of Chat, Code or Agents</td><td>Surface recipes for Chat, Code, Agent, utility generation</td></tr>
+<tr><td>Execution owner</td><td>Owner ports, capability declaration, eligibility check</td><td>Choosing the model loop or native Claude for an invocation</td></tr>
+<tr><td>Delegation</td><td>Brief, result envelope, budgets, parking, ceiling intersection</td><td>Delegation recipe per surface, transcript rows, inbox</td></tr>
+<tr><td>Tools</td><td><code>ToolContributor</code> contract, classification table, coding, web, sandbox and MCP packs</td><td>Product packs (pages, artifacts, mail, calendar, terminals, work) implementing the contract; which packs a recipe uses</td></tr>
+<tr><td>Permissions</td><td>Decision vocabulary, combining rule, ceiling intersection, enforcement at dispatch</td><td>The single product mode → ceiling mapping table; approval UX</td></tr>
+<tr><td>Isolation</td><td>Allocation, coordination and containment ports; sandbox backends</td><td>Folder grants (picker-created roots), workspace trust, sandbox attachment in the turn policy, disclosure-gate product rules</td></tr>
+<tr><td>Context and memory</td><td>Prompt layout, turn context, compaction, masking, output store, memory records, retrieval ports, embedder</td><td>Context contributors per recipe, memory screen and review UX, retrieval adapter over Pages, chats and mail on the OneMind DB</td></tr>
+<tr><td>Persistence</td><td>AgentKit.db: runs, tasks, events, sessions, memory, output store, workspaces</td><td>OneMind.db: product data and read models written by one projector</td></tr>
+<tr><td>Contracts</td><td>Run DTOs, SSE run frames, task-kind and tool-name stability</td><td>Product HTTP API (OpenAPI from Rust), generated SDK</td></tr>
+<tr><td>Delivery</td><td>Lands first, with tests, then a snapshot</td><td>Vendors the snapshot unchanged, verifies provenance hashes, switches callers</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="delivery">
+<h2>Delivery without a freeze</h2>
+<p>The previous plan relied on phase gates and a feature freeze. Phase sign-offs never arrived, the freeze accumulated exceptions, and the ratchets were exceeded anyway because nothing blocked a merge. These rules replace it in both repositories.</p>
+<div class="tbl"><table>
+<thead><tr><th>ID</th><th>Rule</th></tr></thead>
+<tbody>
+<tr><td class="id">DLV-1</td><td><strong>No new violation merges.</strong> The architecture check runs on the exact merge candidate and compares finding identities (rule + file + symbol or edge) with the merge base. Totals are reported; identities block.</td></tr>
+<tr><td class="id">DLV-2</td><td><strong>One enforcement point.</strong> A local <code>merge</code> script (fast gates + arch check) is the only way to advance <code>master</code>; a pre-push hook runs the same fast subset. Direct pushes are visible in a log, not silent.</td></tr>
+<tr><td class="id">DLV-3</td><td><strong>Touch rule.</strong> New code follows the target anatomy. Code a feature touches may not gain a violation. A feature is not required to fix the rest of the file it touches.</td></tr>
+<tr><td class="id">DLV-4</td><td><strong>Work package = one PR, one outcome.</strong> It names its paths, the finding identities or ratchet it removes (or the fixture/conformance it adds), and one verify command. Mechanical moves are separate commits.</td></tr>
+<tr><td class="id">DLV-5</td><td><strong>Remove a decision, do not add one.</strong> A consolidation PR must route at least one existing caller through the new mechanism and list the remaining callers. A third implementation beside two old ones is refused.</td></tr>
+<tr><td class="id">DLV-6</td><td><strong>Collision table.</strong> Each WP lists the active feature tracks touching its paths. Shared registration points (composition root, <code>LAYERS</code>, schema version, lane registration) are edited by one integrator per day.</td></tr>
+<tr><td class="id">DLV-7</td><td><strong>Upstream first.</strong> AgentKit changes land in AgentKit with tests, then OneMind vendors the snapshot and switches callers in a separate commit.</td></tr>
+<tr><td class="id">DLV-8</td><td><strong>Acceptance per WP.</strong> A WP is done when its verify command passes on master and the named findings are gone. Milestones summarize WPs; they do not gate them.</td></tr>
+</tbody></table></div>
+<p class="small">Kept from the old rules: tests are never weakened or skipped; known-failures and the allowlist only shrink; security-relevant changes get a security review; nothing tags, pushes or publishes without an explicit request.</p>
+</section>
+
+<section id="wps">
+<h2>Work packages</h2>
+<p>Each row is one PR. <strong>Horizon:</strong> Now = alongside alpha hardening (to 15 Dec 2026), Next = to 31 Jan 2027, Later = Feb–Apr 2027. Existing Plane ids are noted where they apply.</p>
+<div class="filters" role="group" aria-label="Filter work packages by horizon">
+  <button type="button" data-h="all" aria-pressed="true">All</button>
+  <button type="button" data-h="now" aria-pressed="false">Now</button>
+  <button type="button" data-h="next" aria-pressed="false">Next</button>
+  <button type="button" data-h="later" aria-pressed="false">Later</button>
+</div>
+
+<h3>G · Gates and documentation</h3>
+<div class="tbl"><table class="wp">
+<thead><tr><th>ID</th><th>Deliverable</th><th>Paths</th><th>Done when</th><th>Horizon</th></tr></thead>
+<tbody>
+<tr data-h="now"><td class="id">AK-G.1</td><td>Make <code>check:arch</code> green: split <code>chat/src/chat.rs</code> below 1,000 lines; turn <code>run_parallel.rs</code> into a real module</td><td><code>chat/src</code>, <code>core/src</code></td><td><code>bun run check:arch</code> exit 0</td><td><span class="pill acc">now</span></td></tr>
+<tr data-h="now"><td class="id">AK-G.2</td><td>Identity-based check: <code>check-arch.mjs --changed &lt;base&gt;</code> reports findings new relative to the merge base</td><td><code>rust/scripts/check-arch.mjs</code></td><td>A fixture adding one violation and removing another fails</td><td><span class="pill acc">now</span></td></tr>
+<tr data-h="now"><td class="id">AK-G.3</td><td>Enforcement point: <code>scripts/merge.mjs</code> (fmt, clippy, arch <code>--changed</code>, targeted tests) and a pre-push hook</td><td><code>scripts/</code></td><td>Hook installed by <code>bun install</code>; merge script refuses a red candidate</td><td><span class="pill acc">now</span></td></tr>
+<tr data-h="now"><td class="id">AK-G.4</td><td>Consumer note per snapshot: a <code>check:rust-api</code> diff summary for each commit range OneMind vendors (per-file sha256 provenance and <code>--check-tracked</code> already exist on the OneMind side)</td><td><code>scripts/</code></td><td>OneMind bump commit cites the API diff</td><td><span class="pill acc">now</span></td></tr>
+<tr data-h="now"><td class="id">AK-G.5</td><td>Docs truth: <code>architecture.md</code> (35 crates, governance L3), remove reserved <code>automation</code>/<code>remote</code> slots, replace <code>roadmap.md</code> with a pointer, mark the six specs historical</td><td><code>docs/</code>, <code>check-arch.mjs</code></td><td>No doc states a layer that <code>LAYERS</code> contradicts</td><td><span class="pill acc">now</span></td></tr>
+<tr data-h="next"><td class="id">AK-G.6</td><td>Known-failures burn-down: fix or root-cause the 11 Bun entries, one package per PR</td><td><code>packages/*</code></td><td>List at 0</td><td><span class="pill warn">next</span></td></tr>
+</tbody></table></div>
+
+<h3>T · Tool contribution</h3>
+<div class="tbl"><table class="wp">
+<thead><tr><th>ID</th><th>Deliverable</th><th>Paths</th><th>Done when</th><th>Horizon</th></tr></thead>
+<tbody>
+<tr data-h="now"><td class="id">AK-T.1</td><td>ADR + trait <code>ToolContributor</code> in core with classification fields; conformance suite (duplicates, order, deferred-auth parity)</td><td><code>core/src</code>, <code>testkit</code>, <code>docs/adr</code></td><td>Suite passes against the static contributor</td><td><span class="pill acc">now</span></td></tr>
+<tr data-h="next"><td class="id">AK-T.2</td><td>Web pack implements the trait; <code>WebToolContributor</code> deleted</td><td><code>toolpacks-web</code>, <code>governance</code></td><td>One web contributor; suite green</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-T.3</td><td>Sandbox pack implements the trait</td><td><code>toolpacks-sandbox</code></td><td>Suite green</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-T.4</td><td>Coding pack implements the trait; <code>toolpacks-coding/src/toolsets.rs</code> folds into the classification module</td><td><code>toolpacks-coding</code>, <code>core</code></td><td>One toolset implementation</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-T.5</td><td>MCP tool set implements the trait; <code>governance::ToolContributor</code> and <code>StaticToolContributor</code> removed</td><td><code>mcp</code>, <code>governance</code></td><td>grep finds one contributor trait</td><td><span class="pill warn">next</span></td></tr>
+</tbody></table></div>
+
+<h3>P · Policy and permissions</h3>
+<div class="tbl"><table class="wp">
+<thead><tr><th>ID</th><th>Deliverable</th><th>Paths</th><th>Done when</th><th>Horizon</th></tr></thead>
+<tbody>
+<tr data-h="now"><td class="id">AK-P.1</td><td>ADR: decision vocabulary, combining rule, <code>CapabilityCeiling</code>, owner capability declaration, unattended-approval outcome</td><td><code>docs/adr</code></td><td>ADR accepted by owner</td><td><span class="pill acc">now</span></td></tr>
+<tr data-h="next"><td class="id">AK-P.2</td><td>Types and combining rule in governance with a property test</td><td><code>governance/src</code></td><td>Property test: deny dominates under any order</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-P.3</td><td>Delegation intersects ceilings; <code>SubagentRoleGuard</code> becomes an evaluator</td><td><code>agents</code>, <code>governance</code></td><td>Existing delegation tests pass unchanged</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-P.4</td><td>Owner eligibility: native owners declare enforceable capabilities; admission refuses an owner that cannot meet the ceiling</td><td><code>native</code>, <code>native-exec</code>, <code>runtime</code></td><td>Test: Claude owner refused for a ceiling it cannot enforce</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="later"><td class="id">AK-P.5</td><td>Migrate remaining guards one per PR: web, sandbox, coding permission, high-risk command, plan approval</td><td>packs, sessions</td><td>Each guard returns <code>Decision</code>; behaviour fixtures unchanged</td><td><span class="pill info">later</span></td></tr>
+</tbody></table></div>
+
+<h3>W · Workspaces, isolation, processes</h3>
+<div class="tbl"><table class="wp">
+<thead><tr><th>ID</th><th>Deliverable</th><th>Paths</th><th>Done when</th><th>Horizon</th></tr></thead>
+<tbody>
+<tr data-h="now"><td class="id">AK-W.1</td><td>ADR: allocation, coordination, containment; delegation consumes the owner's coordination</td><td><code>docs/adr</code></td><td>ADR accepted; resolves sandbox spec Q9 (subagent inherits attachment and gate)</td><td><span class="pill acc">now</span></td></tr>
+<tr data-h="next"><td class="id">AK-W.2</td><td>Writer-fencing conformance suite (pause A, admit B, resume A) run against workspaces and the coding coordinator</td><td><code>testkit</code></td><td>Both backends pass the test for the guarantee they claim</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-W.3</td><td>Delegation writer serialization goes through the workspace owner's coordination port</td><td><code>agents</code>, <code>workspaces</code>, <code>toolpacks-coding</code></td><td>One lease acquisition path; <code>workspace_busy</code> semantics unchanged</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-W.4</td><td>Process groups and process tree into <code>sys</code>; coding pack and claude use them</td><td><code>sys</code>, <code>toolpacks-coding</code>, <code>claude</code>, <code>lsp</code></td><td><code>process_group(0)</code> only in sys</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="later"><td class="id">AK-W.5</td><td>libc <code>unsafe</code> out of toolpacks-coding (fingerprint, Seatbelt, lockdir) into sys, documented invariants</td><td><code>sys</code>, <code>toolpacks-coding</code></td><td>No <code>unsafe</code> in toolpacks-coding</td><td><span class="pill info">later</span></td></tr>
+<tr data-h="later"><td class="id">AK-W.6</td><td>Split toolpacks-coding: coordination, lockdir, process into modules or a crate (old P8b, AGENTKIT-133)</td><td><code>toolpacks-coding</code></td><td>No file over 2,000 lines; R5 entries for the crate at 0</td><td><span class="pill info">later</span></td></tr>
+</tbody></table></div>
+
+<h3>S · Store ports</h3>
+<div class="tbl"><table class="wp">
+<thead><tr><th>ID</th><th>Deliverable</th><th>Paths</th><th>Done when</th><th>Horizon</th></tr></thead>
+<tbody>
+<tr data-h="next"><td class="id">AK-S.1</td><td>Governance durable-execution port + twin + suite</td><td><code>governance</code>, <code>store</code>, <code>testkit</code></td><td>R1b governance→store removed</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-S.2</td><td>Chat history and compaction ports (two PRs: history, compaction runner)</td><td><code>chat</code>, <code>store</code></td><td>R1b chat→store removed; <code>history.rs</code> under 1,000</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-S.3</td><td>Agents teammates port</td><td><code>agents</code>, <code>store</code></td><td>R1b agents→store removed</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="later"><td class="id">AK-S.4</td><td>http reaches store through runtime services</td><td><code>http</code>, <code>runtime</code></td><td>R11 removed</td><td><span class="pill info">later</span></td></tr>
+<tr data-h="later"><td class="id">AK-S.5</td><td>Split <code>SessionRepository</code> by caller (lifecycle, input queue, profiles)</td><td><code>sessions</code>, <code>store</code>, <code>testkit</code></td><td>No port over 12 methods; suites green on both twins</td><td><span class="pill info">later</span></td></tr>
+</tbody></table></div>
+
+<h3>R · Run resolution</h3>
+<div class="tbl"><table class="wp">
+<thead><tr><th>ID</th><th>Deliverable</th><th>Paths</th><th>Done when</th><th>Horizon</th></tr></thead>
+<tbody>
+<tr data-h="next"><td class="id">AK-R.1</td><td><code>ResolvedRun</code> with per-field provenance; recorded with the pinned profile</td><td><code>sessions</code>, <code>engine</code></td><td>Snapshot test explains every field of a resolved Chat and Code run</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="later"><td class="id">AK-R.2</td><td><code>run_profiles</code> model lives in sessions only; split <code>sessions/run_profiles.rs</code></td><td><code>sessions</code>, <code>store</code></td><td>R12 entry removed</td><td><span class="pill info">later</span></td></tr>
+</tbody></table></div>
+
+<h3>X · Sandbox</h3>
+<div class="tbl"><table class="wp">
+<thead><tr><th>ID</th><th>Deliverable</th><th>Paths</th><th>Done when</th><th>Horizon</th></tr></thead>
+<tbody>
+<tr data-h="now"><td class="id">AK-X.1</td><td>Owner decision on ADR 0038 and 0039 (accept or amend)</td><td><code>docs/adr</code></td><td>Status accepted</td><td><span class="pill acc">now</span></td></tr>
+<tr data-h="now"><td class="id">AK-X.2</td><td>Deployable group in <code>LAYERS</code> for sandboxd, egress, launcher; check that no library crate depends on them</td><td><code>check-arch.mjs</code></td><td>Rule in check-arch; green</td><td><span class="pill acc">now</span></td></tr>
+<tr data-h="next"><td class="id">AK-X.3</td><td>Versioned <code>sandbox-proto</code> with adjacent-version compatibility tests</td><td><code>sandbox-proto</code>, <code>sandbox-container</code>, <code>sandboxd</code></td><td>N and N-1 interoperate in a test</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-X.4</td><td>Retention classes for output store, sandbox logs, child overflow</td><td><code>core</code>, <code>store</code>, <code>workspaces</code></td><td>One purge job per class; consumer config documented</td><td><span class="pill warn">next</span></td></tr>
+</tbody></table></div>
+
+<h3>C · Contracts</h3>
+<div class="tbl"><table class="wp">
+<thead><tr><th>ID</th><th>Deliverable</th><th>Paths</th><th>Done when</th><th>Horizon</th></tr></thead>
+<tbody>
+<tr data-h="now"><td class="id">AK-C.1</td><td>Wire fixture corpus: tool names, task kinds, SSE frames, error codes, as released</td><td><code>contracts/tests</code>, <code>packages/contracts</code></td><td>Corpus tests in Rust and TS</td><td><span class="pill acc">now</span></td></tr>
+<tr data-h="next"><td class="id">AK-C.2</td><td>Spike: generate <code>schema_bundle.json</code> from DTOs (old CT, AGENTKIT-134)</td><td><code>contracts</code></td><td>Byte-diff report against today's bundle; go/no-go</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="later"><td class="id">AK-C.3</td><td>If go: ADR amending 0022; generate bundle; then generate TypeBox from it</td><td><code>contracts</code>, <code>packages/contracts</code></td><td>"Three hand edits" rule removed from CLAUDE.md</td><td><span class="pill info">later</span></td></tr>
+</tbody></table></div>
+
+<h3>N · Node-API surface</h3>
+<div class="tbl"><table class="wp">
+<thead><tr><th>ID</th><th>Deliverable</th><th>Paths</th><th>Done when</th><th>Horizon</th></tr></thead>
+<tbody>
+<tr data-h="next"><td class="id">AK-N.1</td><td><code>#[path]</code> attachments become modules (several PRs, mechanical)</td><td><code>napi/src</code></td><td>R5 <code>#[path]</code> entries for napi at 0</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-N.2</td><td><code>catch_unwind</code> on every export, with a test listing exports</td><td><code>napi/src</code></td><td>Test compares <code>#[napi]</code> count with guarded count</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="later"><td class="id">AK-N.3</td><td>Split <code>service.rs</code> (2,278) by area; registries owned by runtime (AGENTKIT-135)</td><td><code>napi/src</code></td><td>No napi file over 1,000</td><td><span class="pill info">later</span></td></tr>
+</tbody></table></div>
+
+<h3>A · Agents and oversized files</h3>
+<div class="tbl"><table class="wp">
+<thead><tr><th>ID</th><th>Deliverable</th><th>Paths</th><th>Done when</th><th>Horizon</th></tr></thead>
+<tbody>
+<tr data-h="next"><td class="id">AK-A.1</td><td>Split <code>agents/subagents/service.rs</code> (3,512) into brief, budget, parking, result modules (moves first, then extraction)</td><td><code>agents/src/subagents</code></td><td>R12 entry removed</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-A.2</td><td>Verify that a parked parent (<code>WaitingChild</code>) frees its engine slot; test it</td><td><code>engine</code>, <code>agents</code></td><td>Test passes or a fix lands</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="later"><td class="id">AK-A.3</td><td>R12 burn-down: <code>native-exec/lib.rs</code>, <code>core/run.rs</code>, <code>engine/runner.rs</code></td><td>those crates</td><td>R12 list empty</td><td><span class="pill info">later</span></td></tr>
+<tr data-h="later"><td class="id">AK-A.4</td><td>R5 burn-down outside napi and toolpacks-coding: glob re-exports (contracts, connections), statics (mcp, governance, claude)</td><td>several</td><td>R5 under 20</td><td><span class="pill info">later</span></td></tr>
+</tbody></table></div>
+
+<h3>O · Observability</h3>
+<div class="tbl"><table class="wp">
+<thead><tr><th>ID</th><th>Deliverable</th><th>Paths</th><th>Done when</th><th>Horizon</th></tr></thead>
+<tbody>
+<tr data-h="next"><td class="id">AK-O.1</td><td>Correlation fields (admission id, run id, owner, policy revision) on every run event</td><td><code>contracts</code>, <code>engine</code>, <code>core</code></td><td>Event fixture shows all four</td><td><span class="pill warn">next</span></td></tr>
+<tr data-h="next"><td class="id">AK-O.2</td><td>Distinct run states for accepted, awaiting approval, owner unavailable</td><td><code>engine</code>, <code>contracts</code></td><td>Consumer can render each without parsing text</td><td><span class="pill warn">next</span></td></tr>
+</tbody></table></div>
+</section>
+
+<section id="roadmap">
+<h2>Roadmap and milestones</h2>
+<div class="timeline">
+  <div class="card"><div class="when">Now · to 15 Dec 2026</div><h3>Green and guarded</h3><p>G.1–G.5, T.1, P.1, W.1, X.1–X.2, C.1. Mostly ADRs, gates and docs: small, low collision with alpha hardening.</p><p class="small">Exit: check:arch green on master; new-violation gate blocking; allowlist ≤ 109.</p></div>
+  <div class="card"><div class="when">Next · to 31 Jan 2027</div><h3>One authority decision</h3><p>T.2–T.5, P.2–P.4, W.2–W.4, S.1–S.3, R.1, X.3–X.4, C.2, N.1–N.2, A.1–A.2, O.1–O.2, G.6.</p><p class="small">Exit: one contributor trait; one decision vocabulary; R1b = 0; known-failures = 0.</p></div>
+  <div class="card"><div class="when">Later · Feb–Apr 2027</div><h3>Small and generated</h3><p>P.5, W.5–W.6, S.4–S.5, R.2, C.3, N.3, A.3–A.4.</p><p class="small">Exit: R11 = 0; R12 = 0; R5 &lt; 20; no <code>unsafe</code> outside sys and documented sites.</p></div>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>Ratchet</th><th class="num">Today</th><th class="num">Now exit</th><th class="num">Next exit</th><th class="num">Later exit</th></tr></thead>
+<tbody>
+<tr><td>Unlisted violations</td><td class="num">2</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
+<tr><td>Allowlist total</td><td class="num">109</td><td class="num">≤ 109</td><td class="num">≤ 70</td><td class="num">≤ 20</td></tr>
+<tr><td>R1b + R11 (store leaks)</td><td class="num">4</td><td class="num">4</td><td class="num">1</td><td class="num">0</td></tr>
+<tr><td>R12 (oversized L1–3/5)</td><td class="num">6</td><td class="num">6</td><td class="num">3</td><td class="num">0</td></tr>
+<tr><td>Known failures (Bun)</td><td class="num">11</td><td class="num">≤ 11</td><td class="num">0</td><td class="num">0</td></tr>
+<tr><td>Tool contributor traits</td><td class="num">5+</td><td class="num">5+</td><td class="num">1</td><td class="num">1</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="pairs">
+<h2>Paired cross-repo work</h2>
+<p>Each pair lands in AgentKit first, then OneMind vendors the snapshot and switches callers. This list appears unchanged in both documents.</p>
+<div class="tbl"><table>
+<thead><tr><th>Pair</th><th>AgentKit</th><th>OneMind</th><th>Order</th></tr></thead>
+<tbody>
+<tr><td class="id">PAIR-1</td><td>AK-T.1–T.5 tool contributor</td><td>OM-R.6 native lane registry from contributors; OM-M.7 mail pack as a contributor</td><td>AK-T.1 → snapshot → OM</td></tr>
+<tr><td class="id">PAIR-2</td><td>AK-P.1–P.4 decision vocabulary, ceiling, owner eligibility</td><td>OM-R.8 single mode → ceiling table; OM-R.3 teammate recipe without bolted guard</td><td>AK-P.2 → OM-R.8 → AK-P.4</td></tr>
+<tr><td class="id">PAIR-3</td><td>AK-W.1–W.3 isolation triad</td><td>OM-S sandbox host wiring; Code worktree children</td><td>AK-W.1 before OneMind sandbox M4</td></tr>
+<tr><td class="id">PAIR-4</td><td>AK-C.1 wire fixture corpus</td><td>OM-K.3 product wire fixtures</td><td>Parallel</td></tr>
+<tr><td class="id">PAIR-5</td><td>AK-G.4 public-API diff per snapshot</td><td>OM-V.1 consumer smoke on every bump (provenance hash check exists)</td><td>AK first</td></tr>
+<tr><td class="id">PAIR-6</td><td>AK-O.1–O.2 correlation and run states</td><td>OM-P.1 projector checkpoint and lag</td><td>AK first</td></tr>
+<tr><td class="id">PAIR-7</td><td>AK-X.4 retention classes</td><td>OM settings for limits; export of sandbox files stays product data</td><td>AK first</td></tr>
+<tr><td class="id">PAIR-8</td><td>AK-R.1 <code>ResolvedRun</code></td><td>OM-R.1 surface characterization fixtures read it</td><td>OM-R.1 can start before, switches after</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="disposition">
+<h2>Disposition of the previous plan</h2>
+<p>Every work package of the 11–12 Nov target and the findings of the 26 Nov three-surface review, mapped to this plan.</p>
+<div class="tbl"><table>
+<thead><tr><th>Previous item</th><th>Status at 5a988d2e</th><th>Now</th></tr></thead>
+<tbody>
+<tr><td class="id">M merge master</td><td>Done</td><td>Closed</td></tr>
+<tr><td class="id">G1 truthful gates</td><td>Done, but red again on master</td><td>AK-G.1–G.3</td></tr>
+<tr><td class="id">N1 native layering</td><td>Mostly done (ports in native, facade folded)</td><td>Remainder through AK-A.3 (<code>native-exec/lib.rs</code>)</td></tr>
+<tr><td class="id">C1 open composition root</td><td>Done (ADR 0026)</td><td>Closed</td></tr>
+<tr><td class="id">S1 agentkit-sys</td><td>Partial</td><td>AK-W.4, AK-W.5</td></tr>
+<tr><td class="id">P5e repository ports (AGENTKIT-131)</td><td>Sessions and MCP done</td><td>AK-S.1–S.5</td></tr>
+<tr><td class="id">GOV</td><td>Done (ADR 0027), store edge remains</td><td>AK-S.1, AK-P.*</td></tr>
+<tr><td class="id">P8b split toolpacks-coding (AGENTKIT-133)</td><td>Not done</td><td>AK-W.6</td></tr>
+<tr><td class="id">CT schema-first (AGENTKIT-134)</td><td>Not done</td><td>AK-C.1–C.3, spike first</td></tr>
+<tr><td class="id">NAPI (AGENTKIT-135)</td><td>Partial</td><td>AK-N.1–N.3</td></tr>
+<tr><td class="id">Hybrid M2 delegation, M3 memory</td><td>Done (ADR 0037, 0035)</td><td>Qualification gates tracked in OneMind (OM-Q.*)</td></tr>
+<tr><td class="id">Hybrid M4 automation</td><td>Not started</td><td>Deferred; needs an ADR before a crate. Linked to OneMind routine scheduling question</td></tr>
+<tr><td class="id">Hybrid M5 computer use, M6 remote</td><td>Not started</td><td>Deferred; slots removed from <code>LAYERS</code> (AK-G.5)</td></tr>
+<tr><td class="id">AGENTKIT-136–144 Claude follow-ups</td><td>Not reviewed in this revision</td><td>Stay in Plane as filed; re-triage against AK-P.4 owner eligibility</td></tr>
+<tr><td class="id">AGENTKIT-149 oversized files</td><td>6 allowlisted + 1 new</td><td>AK-G.1, AK-A.1, AK-A.3, AK-S.2, AK-R.2</td></tr>
+<tr><td>Review: vendored AgentKit diverges from upstream (73 files)</td><td>Obsolete: OneMind vendors 5a988d2e exactly (<code>--check-tracked</code> OK, 1,439 files)</td><td>Closed</td></tr>
+<tr><td>Review: Chat compaction set in two layers</td><td>Open</td><td>AK-R.1 provenance shows the effective value; OneMind OM-R.1 fixture pins it</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="decisions">
+<h2>Decision log</h2>
+<div class="tbl"><table>
+<thead><tr><th>ID</th><th>Decision</th><th>Replaces</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td class="id">AK-D1</td><td>Feature freeze and phase gates retired; DLV-1..8 apply</td><td>Old roadmap goal ordering; freeze tracks</td><td><span class="pill ok">owner 26 Nov</span></td></tr>
+<tr><td class="id">AK-D2</td><td>One <code>ToolContributor</code> in core</td><td>Per-pack contributor types</td><td><span class="pill warn">ADR pending</span></td></tr>
+<tr><td class="id">AK-D3</td><td>Decision vocabulary and capability ceiling in governance</td><td>Per-guard semantics</td><td><span class="pill warn">ADR pending</span></td></tr>
+<tr><td class="id">AK-D4</td><td>Isolation split into allocation, coordination, containment; no universal lease</td><td>Sandbox spec D-17 "Code later moves onto the port"</td><td><span class="pill warn">ADR pending</span></td></tr>
+<tr><td class="id">AK-D5</td><td>Profile concepts kept; one resolution with provenance</td><td>"Collapse profile types" idea</td><td><span class="pill info">proposed</span></td></tr>
+<tr><td class="id">AK-D6</td><td>Track B binaries are deployables in the same repository</td><td>L4 placement</td><td><span class="pill warn">ADR pending</span></td></tr>
+<tr><td class="id">AK-D7</td><td>Wire fixtures now; schema generation only after a passing spike</td><td>Old CT "schema-first" as a given</td><td><span class="pill info">proposed</span></td></tr>
+<tr><td class="id">AK-D8</td><td>Specs in <code>onemind-workspace/specs/</code> and spec 10 are historical once their ADRs exist</td><td>Specs as status sources</td><td><span class="pill info">proposed</span></td></tr>
+<tr><td class="id">AK-D9</td><td>Reserved L3 slots removed until an ADR</td><td><code>automation</code>, <code>remote</code> placeholders</td><td><span class="pill info">proposed</span></td></tr>
+</tbody></table></div>
+</section>
+
+<section id="second">
+<h2>Second opinion (Codex)</h2>
+<p>GPT-6.2 Astra (xhigh, prompt-only, no repository access) reviewed a distilled brief of both repositories on 26 Nov. Its input is advice, weighed against the code.</p>
+<div class="grid2">
+<div class="card"><h3>Adopted</h3><ul>
+<li>Gate finding identities on the merge candidate, not totals (DLV-1, AK-G.2).</li>
+<li>"Unify the authority decision, preserve enforcement differences" (AK-PR4).</li>
+<li>Isolation as allocation, coordination, containment, with the pause-resume fencing test (C3).</li>
+<li>Keep profile concepts distinct, resolve once with provenance (C5).</li>
+<li>Native runtime is an execution-owner choice; subagent is a delegation relation, not a surface.</li>
+<li>Owner ineligible when it cannot enforce the ceiling; defined outcome for unattended approvals.</li>
+<li>Consolidation PRs must remove a decision, not add a third (DLV-5).</li>
+<li>Sandbox protocol compatibility tests before any repository split.</li>
+</ul></div>
+<div class="card"><h3>Adjusted or not adopted</h3><ul>
+<li>It asked whether admission is idempotent by caller key. The admission ledger keys agent-bound admissions (AGENTKIT-88, <code>admission_key</code> in <code>engine/src/model.rs</code>); OneMind keeps its own turn-submission idempotency for Chat. OneMind WP OM-P.2 makes one key span both stores for every task kind.</li>
+<li>It rated snapshot vendoring "medium, revisit". Kept as the delivery model, with the digest check making it verifiable.</li>
+<li>It suggested oversized-file counts as trend only. AgentKit keeps R12 blocking for L1–3/5 because the rule is small and already met in most crates; OneMind moves file size to trend.</li>
+</ul></div>
+</div>
+</section>
+
+<section id="open">
+<h2>Unresolved questions</h2>
+<ol>
+<li>Accept ADR 0038 and 0039 as written, or amend (for example the disclosure gate versus web D5)?</li>
+<li>Can one local merge script be the only writer to <code>master</code> for both humans and agents, or is the gate a convention with visible bypasses?</li>
+<li>Should Track B deployables get their own release versioning now, or only when a second deployment exists?</li>
+<li>Is there any AgentKit consumer besides OneMind (CLI, coding agent, Node package users) whose API stability needs a semver policy?</li>
+<li>Which unattended-approval default: durable pending decision or typed denial?</li>
+<li>Do the context-efficiency, memory and delegation qualification gates (1.8, 2.8, 3.6, 3.8, 4.7) still need formal sign-off, or are they replaced by the qualification evals?</li>
+</ol>
+</section>
+
+<footer>
+<p>AgentKit Target Architecture, revision 3, 26 Nov 2026. Based on master 5a988d2e, <code>check:arch</code> run on that commit, four read-only code surveys and a Codex second opinion. No gates beyond <code>check:arch</code> were run. Previous revision: <code>docs/reviews/agentkit-target-architecture.html</code> (removed; in git history).</p>
+</footer>
+</main>
+</div>
+
+<script>
+(function(){
+  var buttons = document.querySelectorAll('.filters button');
+  function apply(h){
+    buttons.forEach(function(b){ b.setAttribute('aria-pressed', String(b.dataset.h === h)); });
+    document.querySelectorAll('table.wp tbody tr').forEach(function(tr){
+      tr.hidden = !(h === 'all' || tr.dataset.h === h);
+    });
+  }
+  buttons.forEach(function(b){ b.addEventListener('click', function(){ apply(b.dataset.h); }); });
+})();
+</script>
