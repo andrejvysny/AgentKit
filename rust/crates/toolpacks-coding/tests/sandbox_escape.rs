@@ -40,6 +40,7 @@ impl Fixture {
             network,
             allow_git_writes: false,
             readable: toolchain_paths(&env),
+            allow_sensitive: false,
         })
         .unwrap();
         Some(Self {

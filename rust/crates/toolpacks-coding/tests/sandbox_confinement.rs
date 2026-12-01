@@ -25,14 +25,20 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Option<Self> {
+        Self::build(tag, "root", false)
+    }
+
+    /// The fixture lives under `/private/tmp`, a folder the profile denies
+    /// reads in, whatever `TMPDIR` says; `root_name` may nest folders.
+    fn build(tag: &str, root_name: &str, allow_sensitive: bool) -> Option<Self> {
         if !Path::new(SANDBOX_EXEC).exists() {
             eprintln!("skipped: {SANDBOX_EXEC} missing");
             return None;
         }
-        let base = std::fs::canonicalize(std::env::temp_dir())
+        let base = std::fs::canonicalize("/private/tmp")
             .unwrap()
             .join(format!("ak-sbx-conf-{tag}-{}", std::process::id()));
-        let root = base.join("root");
+        let root = base.join(root_name);
         let scratch = base.join("scratch");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&scratch).unwrap();
@@ -45,6 +51,7 @@ impl Fixture {
             network: false,
             allow_git_writes: false,
             readable: toolchain_paths(&env),
+            allow_sensitive,
         })
         .unwrap();
         Some(Self {
@@ -188,5 +195,48 @@ fn secret_files_inside_the_root_are_unreadable() {
     fx.allowed(
         "Python's stdlib `secrets` module outside the root",
         "python3 -c 'import secrets'",
+    );
+}
+
+#[test]
+fn secret_names_above_the_root_do_not_deny_the_root() {
+    let Some(fx) = Fixture::build("above", "secrets-manager/app.env/root", false) else {
+        return;
+    };
+    std::fs::write(fx.root.join("main.rs"), "fn main() {}").unwrap();
+    fx.allowed("an ordinary file", "cat main.rs");
+    fx.allowed("a write", "echo x > out.txt && cat out.txt");
+    std::fs::write(fx.root.join(".env"), "TOKEN=1").unwrap();
+    fx.denied("cat .env", "cat .env");
+}
+
+#[test]
+fn files_inside_a_secret_folder_are_unreadable() {
+    let Some(fx) = Fixture::new("nested") else {
+        return;
+    };
+    for folder in [".env", "prod.tfstate.d", "credentials"] {
+        std::fs::create_dir_all(fx.root.join(folder)).unwrap();
+        std::fs::write(fx.root.join(folder).join("plain.txt"), "secret").unwrap();
+        fx.denied(folder, &format!("cat '{folder}/plain.txt'"));
+    }
+    std::fs::write(fx.root.join("credentials/.env.example"), "TOKEN=").unwrap();
+    fx.denied(
+        "a template inside a credentials folder",
+        "cat credentials/.env.example",
+    );
+}
+
+#[test]
+fn allow_sensitive_lets_commands_read_secret_names() {
+    let Some(fx) = Fixture::build("allowed", "root", true) else {
+        return;
+    };
+    std::fs::write(fx.root.join(".env"), "TOKEN=1").unwrap();
+    fx.allowed("cat .env with sensitive paths allowed", "cat .env");
+    let outside = fx.base.join("outside/secret.txt");
+    fx.denied(
+        "outside the root still",
+        &format!("cat '{}'", outside.display()),
     );
 }

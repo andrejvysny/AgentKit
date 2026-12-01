@@ -582,6 +582,7 @@ pub agentkit_toolpacks_coding::sandbox::SandboxEnvironment::platform: alloc::str
 pub agentkit_toolpacks_coding::sandbox::SandboxEnvironment::sandbox_exec_path: alloc::string::String
 pub struct agentkit_toolpacks_coding::sandbox::SandboxPolicy
 pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::allow_git_writes: bool
+pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::allow_sensitive: bool
 pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::network: bool
 pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::readable: alloc::vec::Vec<alloc::string::String>
 pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::root: alloc::string::String
@@ -1055,6 +1056,7 @@ pub agentkit_toolpacks_coding::SandboxEnvironment::platform: alloc::string::Stri
 pub agentkit_toolpacks_coding::SandboxEnvironment::sandbox_exec_path: alloc::string::String
 pub struct agentkit_toolpacks_coding::SandboxPolicy
 pub agentkit_toolpacks_coding::SandboxPolicy::allow_git_writes: bool
+pub agentkit_toolpacks_coding::SandboxPolicy::allow_sensitive: bool
 pub agentkit_toolpacks_coding::SandboxPolicy::network: bool
 pub agentkit_toolpacks_coding::SandboxPolicy::readable: alloc::vec::Vec<alloc::string::String>
 pub agentkit_toolpacks_coding::SandboxPolicy::root: alloc::string::String
