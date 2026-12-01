@@ -9,10 +9,6 @@ use agentkit_sessions::read_session_descriptor;
 use serde_json::json;
 use std::sync::Arc;
 
-/// The host metadata key of a subagent child session (written by
-/// `agentkit-agents`, which depends on this crate, not the reverse).
-const SUBAGENT_METADATA_KEY: &str = "agentkit.subagent";
-
 /// A turn's advisor: the frozen policy and the advisor's provider.
 pub(in crate::chat) type Advisor = (AdvisorPolicy, Arc<dyn ChatProvider>);
 
@@ -127,7 +123,11 @@ async fn resolve(turn: &Turn<'_>) -> ChatResult<Option<Advisor>> {
             .store
             .get_chat(turn.chat_id)
             .await?
-            .filter(|chat| chat.metadata.get(SUBAGENT_METADATA_KEY).is_some())
+            .filter(|chat| {
+                chat.metadata
+                    .get(agentkit_core::SUBAGENT_METADATA_KEY)
+                    .is_some()
+            })
             .and_then(|chat| read_session_descriptor(&chat.metadata))
             .map(|descriptor| json!({"advisor": descriptor["context"]["advisor"].clone()}))
             .unwrap_or_default();

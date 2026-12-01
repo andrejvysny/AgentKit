@@ -185,10 +185,14 @@ async fn an_inherited_advisor_is_offered_and_answers_in_a_child_session() {
         .filter(|request| request.model == "big")
         .collect();
     assert_eq!(consults.len(), 1);
-    assert!(
-        consults[0].request_guard.is_some(),
-        "the consult carries the turn's dispatch check"
-    );
+    // The consult carries the attempt's own dispatch check: it passed while
+    // the turn held its fence and fails once the turn has settled, as it
+    // does when the fence or the selected content is revoked mid-turn.
+    let guard = consults[0]
+        .request_guard
+        .clone()
+        .expect("the consult carries the turn's dispatch check");
+    assert!(guard.check().await.is_err());
     let last = seen
         .iter()
         .rev()
