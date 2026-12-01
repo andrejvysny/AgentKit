@@ -1,4 +1,4 @@
-//! The advisor's prompt (ADR 0042 §3). The executor's transcript travels as
+//! The advisor's prompt (ADR 0042 §8). The executor's transcript travels as
 //! quoted text, not replayed roles, so any provider can advise any other and
 //! no tool-call pairing rule applies. The layout is append-only across the
 //! consults of a session: the advisor system text, then the executor's

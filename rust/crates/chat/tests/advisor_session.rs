@@ -1,7 +1,8 @@
-//! Advisor consult in a durable session turn (ADR 0042): the advisor the
-//! session descriptor carries (a subagent child's inherited one) survives the
-//! session's profile filter and frozen manifest, and a direct call is
-//! answered by the advisor model on the executor's provider.
+//! Advisor consult in a durable session turn (ADR 0042): the advisor a
+//! subagent child's descriptor inherited survives the session's profile
+//! filter and frozen manifest, a direct call is answered by the advisor
+//! model on the executor's provider under the turn's dispatch check, and a
+//! root session's descriptor never supplies an advisor.
 #![cfg(unix)]
 
 use std::{
@@ -67,8 +68,9 @@ impl ChatProvider for Shared {
     }
 }
 
-#[tokio::test]
-async fn an_inherited_advisor_is_offered_and_answers_in_a_session() {
+/// Runs one turn of session `s1` whose descriptor carries an advisor; a
+/// `child` session is a subagent's. Returns every provider request.
+async fn run_turn(child: bool) -> Vec<ChatRequest> {
     let store = SqliteStore::memory(64).expect("store");
     let seen = Arc::new(Mutex::new(vec![]));
     let executor: Arc<dyn TaskExecutor<SqliteStore>> = Arc::new(AgentExecutor::new(
@@ -91,8 +93,11 @@ async fn an_inherited_advisor_is_offered_and_answers_in_a_session() {
         plan_approval: None,
         wake: Some(host.wake_handle()),
     });
+    let metadata = child.then(|| {
+        json!({"agentkit.subagent": {"parentChatId": "parent", "parentTaskId": "t0", "depth": 1}})
+    });
     service
-        .create_session(&CreateSessionInput {
+        .create_session_with_host_metadata(&CreateSessionInput {
             session_id: Some("s1".into()),
             title: None,
             profile_id: "coding".into(),
@@ -106,7 +111,7 @@ async fn an_inherited_advisor_is_offered_and_answers_in_a_session() {
             skills: None,
             turn_kind: None,
             execution_mode: None,
-            metadata: None,
+            metadata,
         })
         .await
         .unwrap();
@@ -147,7 +152,19 @@ async fn an_inherited_advisor_is_offered_and_answers_in_a_session() {
         store.get_task(&turn_id).await.unwrap().unwrap().status,
         TaskStatus::Completed
     );
-    let seen = seen.lock().unwrap();
+    seen.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn a_root_sessions_descriptor_never_supplies_an_advisor() {
+    let seen = run_turn(false).await;
+    assert!(seen.iter().all(|request| request.model == "small"));
+    assert!(seen[0].tools.iter().all(|tool| tool.name != "advisor"));
+}
+
+#[tokio::test]
+async fn an_inherited_advisor_is_offered_and_answers_in_a_child_session() {
+    let seen = run_turn(true).await;
     let first = seen
         .iter()
         .find(|request| request.model == "small")
@@ -163,9 +180,14 @@ async fn an_inherited_advisor_is_offered_and_answers_in_a_session() {
         system.contains("Rule: your first write"),
         "strict block in S2"
     );
-    assert_eq!(
-        seen.iter().filter(|request| request.model == "big").count(),
-        1
+    let consults: Vec<&ChatRequest> = seen
+        .iter()
+        .filter(|request| request.model == "big")
+        .collect();
+    assert_eq!(consults.len(), 1);
+    assert!(
+        consults[0].request_guard.is_some(),
+        "the consult carries the turn's dispatch check"
     );
     let last = seen
         .iter()

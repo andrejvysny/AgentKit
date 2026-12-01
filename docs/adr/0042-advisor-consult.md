@@ -41,12 +41,20 @@ same pattern for every provider, local models included.
    characters). The advisor sees the full transcript either way; the
    question helps weak executors say what they need. The name stays
    `advisor`, which Claude models already know.
-4. **A failed consult never fails the turn.** It is a failed tool result
+4. **A consult is a provider request of the attempt.** It carries the
+   turn's dispatch check (the attempt still holds its fence and its selected
+   content is still granted), so the transcript never leaves after that
+   authority was revoked. It spends one `toolCalls` and one
+   `providerRequests` from the attempt's execution budget and ends with the
+   attempt's deadline (`execution_time_exceeded`). `maxUsesPerTurn` counts
+   answered consults by occurrence, direct or through `tool_call`, so a
+   provider that reuses call ids cannot exceed it.
+5. **A failed consult never fails the turn.** It is a failed tool result
    whose `errorCode` is one of `max_uses_exceeded`, `prompt_too_long`,
    `advisor_consent_required`, `too_many_requests`, `overloaded`,
    `execution_time_exceeded`, `cancelled` or `unavailable` (the Anthropic codes
    where one exists). The executor continues without advice.
-5. **Harness triggers** (`ConsultTriggers`, all off by default) make the loop
+6. **Harness triggers** (`ConsultTriggers`, all off by default) make the loop
    consult on its own for executors that call too rarely:
    - `failure_streak`: after N consecutive failed tool results with no
      consult in between, the loop issues one `advisor` call before the next
@@ -55,12 +63,13 @@ same pattern for every provider, local models included.
      Watchdog's own reviews are unchanged.
    - `before_finish`: when the model answers after a successful write that no
      consult followed, the answer becomes the text of a step that consults,
-     and the model answers again with the advice in view. Once per run.
+     and the model answers again with the advice in view. Once per run. Not
+     on a provider-held continuation, whose checkpoint is that exact answer.
    - `nudge_step`: from model step N, the first tool result of a turn that has
      not consulted carries one reminder line.
    A harness-issued call is an ordinary `advisor` call with an id starting
    `advisor_h`, so it is stored, shown and counted like any other.
-6. **The chat executor owns the consultant** (`chat/src/chat/consult/`). The
+7. **The chat executor owns the consultant** (`chat/src/chat/consult/`). The
    host freezes an `advisor` object into the turn payload:
    `{model, providerId?, providerSnapshot?, maxUsesPerTurn?, maxOutputTokens?,
    contextTokens?, profile?: "standard" | "strict", triggers?: {failureStreak?,
@@ -71,7 +80,7 @@ same pattern for every provider, local models included.
    advisor's model. An invalid object (`advisor_config_invalid`) or an
    unresolvable provider (`advisor_unavailable`) is reported as a warning and
    the turn runs without the tool.
-7. **The advisor prompt is quoted text, append-only.** One system message,
+8. **The advisor prompt is quoted text, append-only.** One system message,
    then one user message holding the executor's instructions and a summary of
    its tools, the transcript with every item quoted inside
    `<transcript>` (tags inside quoted text are neutralized, single items over
@@ -81,7 +90,7 @@ same pattern for every provider, local models included.
    consult shares the earlier one's prefix and a provider prefix cache hits.
    A prompt that does not fit `contextTokens` is refused with
    `prompt_too_long`, never cut silently.
-8. **The executor learns the tool from the system text.** The `standard`
+9. **The executor learns the tool from the system text.** The `standard`
    profile block (timing and weighting guidance) or the `strict` block
    (standard plus "consult before the first state-changing call") is
    appended to the S2 system text. The tool and the block are part of the
@@ -94,7 +103,7 @@ same pattern for every provider, local models included.
    A consult that fails repeatedly never trips the repeated-failure stop.
    Harness-issued calls take runtime-minted ids, unique in the
    conversation.
-9. **Spend goes through the host's usage port.** Before the inference the
+10. **Spend goes through the host's usage port.** Before the inference the
    consultant calls `UsageAuthorizer::authorize` with `role: "advisor"`, the
    advisor's provider and model and the estimated tokens; a refusal is
    `unavailable`. Each usage event of the advisor's provider call becomes a
@@ -102,7 +111,7 @@ same pattern for every provider, local models included.
    `toolCallId` and the advisor's `providerId`. The durable event sink records
    it under that provider instead of the executor's, and the context-budget
    calibration ignores it.
-10. **A host that cannot write the payload sets it per attempt.** The
+11. **A host that cannot write the payload sets it per attempt.** The
     session service stages a session turn's payload, and a frozen stanza
     there is native admission only, so a host whose turns go through it
     (OneMind's Code) cannot add `advisor` at admission. Such a host decides
@@ -110,10 +119,12 @@ same pattern for every provider, local models included.
     decision durably (without the provider snapshot), and inserts the
     pinned object into each attempt's payload before the chat executor
     runs. Every attempt of a turn then sees the same advisor.
-11. **Subagents inherit the advisor.** A child session's descriptor gets the
+12. **Subagents inherit the advisor.** A child session's descriptor gets the
     parent turn's `advisor` object as `context.advisor`; the child's turns,
-    which carry no admission of their own, use it.
-12. **What is not decided here.** The REST and TypeScript submit surfaces do
+    which carry no admission of their own, use it. Only a subagent child
+    (host metadata `agentkit.subagent`) reads it: a root session's context
+    is set by whoever created the session, never by the host's admission.
+13. **What is not decided here.** The REST and TypeScript submit surfaces do
     not carry `advisor` yet; in-process Rust hosts write the payload
     directly. The Claude native lane (`advisorModel` in the per-run settings)
     and Anthropic's server-side `advisor_20260301` stay out until the

@@ -1,4 +1,4 @@
-//! Joining the advisor to a turn (ADR 0042 §6, §8): read the frozen policy,
+//! Joining the advisor to a turn (ADR 0042 §7, §9): read the frozen policy,
 //! resolve the advisor's provider, add the tool and the prompt block, and
 //! build the run's consultant.
 
@@ -8,6 +8,10 @@ use agentkit_core::{ChatProvider, ConsultTriggers, Consultant, ToolRegistry};
 use agentkit_sessions::read_session_descriptor;
 use serde_json::json;
 use std::sync::Arc;
+
+/// The host metadata key of a subagent child session (written by
+/// `agentkit-agents`, which depends on this crate, not the reverse).
+const SUBAGENT_METADATA_KEY: &str = "agentkit.subagent";
 
 /// A turn's advisor: the frozen policy and the advisor's provider.
 pub(in crate::chat) type Advisor = (AdvisorPolicy, Arc<dyn ChatProvider>);
@@ -102,6 +106,7 @@ pub(in crate::chat) fn consultant(
             policy,
             usage: options.usage.clone(),
             usage_timeout_ms: options.hook_timeouts.usage_ms,
+            guard: super::super::hooks::dispatch_guard(context, options.content_authority.clone()),
         }) as Arc<dyn Consultant>
     })
 }
@@ -115,10 +120,14 @@ async fn resolve(turn: &Turn<'_>) -> ChatResult<Option<Advisor>> {
     let source = if context.task.payload.get("advisor").is_some() {
         &context.task.payload
     } else {
+        // Only a subagent child inherits from its descriptor: a root
+        // session's context is set by whoever created it, never by the
+        // host's per-turn admission (consent, the off switch).
         inherited = context
             .store
             .get_chat(turn.chat_id)
             .await?
+            .filter(|chat| chat.metadata.get(SUBAGENT_METADATA_KEY).is_some())
             .and_then(|chat| read_session_descriptor(&chat.metadata))
             .map(|descriptor| json!({"advisor": descriptor["context"]["advisor"].clone()}))
             .unwrap_or_default();

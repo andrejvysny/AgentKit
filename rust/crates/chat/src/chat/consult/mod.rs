@@ -39,6 +39,8 @@ pub struct ChatConsultant {
     pub(crate) policy: AdvisorPolicy,
     pub(crate) usage: Option<Arc<dyn UsageAuthorizer>>,
     pub(crate) usage_timeout_ms: u64,
+    /// The turn's dispatch check; the consult sends the same transcript.
+    pub(crate) guard: Arc<dyn agentkit_core::DispatchGuard>,
 }
 
 #[async_trait]
@@ -110,6 +112,7 @@ impl ChatConsultant {
                 messages,
                 max_output_tokens: Some(self.policy.max_output_tokens),
                 runtime: Some(self.context.runtime.clone()),
+                request_guard: Some(self.guard.clone()),
                 ..ChatRequest::default()
             },
             run_id: Some(run_id),
@@ -202,8 +205,11 @@ fn with_advisor_tool(
     }
 }
 
-/// Advisor calls of the current turn that already have a result. A resumed
-/// attempt counts the consults its earlier attempt finished.
+/// Advisor consults of the current turn that already have a result,
+/// counted by occurrence: a resumed attempt counts the consults its earlier
+/// attempt finished, a consult made through `tool_call` counts, and a call
+/// id a provider reuses in a later step counts again. The pending call has
+/// no result yet, so it is not counted.
 fn consults_this_turn(request: &ConsultRequest) -> u32 {
     let start = request.turn_start.unwrap_or_else(|| {
         request
@@ -212,18 +218,34 @@ fn consults_this_turn(request: &ConsultRequest) -> u32 {
             .rposition(|message| message.role == "user")
             .unwrap_or(0)
     });
-    let answered: std::collections::HashSet<&str> = request.messages
-        [start.min(request.messages.len())..]
-        .iter()
-        .filter(|message| message.role == "tool")
-        .filter_map(|message| message.tool_call_id.as_deref())
-        .collect();
-    request.messages[start.min(request.messages.len())..]
-        .iter()
-        .flat_map(|message| message.tool_calls.iter())
-        .filter(|call| call.name == ADVISOR_TOOL && call.id != request.tool_call_id)
-        .filter(|call| answered.contains(call.id.as_str()))
-        .count() as u32
+    let mut open: std::collections::HashMap<&str, bool> = std::collections::HashMap::new();
+    let mut count = 0;
+    for message in &request.messages[start.min(request.messages.len())..] {
+        if message.role == "tool" {
+            let answered = message
+                .tool_call_id
+                .as_deref()
+                .and_then(|id| open.remove(id));
+            if answered == Some(true) {
+                count += 1;
+            }
+            continue;
+        }
+        for call in &message.tool_calls {
+            open.insert(call.id.as_str(), is_advisor_call(call));
+        }
+    }
+    count
+}
+
+/// A direct `advisor` call, or one made through the deferred `tool_call`.
+fn is_advisor_call(call: &agentkit_core::ToolCall) -> bool {
+    if call.name == ADVISOR_TOOL {
+        return true;
+    }
+    call.name == agentkit_core::TOOL_CALL
+        && serde_json::from_str::<Value>(&call.arguments_json)
+            .is_ok_and(|args| args["name"] == ADVISOR_TOOL)
 }
 
 struct Collected {
@@ -328,6 +350,54 @@ mod tests {
             step: 1,
         };
         assert_eq!(consults_this_turn(&request), 1);
+    }
+
+    fn answered(id: &str) -> ChatMessage {
+        let mut result = ChatMessage::text("tool", "advice");
+        result.tool_call_id = Some(id.into());
+        result
+    }
+
+    fn step(calls: Vec<ToolCall>) -> ChatMessage {
+        let mut message = ChatMessage::text("assistant", "");
+        message.tool_calls = calls;
+        message
+    }
+
+    #[test]
+    fn wrapped_consults_and_reused_ids_count_by_occurrence() {
+        let wrapped = ToolCall {
+            id: "w".into(),
+            name: agentkit_core::TOOL_CALL.into(),
+            arguments_json: r#"{"name":"advisor","arguments":{}}"#.into(),
+        };
+        let other = ToolCall {
+            id: "x".into(),
+            name: agentkit_core::TOOL_CALL.into(),
+            arguments_json: r#"{"name":"read_file","arguments":{}}"#.into(),
+        };
+        // A local model that names every call `call_0`.
+        let request = ConsultRequest {
+            run_id: "r".into(),
+            tool_call_id: "call_0".into(),
+            executor_model: "m".into(),
+            messages: vec![
+                ChatMessage::text("user", "go"),
+                step(vec![advisor_call("call_0")]),
+                answered("call_0"),
+                step(vec![wrapped, other]),
+                answered("w"),
+                answered("x"),
+                step(vec![advisor_call("call_0")]),
+                answered("call_0"),
+                step(vec![advisor_call("call_0")]),
+            ],
+            tools: vec![],
+            question: None,
+            turn_start: None,
+            step: 4,
+        };
+        assert_eq!(consults_this_turn(&request), 3);
     }
 
     #[test]

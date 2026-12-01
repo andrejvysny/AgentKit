@@ -1,4 +1,4 @@
-//! The frozen `advisor` payload object (ADR 0042 §4) and the executor's
+//! The frozen `advisor` payload object (ADR 0042 §7) and the executor's
 //! prompt block per profile.
 
 use agentkit_core::ConsultTriggers;

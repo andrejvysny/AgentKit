@@ -605,6 +605,20 @@ pub(super) async fn stage_registry(
     Ok(staged.registry)
 }
 
+/// The dispatch check every provider request of the turn carries: the
+/// attempt still holds its fence and its selected content is still granted.
+/// The advisor's consult carries it too, since it sends the same transcript.
+pub(super) fn dispatch_guard(
+    context: &ExecutionContext,
+    authority: Option<Arc<dyn ContentAuthority<StoreError>>>,
+) -> Arc<dyn agentkit_core::DispatchGuard> {
+    Arc::new(ProviderRequestGuard {
+        context: context.clone(),
+        authority,
+        previous: None,
+    })
+}
+
 struct ProviderRequestGuard {
     context: ExecutionContext,
     authority: Option<Arc<dyn ContentAuthority<StoreError>>>,
