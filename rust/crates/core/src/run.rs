@@ -520,6 +520,7 @@ impl State {
                     return self.end_repeated_failure().await;
                 }
                 if self.options.consultant.is_some()
+                    && iteration < self.options.max_tool_iterations
                     && self
                         .consults
                         .wants_failure_consult(&self.options.consult_triggers)
@@ -546,8 +547,13 @@ impl State {
                 }
             } else {
                 self.check()?;
+                // Not on a provider-held continuation: its checkpoint is
+                // this exact final message, and rewriting it into a step
+                // that consults would fail the next request
+                // (`continuation_history_mismatch`).
                 if self.options.consultant.is_some()
                     && iteration < self.options.max_tool_iterations
+                    && self.continuation.is_none()
                     && self
                         .consults
                         .wants_finish_consult(&self.options.consult_triggers)
@@ -564,6 +570,11 @@ impl State {
                         .await?;
                     if self.suspended {
                         return Ok(Terminal::Completed);
+                    }
+                    // A tool boundary like any other: a steer sent while
+                    // the draft was reviewed reaches the revised answer.
+                    if self.options.steering.is_some() {
+                        self.apply_steering(iteration + 1).await?;
                     }
                     continue;
                 }
@@ -609,6 +620,21 @@ impl State {
         consultant: &dyn crate::Consultant,
         call: &ToolCall,
     ) -> Result<tool_execution::ToolOutcome, CoreError> {
+        // A consult is a tool call and a provider request of this attempt:
+        // it spends both counters and ends with the attempt's deadline.
+        let budget = self.options.request.budget.clone();
+        if let Some(budget) = &budget {
+            for counter in ["toolCalls", "providerRequests"] {
+                if let Err(error) = budget.consume(counter).await {
+                    let max = self.options.limits.max_bytes;
+                    return Ok(tool_execution::failed(call, &error, max, json!({})));
+                }
+            }
+            if let Err(error) = budget.check() {
+                let max = self.options.limits.max_bytes;
+                return Ok(tool_execution::failed(call, &error, max, json!({})));
+            }
+        }
         let request = crate::ConsultRequest {
             run_id: self.run_id.clone(),
             tool_call_id: call.id.clone(),
@@ -619,9 +645,22 @@ impl State {
             turn_start: self.options.turn_start,
             step: self.iteration,
         };
-        let outcome = consultant
-            .consult(request, self.options.cancellation.child_token())
-            .await;
+        let cancellation = self.options.cancellation.child_token();
+        let remaining = budget.as_ref().and_then(|budget| budget.remaining_ms());
+        let consult = consultant.consult(request, cancellation.clone());
+        let outcome = match remaining {
+            Some(ms) => match tokio::time::timeout(Duration::from_millis(ms), consult).await {
+                Ok(outcome) => outcome,
+                Err(_) => {
+                    cancellation.cancel();
+                    crate::ConsultOutcome {
+                        result: Err(crate::ConsultFailure::TimedOut),
+                        usage: vec![],
+                    }
+                }
+            },
+            None => consult.await,
+        };
         for mut usage in outcome.usage.iter().cloned() {
             usage["step"] = self.iteration.into();
             usage["role"] = "advisor".into();

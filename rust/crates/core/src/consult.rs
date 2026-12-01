@@ -238,7 +238,7 @@ impl Tool for AdvisorTool {
     }
 }
 
-/// Harness-fired consults (ADR 0042 §5), for executors that under-call.
+/// Harness-fired consults (ADR 0042 §6), for executors that under-call.
 /// All off by default; a host turns them on for weak models.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConsultTriggers {

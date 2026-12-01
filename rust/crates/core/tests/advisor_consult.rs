@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 struct Script {
     steps: Vec<(String, Vec<ToolCall>)>,
     requests: Mutex<usize>,
+    /// Each reply also checkpoints a provider-held continuation.
+    continuation: bool,
 }
 #[async_trait]
 impl ChatProvider for Script {
@@ -38,7 +40,14 @@ impl ChatProvider for Script {
                 finish_reason: "stop".into(),
             },
         };
-        Box::pin(futures_util::stream::iter([Ok(event)]))
+        let mut events = vec![];
+        if self.continuation {
+            events.push(Ok(ProviderEvent::Continuation(
+                json!({"responseId": *requests}),
+            )));
+        }
+        events.push(Ok(event));
+        Box::pin(futures_util::stream::iter(events))
     }
 }
 
@@ -150,12 +159,23 @@ async fn run(
     consultant: Option<Arc<Recorder>>,
     triggers: ConsultTriggers,
 ) -> Outcome {
+    run_with(steps, consultant, triggers, None, false).await
+}
+
+async fn run_with(
+    steps: Vec<(&str, Vec<ToolCall>)>,
+    consultant: Option<Arc<Recorder>>,
+    triggers: ConsultTriggers,
+    budget: Option<Arc<ExecutionBudget>>,
+    continuation: bool,
+) -> Outcome {
     let provider = Arc::new(Script {
         steps: steps
             .into_iter()
             .map(|(text, calls)| (text.to_owned(), calls))
             .collect(),
         requests: Mutex::new(0),
+        continuation,
     });
     let handle = run_chat(
         RunOptions {
@@ -165,6 +185,7 @@ async fn run(
                     ChatMessage::text("system", "be careful"),
                     ChatMessage::text("user", "fix the bug"),
                 ],
+                budget,
                 ..Default::default()
             },
             max_tool_iterations: 8,
@@ -380,4 +401,57 @@ async fn repeated_failed_consults_never_end_the_run() {
     );
     assert_eq!(outcome.of("run.completed")[0]["finishReason"], "stop");
     assert!(outcome.tool_text("a4").contains("overloaded"));
+}
+
+#[tokio::test]
+async fn a_consult_spends_the_attempts_tool_budget() {
+    let consultant = recorder(None);
+    let limits = BudgetLimits {
+        tool_calls: Some(1),
+        ..Default::default()
+    };
+    let budget = Arc::new(ExecutionBudget::new(limits, Arc::new(SystemRuntime), None).unwrap());
+    run_with(
+        vec![
+            ("", vec![call("a1", "advisor", "{}")]),
+            ("", vec![call("a2", "advisor", "{}")]),
+        ],
+        Some(consultant.clone()),
+        ConsultTriggers::default(),
+        Some(budget.clone()),
+        false,
+    )
+    .await;
+    // The second call finds the budget spent and never reaches the advisor.
+    assert_eq!(consultant.seen.lock().unwrap().len(), 1);
+    assert_eq!(budget.snapshot().tool_calls, 1);
+}
+
+#[tokio::test]
+async fn a_provider_held_continuation_skips_the_review_before_finish() {
+    let consultant = recorder(None);
+    let outcome = run_with(
+        vec![
+            ("", vec![call("e1", "edit_file", "{}")]),
+            ("all fixed", vec![]),
+        ],
+        Some(consultant.clone()),
+        ConsultTriggers {
+            before_finish: true,
+            ..Default::default()
+        },
+        None,
+        true,
+    )
+    .await;
+    // Rewriting the checkpointed answer would fail the next request.
+    assert!(consultant.seen.lock().unwrap().is_empty());
+    let last = outcome
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "assistant")
+        .unwrap();
+    assert_eq!(last.content, "all fixed");
+    assert!(last.tool_calls.is_empty());
 }
