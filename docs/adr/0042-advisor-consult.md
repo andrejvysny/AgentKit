@@ -46,7 +46,8 @@ same pattern for every provider, local models included.
    content is still granted), so the transcript never leaves after that
    authority was revoked. It spends one `toolCalls` and one
    `providerRequests` from the attempt's execution budget and ends with the
-   attempt's deadline (`execution_time_exceeded`). `maxUsesPerTurn` counts
+   attempt's deadline (`execution_time_exceeded`); a consult cut by the
+   deadline is cancelled and still reports the usage it spent. `maxUsesPerTurn` counts
    answered consults by occurrence, direct or through `tool_call`, so a
    provider that reuses call ids cannot exceed it.
 5. **A failed consult never fails the turn.** It is a failed tool result
@@ -68,7 +69,12 @@ same pattern for every provider, local models included.
    - `nudge_step`: from model step N, the first tool result of a turn that has
      not consulted carries one reminder line.
    A harness-issued call is an ordinary `advisor` call with an id starting
-   `advisor_h`, so it is stored, shown and counted like any other.
+   `advisor_h`, so it is stored, shown and counted like any other. The loop
+   issues one only when the budget still covers it and the model request
+   after it (two `providerRequests`, one `toolCalls`, and at least two
+   minutes of deadline), and the consult leaves one minute of the deadline
+   for that request: a trigger never turns a finished answer into an
+   exhausted budget.
 7. **The chat executor owns the consultant** (`chat/src/chat/consult/`). The
    host freezes an `advisor` object into the turn payload:
    `{model, providerId?, providerSnapshot?, maxUsesPerTurn?, maxOutputTokens?,

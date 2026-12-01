@@ -6,9 +6,13 @@
 //! tool result. A failed consult never fails the turn: the executor gets a
 //! failure result with a stable code and continues without advice.
 
-use crate::{ChatMessage, CoreError, Tool, ToolCall, ToolContext, ToolDefinition, ToolResult};
+use crate::{
+    ChatMessage, CoreError, ExecutionBudget, Tool, ToolCall, ToolContext, ToolDefinition,
+    ToolResult,
+};
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 /// The model-facing tool name. Fixed: Claude models know it, and the
@@ -270,6 +274,9 @@ pub(crate) struct ConsultTracker {
     pub forced_finish: bool,
     pub nudged: bool,
     pub forced_count: u32,
+    /// Id of the latest harness-issued call; its consult keeps
+    /// [`FORCED_RESERVE_MS`] of the deadline for the model call after it.
+    pub forced_id: Option<String>,
 }
 
 impl ConsultTracker {
@@ -310,11 +317,64 @@ impl ConsultTracker {
     /// the conversation (the runtime mints it), not only in this run.
     pub fn forced_call(&mut self, id: String, question: &str) -> ToolCall {
         self.forced_count += 1;
+        self.forced_id = Some(id.clone());
         ToolCall {
             id,
             name: ADVISOR_TOOL.into(),
             arguments_json: json!({ "question": question }).to_string(),
         }
+    }
+}
+
+/// Time a harness-fired consult leaves for the model call that follows it,
+/// so the review cannot use up what the revised answer needs.
+pub(crate) const FORCED_RESERVE_MS: u64 = 60_000;
+/// After the deadline cancels a consult, how long it may take to return the
+/// usage it already spent.
+const DRAIN_MS: u64 = 5_000;
+
+/// Whether the attempt can pay for a harness-fired consult and the model
+/// call after it. An exhausted counter fails the whole attempt, so a
+/// trigger the budget cannot cover is skipped: it would otherwise turn a
+/// finished answer into a failed turn.
+pub(crate) fn affords_forced(budget: Option<&ExecutionBudget>) -> bool {
+    let Some(budget) = budget else {
+        return true;
+    };
+    let used = budget.snapshot();
+    let fits = |used: u64, limit: Option<u64>, need: u64| {
+        limit.is_none_or(|limit| used.saturating_add(need) <= limit)
+    };
+    fits(used.provider_requests, budget.limits.provider_requests, 2)
+        && fits(used.tool_calls, budget.limits.tool_calls, 1)
+        && budget
+            .remaining_ms()
+            .is_none_or(|ms| ms >= 2 * FORCED_RESERVE_MS)
+}
+
+/// Run one consult within `deadline_ms`. At the deadline the consult is
+/// cancelled and still awaited briefly, so usage it already spent (a
+/// provider's cleanup flush) is reported rather than lost.
+pub(crate) async fn within(
+    consult: impl Future<Output = ConsultOutcome>,
+    cancellation: &CancellationToken,
+    deadline_ms: Option<u64>,
+) -> ConsultOutcome {
+    let Some(ms) = deadline_ms else {
+        return consult.await;
+    };
+    tokio::pin!(consult);
+    if let Ok(outcome) = tokio::time::timeout(Duration::from_millis(ms), &mut consult).await {
+        return outcome;
+    }
+    cancellation.cancel();
+    let usage = tokio::time::timeout(Duration::from_millis(DRAIN_MS), &mut consult)
+        .await
+        .map(|outcome| outcome.usage)
+        .unwrap_or_default();
+    ConsultOutcome {
+        result: Err(ConsultFailure::TimedOut),
+        usage,
     }
 }
 

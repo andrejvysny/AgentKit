@@ -521,6 +521,7 @@ impl State {
                 }
                 if self.options.consultant.is_some()
                     && iteration < self.options.max_tool_iterations
+                    && crate::consult::affords_forced(self.options.request.budget.as_deref())
                     && self
                         .consults
                         .wants_failure_consult(&self.options.consult_triggers)
@@ -554,6 +555,7 @@ impl State {
                 if self.options.consultant.is_some()
                     && iteration < self.options.max_tool_iterations
                     && self.continuation.is_none()
+                    && crate::consult::affords_forced(self.options.request.budget.as_deref())
                     && self
                         .consults
                         .wants_finish_consult(&self.options.consult_triggers)
@@ -646,21 +648,19 @@ impl State {
             step: self.iteration,
         };
         let cancellation = self.options.cancellation.child_token();
-        let remaining = budget.as_ref().and_then(|budget| budget.remaining_ms());
-        let consult = consultant.consult(request, cancellation.clone());
-        let outcome = match remaining {
-            Some(ms) => match tokio::time::timeout(Duration::from_millis(ms), consult).await {
-                Ok(outcome) => outcome,
-                Err(_) => {
-                    cancellation.cancel();
-                    crate::ConsultOutcome {
-                        result: Err(crate::ConsultFailure::TimedOut),
-                        usage: vec![],
-                    }
+        let forced = self.consults.forced_id.as_deref() == Some(call.id.as_str());
+        let deadline = budget
+            .as_ref()
+            .and_then(|budget| budget.remaining_ms())
+            .map(|ms| {
+                if forced {
+                    ms.saturating_sub(crate::consult::FORCED_RESERVE_MS)
+                } else {
+                    ms
                 }
-            },
-            None => consult.await,
-        };
+            });
+        let consult = consultant.consult(request, cancellation.clone());
+        let outcome = crate::consult::within(consult, &cancellation, deadline).await;
         for mut usage in outcome.usage.iter().cloned() {
             usage["step"] = self.iteration.into();
             usage["role"] = "advisor".into();

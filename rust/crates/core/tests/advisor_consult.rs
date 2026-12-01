@@ -159,12 +159,13 @@ async fn run(
     consultant: Option<Arc<Recorder>>,
     triggers: ConsultTriggers,
 ) -> Outcome {
+    let consultant = consultant.map(|consultant| consultant as Arc<dyn Consultant>);
     run_with(steps, consultant, triggers, None, false).await
 }
 
 async fn run_with(
     steps: Vec<(&str, Vec<ToolCall>)>,
-    consultant: Option<Arc<Recorder>>,
+    consultant: Option<Arc<dyn Consultant>>,
     triggers: ConsultTriggers,
     budget: Option<Arc<ExecutionBudget>>,
     continuation: bool,
@@ -189,7 +190,7 @@ async fn run_with(
                 ..Default::default()
             },
             max_tool_iterations: 8,
-            consultant: consultant.map(|c| c as Arc<dyn Consultant>),
+            consultant,
             consult_triggers: triggers,
             ..Default::default()
         },
@@ -454,4 +455,83 @@ async fn a_provider_held_continuation_skips_the_review_before_finish() {
         .unwrap();
     assert_eq!(last.content, "all fixed");
     assert!(last.tool_calls.is_empty());
+}
+
+/// Answers only once cancelled, with the usage its provider flushed.
+struct Slow;
+#[async_trait]
+impl Consultant for Slow {
+    async fn consult(&self, _: ConsultRequest, cancellation: CancellationToken) -> ConsultOutcome {
+        cancellation.cancelled().await;
+        ConsultOutcome {
+            result: Err(ConsultFailure::Cancelled),
+            usage: vec![json!({"callId":"adv-1","attempt":1,"model":"big",
+                "promptTokens":10,"completionTokens":2,"source":"stream","finalForCall":true})],
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_consult_cut_by_the_deadline_still_reports_its_usage() {
+    let limits = BudgetLimits {
+        overall_ms: Some(300),
+        ..Default::default()
+    };
+    let budget = Arc::new(ExecutionBudget::new(limits, Arc::new(SystemRuntime), None).unwrap());
+    let outcome = run_with(
+        vec![("", vec![call("a1", "advisor", "{}")])],
+        Some(Arc::new(Slow)),
+        ConsultTriggers::default(),
+        Some(budget),
+        false,
+    )
+    .await;
+    let usage = outcome.of("run.usage");
+    assert!(
+        usage
+            .iter()
+            .any(|usage| usage["role"] == "advisor" && usage["toolCallId"] == "a1"),
+        "{usage:?}"
+    );
+    assert!(
+        outcome.tool_text("a1").contains("execution_time_exceeded"),
+        "{}",
+        outcome.tool_text("a1")
+    );
+}
+
+#[tokio::test]
+async fn a_review_the_budget_cannot_pay_for_is_skipped() {
+    let consultant = recorder(None);
+    // Two requests are spent; the review and the revised answer would need
+    // two more, so the finished answer stands.
+    let limits = BudgetLimits {
+        provider_requests: Some(3),
+        ..Default::default()
+    };
+    let budget = Arc::new(ExecutionBudget::new(limits, Arc::new(SystemRuntime), None).unwrap());
+    let outcome = run_with(
+        vec![
+            ("", vec![call("e1", "edit_file", "{}")]),
+            ("all fixed", vec![]),
+        ],
+        Some(consultant.clone()),
+        ConsultTriggers {
+            before_finish: true,
+            ..Default::default()
+        },
+        Some(budget),
+        false,
+    )
+    .await;
+    assert!(consultant.seen.lock().unwrap().is_empty());
+    assert!(outcome.of("run.failed").is_empty());
+    assert_eq!(outcome.of("run.completed")[0]["finishReason"], "stop");
+    let last = outcome
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "assistant")
+        .unwrap();
+    assert_eq!(last.content, "all fixed");
 }
