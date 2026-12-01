@@ -52,6 +52,37 @@ const CREDENTIAL_PATTERNS: &[&str] = &[
     "/\\.local/share/keyrings(/|$)",
     "/Library/(Keychains|Cookies)(/|$)",
 ];
+/// The file tools' sensitive-name denylist (`paths::is_sensitive_segment`)
+/// for shell commands, so `cat .env` cannot read what `read_file` refuses.
+/// Scoped to the root: the same names occur in system folders (Python's
+/// `secrets.py`), which commands must keep reading. Writes are denied too,
+/// or a rename or hard link (`mv .env x`) would make the file readable.
+const ROOT_SENSITIVE_PATTERNS: &[&str] = &[
+    "/\\.env[^/]*$",
+    "/[^/]+\\.env$",
+    "/\\.(netrc|npmrc|pypirc|git-credentials|htpasswd|pgpass)$",
+    "/[^/]+\\.(pem|key|p12|pfx|jks|keystore|p8|jwk|kdbx)$",
+    "/(id_rsa|id_dsa|id_ecdsa|id_ed25519|id_ed448|credentials|secrets|service-account)[^/]*(/|$)",
+    "/[^/]*\\.tfstate[^/]*$",
+];
+/// Matches `pattern` in any letter case (`.ENV`, `Credentials.json`), as
+/// the file tools' lower-cased comparison does; SBPL has no case flag.
+fn any_case(pattern: &str) -> String {
+    pattern
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphabetic() {
+                format!("[{}{}]", ch.to_ascii_lowercase(), ch.to_ascii_uppercase())
+            } else {
+                ch.to_string()
+            }
+        })
+        .collect()
+}
+
+/// Committed `.env` templates stay readable, as for the file tools.
+const ROOT_ENV_TEMPLATE_PATTERN: &str =
+    "/\\.env[^/]*\\.(example|sample|template|tpl|dist|default)$";
 /// `(allow default)` leaves the Mach/AppleEvent plumbing open, which lets a
 /// sandboxed command ask an UNSANDBOXED system service to act for it:
 /// LaunchServices (`open`), AppleEvents (`osascript` driving Terminal),
@@ -141,8 +172,19 @@ pub fn sandbox_profile(policy: &SandboxPolicy) -> Result<String, CodingError> {
     } else {
         vec![join_path(&policy.root, ".git")]
     };
+    let root_rule = |patterns: &[&str]| {
+        format!(
+            "(require-all {} (require-any {}))",
+            subpath(&policy.root),
+            patterns
+                .iter()
+                .map(|pattern| format!("(regex #\"{}\")", any_case(pattern)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )
+    };
     Ok(format!(
-        "{}{}{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}{}",
         "(version 1)(allow default)",
         if policy.network {
             ""
@@ -186,6 +228,14 @@ pub fn sandbox_profile(policy: &SandboxPolicy) -> Result<String, CodingError> {
                 .map(|p| subpath(p))
                 .collect::<Vec<_>>()
                 .join(" ")
+        ),
+        format_args!(
+            "(deny file-read-data file-write* {})",
+            root_rule(ROOT_SENSITIVE_PATTERNS)
+        ),
+        format_args!(
+            "(allow file-read-data {})",
+            root_rule(&[ROOT_ENV_TEMPLATE_PATTERN])
         ),
         format_args!(
             "(deny file-read-data {})",
@@ -348,7 +398,7 @@ mod tests {
         let text = sandbox_profile(&policy()).unwrap();
         assert_eq!(
             text,
-            r##"(version 1)(allow default)(deny network*)__DENIES__(deny file-write*)(allow file-write* (subpath "/w/root") (subpath "/w/scratch") (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/[0-9]+$"))(deny file-write* (subpath "/w/root/.git"))(deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/private/var/root"))(allow file-read-data (subpath "/w/scratch") (subpath "/w/root"))(deny file-read-data (regex #"/\.(netrc|npmrc|pypirc|git-credentials)$") (regex #"/\.cargo/credentials(\.toml)?$") (regex #"/\.(ssh|aws|gnupg|kube|docker|azure|terraform\.d|password-store)(/|$)") (regex #"/\.pgpass$") (regex #"/\.config/(gh|gcloud|hub)(/|$)") (regex #"/\.local/share/keyrings(/|$)") (regex #"/Library/(Keychains|Cookies)(/|$)"))"##
+            r##"(version 1)(allow default)(deny network*)__DENIES__(deny file-write*)(allow file-write* (subpath "/w/root") (subpath "/w/scratch") (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/[0-9]+$"))(deny file-write* (subpath "/w/root/.git"))(deny file-read-data (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/private/var/root"))(allow file-read-data (subpath "/w/scratch") (subpath "/w/root"))(deny file-read-data file-write* (require-all (subpath "/w/root") (require-any (regex #"/\.[eE][nN][vV][^/]*$") (regex #"/[^/]+\.[eE][nN][vV]$") (regex #"/\.([nN][eE][tT][rR][cC]|[nN][pP][mM][rR][cC]|[pP][yY][pP][iI][rR][cC]|[gG][iI][tT]-[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]|[hH][tT][pP][aA][sS][sS][wW][dD]|[pP][gG][pP][aA][sS][sS])$") (regex #"/[^/]+\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX]|[jJ][kK][sS]|[kK][eE][yY][sS][tT][oO][rR][eE]|[pP]8|[jJ][wW][kK]|[kK][dD][bB][xX])$") (regex #"/([iI][dD]_[rR][sS][aA]|[iI][dD]_[dD][sS][aA]|[iI][dD]_[eE][cC][dD][sS][aA]|[iI][dD]_[eE][dD]25519|[iI][dD]_[eE][dD]448|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]|[sS][eE][cC][rR][eE][tT][sS]|[sS][eE][rR][vV][iI][cC][eE]-[aA][cC][cC][oO][uU][nN][tT])[^/]*(/|$)") (regex #"/[^/]*\.[tT][fF][sS][tT][aA][tT][eE][^/]*$"))))(allow file-read-data (require-all (subpath "/w/root") (require-any (regex #"/\.[eE][nN][vV][^/]*\.([eE][xX][aA][mM][pP][lL][eE]|[sS][aA][mM][pP][lL][eE]|[tT][eE][mM][pP][lL][aA][tT][eE]|[tT][pP][lL]|[dD][iI][sS][tT]|[dD][eE][fF][aA][uU][lL][tT])$"))))(deny file-read-data (regex #"/\.(netrc|npmrc|pypirc|git-credentials)$") (regex #"/\.cargo/credentials(\.toml)?$") (regex #"/\.(ssh|aws|gnupg|kube|docker|azure|terraform\.d|password-store)(/|$)") (regex #"/\.pgpass$") (regex #"/\.config/(gh|gcloud|hub)(/|$)") (regex #"/\.local/share/keyrings(/|$)") (regex #"/Library/(Keychains|Cookies)(/|$)"))"##
             .replace("__DENIES__", &format!("{ESCAPE_DENIES}{NO_NETWORK_DENIES}"))
         );
     }
