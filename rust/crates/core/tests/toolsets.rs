@@ -106,6 +106,16 @@ fn catalog_tools(ran: &Ran) -> Vec<Arc<Echo>> {
     ]
 }
 
+/// The catalog without its MCP tool: with no host direct set, an MCP tool is
+/// deferred whenever the meta tools exist (ADR 0033 amendment), so tests
+/// whose premise is "every tool is direct" use this one.
+fn local_tools(ran: &Ran) -> Vec<Arc<Echo>> {
+    catalog_tools(ran)
+        .into_iter()
+        .filter(|tool| !tool.definition().name.starts_with("mcp__"))
+        .collect()
+}
+
 fn classification(direct: &[&str], mode: LoadMode) -> Classification {
     Classification {
         direct: DirectSet::names(direct.iter().copied()),
@@ -354,7 +364,7 @@ fn a_card_is_one_short_line_and_a_toolset_with_a_guide_is_listed_when_direct() {
         keep_meta: true,
         ..Classification::default()
     };
-    let (registry, surface) = session(catalog_tools(&ran), vec![calendar_toolset()], &all_direct);
+    let (registry, surface) = session(local_tools(&ran), vec![calendar_toolset()], &all_direct);
     assert!(surface.deferred.is_empty());
     assert!(surface.manifest.contains("toolset_load"));
     let view = registry.toolset_view(surface.manifest.definitions(), None);
@@ -628,13 +638,22 @@ fn the_profile_sets_direct_tools_the_bound_and_the_load_mode() {
 #[test]
 fn keep_meta_advertises_the_meta_tools_when_every_tool_is_direct() {
     let ran = Ran::default();
-    let (_, plain) = session(catalog_tools(&ran), vec![], &Classification::default());
+    let (_, plain) = session(local_tools(&ran), vec![], &Classification::default());
     assert!(!plain.manifest.contains("tool_call"));
+    // An MCP tool is deferred by default, which brings the meta tools along.
+    let (_, with_mcp) = session(catalog_tools(&ran), vec![], &Classification::default());
+    assert!(with_mcp.manifest.contains("tool_call"));
+    assert!(
+        with_mcp
+            .deferred
+            .iter()
+            .any(|d| d.name == "mcp__notes__list")
+    );
     let kept = Classification {
         keep_meta: true,
         ..Classification::default()
     };
-    let (registry, surface) = session(catalog_tools(&ran), vec![], &kept);
+    let (registry, surface) = session(local_tools(&ran), vec![], &kept);
     assert!(surface.deferred.is_empty());
     for meta in META_TOOLS {
         assert!(surface.manifest.contains(meta), "{meta}");

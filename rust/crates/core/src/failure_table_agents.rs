@@ -216,6 +216,13 @@ pub(crate) static AGENTS: &[Spec] = &[
         "Report this to the user; the definition needs fixing.",
     ),
     s(
+        "introspection_scope",
+        C::GuardRefused,
+        false,
+        "That session is outside this project, or there is no current session.",
+        "Do not retry; search or read only sessions of this project.",
+    ),
+    s(
         "invalid_admission",
         C::InvalidValue,
         false,
