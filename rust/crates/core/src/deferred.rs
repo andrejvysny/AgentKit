@@ -23,6 +23,10 @@ pub const TOOLSET_LOAD: &str = "toolset_load";
 /// The meta tools, in the order they are documented.
 pub const META_TOOLS: [&str; 4] = [TOOL_SEARCH, TOOL_DESCRIBE, TOOL_CALL, TOOLSET_LOAD];
 
+fn is_mcp_tool(name: &str) -> bool {
+    name.starts_with("mcp__")
+}
+
 pub fn is_meta_tool(name: &str) -> bool {
     META_TOOLS.contains(&name)
 }
@@ -148,14 +152,19 @@ impl Classification {
         }
     }
 
-    fn is_direct(&self, name: &str) -> bool {
+    /// `meta_present`: the candidates carry the meta tools, so a deferred tool
+    /// stays reachable. Connected-server tools (`mcp__*`) are deferred by
+    /// default then (ADR 0033 amendment); a host's `Names` set still wins.
+    fn is_direct(&self, name: &str, meta_present: bool) -> bool {
         // The advisor is only useful when the model sees it (ADR 0042).
         if name == crate::ADVISOR_TOOL {
             return true;
         }
         match &self.direct {
             DirectSet::Names(names) => names.contains(name),
-            DirectSet::Unspecified => !self.deferred_hints.contains(name),
+            DirectSet::Unspecified => {
+                !self.deferred_hints.contains(name) && !(meta_present && is_mcp_tool(name))
+            }
         }
     }
 
@@ -168,7 +177,12 @@ impl Classification {
         let within_bound = self
             .visible_bound
             .is_none_or(|bound| rest.len() + kept_meta <= bound);
-        if rest.len() <= self.max_definitions
+        let meta_present = !meta.is_empty();
+        let mcp_deferred = matches!(self.direct, DirectSet::Unspecified)
+            && meta_present
+            && rest.iter().any(|definition| is_mcp_tool(&definition.name));
+        if !mcp_deferred
+            && rest.len() <= self.max_definitions
             && estimate_tokens(&rest) <= self.max_tokens
             && within_bound
         {
@@ -180,7 +194,7 @@ impl Classification {
         }
         let (mut direct, mut deferred): (Vec<_>, Vec<_>) = rest
             .into_iter()
-            .partition(|definition| self.is_direct(&definition.name));
+            .partition(|definition| self.is_direct(&definition.name, meta_present));
         let demoted = self.demote_over_bound(&mut direct, &mut deferred, meta.len());
         let meta = if deferred.is_empty() && !self.keep_meta {
             vec![]

@@ -76,3 +76,11 @@ the system prompt for every turn, whether or not the tools were in play.
 - Which mode a model uses is experiment X5 and probe P16.
 - The recommender (ranks toolsets, writes one line into the turn context)
   is a later package.
+
+## Amendment 2026-12-05
+
+MCP toolsets (`mcp__<alias>`) are deferred by default when the session has the
+meta tools. A tool named `mcp__*` is not direct under `DirectSet::Unspecified`,
+even when the manifest fits the budget. Without the meta tools nothing changes
+(hiding tools there would make them unreachable). A host `DirectSet::Names`
+that lists an MCP tool keeps it direct.

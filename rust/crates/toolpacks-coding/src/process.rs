@@ -1341,7 +1341,9 @@ fn describe_truncation(
     log_path: Option<&str>,
 ) -> String {
     let where_ = match log_path {
-        Some(path) => format!(" Full output (scratch, outside the workspace): {path}"),
+        Some(path) => {
+            format!(" Full output (scratch, outside the workspace; open it with read_file): {path}")
+        }
         None => String::new(),
     };
     format!(
@@ -2560,7 +2562,7 @@ mod tests {
     fn describe_truncation_matches_the_ts_text() {
         assert_eq!(
             describe_truncation(50_000, 2000, 40_960, Some("/s/log.txt")),
-            "[Output truncated: showing the last 2000 lines (40.0KB of 48.8KB). Full output (scratch, outside the workspace): /s/log.txt]"
+            "[Output truncated: showing the last 2000 lines (40.0KB of 48.8KB). Full output (scratch, outside the workspace; open it with read_file): /s/log.txt]"
         );
         assert_eq!(
             describe_truncation(10, 2, 10, None),

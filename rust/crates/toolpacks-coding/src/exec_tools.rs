@@ -1277,12 +1277,14 @@ mod tests {
         assert!(text.contains("5000\n"));
         assert!(!text.starts_with("1\n"));
         assert!(text.contains("[Output truncated: showing the last 2000 lines"));
-        let log = Regex::new(r"Full output \(scratch, outside the workspace\): (\S+)\]")
-            .expect("notice pattern")
-            .captures(&text)
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str().to_owned())
-            .expect("full log path in notice");
+        let log = Regex::new(
+            r"Full output \(scratch, outside the workspace; open it with read_file\): (\S+)\]",
+        )
+        .expect("notice pattern")
+        .captures(&text)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().to_owned())
+        .expect("full log path in notice");
         let full = tokio::fs::read_to_string(&log).await.unwrap();
         assert!(full.starts_with("1\n2\n"));
         assert!(full.trim_end().ends_with("5000"));

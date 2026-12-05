@@ -253,11 +253,63 @@ fn catalog_tools(ran: &Ran) -> Vec<Arc<Echo>> {
 #[test]
 fn a_manifest_within_the_budget_is_all_direct_and_omits_the_meta_tools() {
     let ran = Ran::default();
-    let (_, surface) = session(catalog_tools(&ran), &Classification::default(), None);
-    assert_eq!(surface.manifest.definitions().len(), 5);
+    let mut tools = catalog_tools(&ran);
+    tools.retain(|tool| !tool.definition.name.starts_with("mcp__"));
+    let (_, surface) = session(tools, &Classification::default(), None);
+    assert_eq!(surface.manifest.definitions().len(), 4);
     assert!(surface.deferred.is_empty());
     assert!(!surface.manifest.contains("tool_call"));
     assert!(surface.index().is_none());
+}
+
+fn mcp_catalog(ran: &Ran) -> Vec<Arc<Echo>> {
+    let mut tools: Vec<_> = catalog_tools(ran)
+        .into_iter()
+        .filter(|tool| !tool.definition.name.starts_with("mcp__"))
+        .take(3)
+        .collect();
+    tools.push(tool("mcp__notes__list", "List notes.", &["notebook"], ran));
+    tools.push(tool("mcp__files__ls", "List files.", &["path"], ran));
+    tools
+}
+
+#[test]
+fn mcp_tools_are_deferred_by_default_when_the_meta_tools_are_present() {
+    let ran = Ran::default();
+    let (_, surface) = session(mcp_catalog(&ran), &Classification::default(), None);
+    assert_eq!(
+        names(&surface.deferred),
+        ["mcp__files__ls", "mcp__notes__list"]
+    );
+    assert!(surface.manifest.contains("read_file"));
+    assert!(surface.manifest.contains("tool_search"));
+    assert!(!surface.manifest.contains("mcp__notes__list"));
+}
+
+#[test]
+fn mcp_tools_stay_direct_without_the_meta_tools() {
+    let definitions: Vec<ToolDefinition> = mcp_catalog(&Ran::default())
+        .iter()
+        .map(|tool| tool.definition.clone())
+        .collect();
+    let split = Classification::default().split(&definitions);
+    assert_eq!(split.direct.len(), 5);
+    assert!(split.deferred.is_empty());
+    assert!(split.meta.is_empty());
+}
+
+#[test]
+fn a_direct_set_naming_an_mcp_tool_keeps_it_direct() {
+    let ran = Ran::default();
+    let classification = Classification {
+        direct: DirectSet::names(["read_file", "mcp__notes__list"]),
+        max_tokens: 0,
+        max_definitions: 0,
+        ..Classification::default()
+    };
+    let (_, surface) = session(mcp_catalog(&ran), &classification, None);
+    assert!(surface.manifest.contains("mcp__notes__list"));
+    assert!(names(&surface.deferred).contains(&"mcp__files__ls".to_owned()));
 }
 
 #[test]
@@ -310,7 +362,7 @@ fn a_tool_flag_defers_when_no_direct_set_is_given() {
         ..Classification::default()
     };
     let (_, surface) = session(tools, &classification, None);
-    assert_eq!(names(&surface.deferred), ["heavy_tool"]);
+    assert_eq!(names(&surface.deferred), ["heavy_tool", "mcp__notes__list"]);
     assert!(surface.manifest.contains("read_file"));
 }
 

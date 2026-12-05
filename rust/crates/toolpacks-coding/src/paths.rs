@@ -369,6 +369,56 @@ pub async fn confine(
     Ok(confined)
 }
 
+/// Read access to the pack's scratch directory (full command logs): an
+/// absolute `raw` that, with symlinks resolved, lies inside the canonical
+/// `scratch`. A symlink in scratch that points elsewhere, or a `..` that
+/// leaves it, resolves outside and is refused. The sensitive denylist still
+/// applies to the scratch-relative path.
+pub async fn resolve_inside_scratch(
+    scratch: &str,
+    raw: &str,
+    allow_sensitive: bool,
+) -> Result<ConfinedPath, CodingError> {
+    let outside = || {
+        denied(
+            "path_outside_root",
+            format!("{raw} is outside the workspace"),
+        )
+    };
+    if !raw.starts_with('/') || raw.contains('\0') || raw.encode_utf16().count() > 4096 {
+        return Err(outside());
+    }
+    let scratch = tokio::fs::canonicalize(scratch)
+        .await
+        .map_err(|_| outside())?
+        .to_string_lossy()
+        .into_owned();
+    let path = tokio::fs::canonicalize(raw)
+        .await
+        .map_err(|_| outside())?
+        .to_string_lossy()
+        .into_owned();
+    let relative_path = relative(&scratch, &path);
+    if relative_path.is_empty() || escapes(&relative_path) {
+        return Err(outside());
+    }
+    if !allow_sensitive
+        && let Some(hit) = segments_of(&relative_path)
+            .into_iter()
+            .find(|segment| is_sensitive_segment(segment))
+    {
+        return Err(denied(
+            "path_sensitive",
+            format!("{raw} names a sensitive path ({hit}); refused"),
+        ));
+    }
+    Ok(ConfinedPath {
+        root: scratch,
+        path,
+        relative_path,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

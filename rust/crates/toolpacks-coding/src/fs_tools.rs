@@ -26,7 +26,9 @@ use crate::fs_util::{
     atomic_write_in_root, create_if_absent_in_root, decode_utf8, looks_binary, read_regular_file,
     read_regular_file_in_root, sha256,
 };
-use crate::paths::{ConfineOptions, ConfinedPath, PathAccess, confine, is_sensitive_segment};
+use crate::paths::{
+    ConfineOptions, ConfinedPath, PathAccess, confine, is_sensitive_segment, resolve_inside_scratch,
+};
 use crate::search::load_ignore_matcher;
 use crate::truncate::{TruncatedBy, TruncationLimits, format_size, split_lines, truncate_head};
 use crate::version_ledger as ledger;
@@ -135,6 +137,30 @@ struct FileRead {
     complete: bool,
 }
 
+/// Workspace confinement, plus (for `read_file` only) an absolute path inside
+/// the pack's scratch directory, where full command logs live. The scratch
+/// directory is only consulted, and so created, for an absolute path that
+/// left the workspace.
+async fn confine_read(env: &PackEnv, root: &str, path: &str) -> Result<ConfinedPath, CodingError> {
+    let options = ConfineOptions {
+        access: PathAccess::Read,
+        allow_sensitive: env.allow_sensitive,
+    };
+    match confine(root, path, options).await {
+        Err(error) if error.code == "path_outside_root" && path.starts_with('/') => {
+            let Ok(scratch) = env.scratch().await else {
+                return Err(error);
+            };
+            match resolve_inside_scratch(&scratch, path, env.allow_sensitive).await {
+                Ok(target) => Ok(target),
+                Err(refusal) if refusal.code == "path_sensitive" => Err(refusal),
+                Err(_) => Err(error),
+            }
+        }
+        other => other,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn read_one(
     env: &PackEnv,
@@ -146,15 +172,7 @@ async fn read_one(
     scope: &ReadScope<'_>,
 ) -> Result<FileRead, CodingError> {
     let chat_id = scope.chat_id;
-    let target = confine(
-        root,
-        path,
-        ConfineOptions {
-            access: PathAccess::Read,
-            allow_sensitive: env.allow_sensitive,
-        },
-    )
-    .await?;
+    let target = confine_read(env, root, path).await?;
     let buffer = read_regular_file_in_root(
         Some(&target.root),
         &target.path,
@@ -1414,6 +1432,7 @@ mod tests {
     use std::path::PathBuf;
 
     struct Harness {
+        env: Arc<PackEnv>,
         root: PathBuf,
         chat: String,
         read_file: Arc<dyn Tool>,
@@ -1448,6 +1467,7 @@ mod tests {
             }));
             Harness {
                 chat: format!("chat-{}", uuid::Uuid::new_v4().simple()),
+                env: Arc::clone(&env),
                 read_file: read_file_tool(&env),
                 list_dir: list_dir_tool(&env),
                 write_file: write_file_tool(&env),
@@ -1568,6 +1588,65 @@ mod tests {
             .map(|i| format!("line {i}"))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn read_file_reads_a_scratch_log_by_absolute_path() {
+        let h = Harness::new(CodingLimits::default());
+        let scratch = h.env.scratch().await.unwrap();
+        let log = format!("{scratch}/cmd-1.log");
+        std::fs::write(&log, "one\ntwo\nthree\n").unwrap();
+        let r = h.run(&h.read_file, json!({ "path": log })).await;
+        assert!(r.ok, "{}", Harness::text(&r));
+        assert_eq!(Harness::text(&r), "1\tone\n2\ttwo\n3\tthree");
+        let r = h
+            .run(
+                &h.read_file,
+                json!({ "path": log, "offset": 2, "limit": 1 }),
+            )
+            .await;
+        assert!(Harness::text(&r).starts_with("2\ttwo\n[Showing lines 2-2 of 3."));
+        h.env.dispose().await;
+        h.remove();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn read_file_refuses_scratch_escapes_and_other_tools_stay_confined() {
+        let h = Harness::new(CodingLimits::default());
+        let scratch = h.env.scratch().await.unwrap();
+        let outside = format!("{}-outside.txt", h.root.display());
+        std::fs::write(&outside, "secret\n").unwrap();
+        std::fs::write(format!("{scratch}/ok.log"), "ok\n").unwrap();
+        // `<scratch>/../x` resolves to the scratch parent.
+        let parent_file = format!("{scratch}/../ak-scratch-escape-{}", std::process::id());
+        std::fs::write(&parent_file, "x").unwrap();
+        let r = h.run(&h.read_file, json!({ "path": parent_file })).await;
+        assert!(!r.ok);
+        assert!(Harness::first_line(&r).starts_with("path_outside_root"));
+        std::fs::remove_file(&parent_file).ok();
+        // A symlink in scratch pointing outside scratch.
+        std::os::unix::fs::symlink(&outside, format!("{scratch}/link.log")).unwrap();
+        let r = h
+            .run(
+                &h.read_file,
+                json!({ "path": format!("{scratch}/link.log") }),
+            )
+            .await;
+        assert!(!r.ok);
+        assert!(Harness::first_line(&r).starts_with("path_outside_root"));
+        // A relative path stays confined to the root, and list_dir does not
+        // get the scratch exception.
+        let r = h
+            .run(&h.read_file, json!({ "path": "../ak-scratch-nothing" }))
+            .await;
+        assert!(!r.ok);
+        let r = h.run(&h.list_dir, json!({ "path": scratch })).await;
+        assert!(!r.ok);
+        std::fs::remove_file(&outside).ok();
+        h.env.dispose().await;
+        h.remove();
     }
 
     #[tokio::test]
