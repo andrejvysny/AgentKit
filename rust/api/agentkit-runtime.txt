@@ -48,6 +48,7 @@ pub fn agentkit_runtime::AgentRuntimeBuilder::embedder(self, alloc::rcs::arc::Ar
 pub fn agentkit_runtime::AgentRuntimeBuilder::executor(self, impl core::convert::Into<alloc::string::String>, alloc::rcs::arc::Arc<dyn agentkit_engine::ports::TaskExecutor<agentkit_store::actor::SqliteStore>>) -> Self
 pub fn agentkit_runtime::AgentRuntimeBuilder::external_tools(self, agentkit_runtime::ExternalToolsPolicy) -> Self
 pub fn agentkit_runtime::AgentRuntimeBuilder::extra_contributors(self, alloc::vec::Vec<alloc::rcs::arc::Arc<dyn agentkit_governance::contribution::ToolContributor>>) -> Self
+pub fn agentkit_runtime::AgentRuntimeBuilder::introspection(self, bool) -> Self
 pub fn agentkit_runtime::AgentRuntimeBuilder::lease_ttl_ms(self, i64) -> Self
 pub fn agentkit_runtime::AgentRuntimeBuilder::memory(self, alloc::rcs::arc::Arc<dyn agentkit_memory::ports::MemoryRepository>, alloc::rcs::arc::Arc<dyn agentkit_memory::ports::RetrievalIndex>) -> Self
 pub fn agentkit_runtime::AgentRuntimeBuilder::memory_extractor_provider(self, alloc::rcs::arc::Arc<dyn agentkit_core::types::ChatProvider>, impl core::convert::Into<alloc::string::String>) -> Self
@@ -72,6 +73,13 @@ pub async fn agentkit_runtime::CodingLane::register(&self, &str) -> core::result
 pub struct agentkit_runtime::ExternalToolsPolicy
 pub agentkit_runtime::ExternalToolsPolicy::configured_mode: agentkit_core::permission::CodingMode
 pub agentkit_runtime::ExternalToolsPolicy::plan: agentkit_runtime::PlanConfiguration
+pub struct agentkit_runtime::IntrospectionLane
+impl agentkit_runtime::IntrospectionLane
+pub fn agentkit_runtime::IntrospectionLane::contributor(&self) -> alloc::rcs::arc::Arc<dyn agentkit_governance::contribution::ToolContributor>
+pub fn agentkit_runtime::IntrospectionLane::guard(&self) -> alloc::rcs::arc::Arc<dyn agentkit_governance::guard::ToolGuard>
+pub fn agentkit_runtime::IntrospectionLane::new(agentkit_store::actor::SqliteStore) -> Self
+pub fn agentkit_runtime::IntrospectionLane::tool_definitions() -> alloc::vec::Vec<agentkit_core::types::ToolDefinition>
+pub fn agentkit_runtime::IntrospectionLane::toolsets() -> alloc::vec::Vec<agentkit_core::toolset::Toolset>
 pub struct agentkit_runtime::LspLane
 impl agentkit_runtime::LspLane
 pub async fn agentkit_runtime::LspLane::close(&self)

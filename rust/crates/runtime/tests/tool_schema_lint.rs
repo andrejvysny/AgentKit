@@ -28,6 +28,7 @@ use agentkit_providers::{
     ChatCompletionsProvider, SchemaLane, TrustedTransport, build_responses_request_with_warnings,
     schema_lane_violations,
 };
+use agentkit_runtime::IntrospectionLane;
 use agentkit_testkit::{FakeSandboxBackend, InMemoryWorkspaceRepository, ManualClock};
 use agentkit_toolpacks_coding::{
     CODING_TOOL_NAMES, CodingLimitsOverride, CodingToolPackOptions, CodingWorkspace, SandboxMode,
@@ -49,6 +50,12 @@ use serde_json::{Value, json};
 const EXCEPTIONS: [(&str, &str); 0] = [];
 
 const ADVISOR_TOOL: &str = "advisor_review";
+const INTROSPECTION_TOOL_NAMES: [&str; 2] = ["session_search", "session_read"];
+const INTROSPECTION_ARG_ALIASES: &[(&str, &str)] = &[
+    ("sessionId", "session_id"),
+    ("includeToolResults", "include_tool_results"),
+    ("messageId", "message_id"),
+];
 const LSP_TOOL_NAMES: [&str; 6] = [
     "lsp_definition",
     "lsp_references",
@@ -222,6 +229,9 @@ async fn all_tools() -> Vec<Arc<dyn Tool>> {
     }
     for definition in memory_tool_definitions() {
         tools.push(definition_only(definition, &[]));
+    }
+    for definition in IntrospectionLane::tool_definitions() {
+        tools.push(definition_only(definition, INTROSPECTION_ARG_ALIASES));
     }
     tools
 }
@@ -744,6 +754,7 @@ async fn every_static_tool_is_linted() {
         .chain([REPORT_FINDINGS_TOOL].iter())
         .chain(LSP_TOOL_NAMES.iter())
         .chain(MEMORY_TOOL_NAMES.iter())
+        .chain(INTROSPECTION_TOOL_NAMES.iter())
         .chain([ADVISOR_TOOL].iter())
         .map(|name| (*name).to_owned())
         .collect();
@@ -751,7 +762,7 @@ async fn every_static_tool_is_linted() {
         names, expected,
         "a tool was added or removed without the lint"
     );
-    assert_eq!(tools.len(), 36);
+    assert_eq!(tools.len(), 38);
 }
 
 #[tokio::test]
@@ -1133,7 +1144,7 @@ fn description_gaps(def: &ToolDefinition, tool_names: &BTreeSet<String>) -> Vec<
 
 /// Tools whose descriptions already carry all three marked parts. They may
 /// not regress; the rest are the input list for T4.3.
-const STRUCTURE_COMPLIANT: [&str; 23] = [
+const STRUCTURE_COMPLIANT: [&str; 25] = [
     "sandbox_run",
     "sandbox_read_file",
     "sandbox_write_file",
@@ -1144,6 +1155,8 @@ const STRUCTURE_COMPLIANT: [&str; 23] = [
     "memory_get",
     "memory_propose",
     "memory_forget",
+    "session_search",
+    "session_read",
     "read_file",
     "write_file",
     "find_files",

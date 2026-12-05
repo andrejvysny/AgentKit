@@ -44,6 +44,7 @@ use crate::lanes::advisor::{AdvisorLane, AdvisorLaneContributor, LaneAdvisorTool
 use crate::lanes::coding::{
     CodingLane, CodingLaneContributor, CodingLaneGuard, LaneWorkspaceResolver,
 };
+use crate::lanes::introspection::IntrospectionLane;
 use crate::lanes::lsp::{LspLane, LspLaneContributor};
 use crate::lanes::memory::{
     MemoryLane, spawn_memory_indexer, spawn_memory_sweeper, spawn_usage_flusher,
@@ -88,6 +89,7 @@ pub struct AgentRuntimeBuilder {
     sandbox_lane: Option<SandboxLane>,
     memory: Option<(Arc<dyn MemoryRepository>, Arc<dyn RetrievalIndex>)>,
     memory_sweep: bool,
+    introspection: bool,
     embedder: Option<Arc<dyn Embedder>>,
     reranker: Option<Arc<dyn Reranker>>,
     memory_extractor: Option<(Arc<dyn ChatProvider>, String)>,
@@ -130,6 +132,7 @@ impl AgentRuntimeBuilder {
             sandbox_lane: None,
             memory: None,
             memory_sweep: false,
+            introspection: true,
             embedder: None,
             reranker: None,
             memory_extractor: None,
@@ -292,6 +295,13 @@ impl AgentRuntimeBuilder {
         self
     }
 
+    /// Turns the `session_search` and `session_read` tools on or off
+    /// (ADR 0046). On by default.
+    pub fn introspection(mut self, enabled: bool) -> Self {
+        self.introspection = enabled;
+        self
+    }
+
     /// The embedder memory search uses for vectors. Optional: without one,
     /// search runs lexical-only. Refused at `build()` unless `memory(..)` is
     /// also set.
@@ -396,6 +406,7 @@ impl AgentRuntimeBuilder {
             sandbox_lane,
             memory,
             memory_sweep,
+            introspection,
             embedder,
             reranker,
             memory_extractor,
@@ -482,6 +493,8 @@ impl AgentRuntimeBuilder {
         let memory_lane = memory
             .as_ref()
             .map(|service| MemoryLane::new(service.clone(), store.clone(), runtime.clone()));
+        // Session search and read (ADR 0046): every runtime has the store.
+        let introspection_lane = introspection.then(|| IntrospectionLane::new(store.clone()));
         // Auto-capture (roadmap 3.4): needs the service and a background
         // provider; the executor serves one task kind and the observer queues
         // it when an owner turn settles.
@@ -573,6 +586,11 @@ impl AgentRuntimeBuilder {
         let mut tool_contributors = extra_contributors;
         tool_contributors.extend(output_lane);
         tool_contributors.extend(memory_lane.as_ref().map(|lane| lane.contributor.clone()));
+        tool_contributors.extend(
+            introspection_lane
+                .as_ref()
+                .map(IntrospectionLane::contributor),
+        );
         tool_contributors.extend([
             // The Rust coding toolpack, once registered, joins the SAME
             // lane: same snapshot, same durable execution, same receipts.
@@ -592,6 +610,7 @@ impl AgentRuntimeBuilder {
             tool_guards.push(Arc::new(guard));
         }
         tool_guards.extend(memory_lane.as_ref().map(|lane| lane.guard.clone()));
+        tool_guards.extend(introspection_lane.as_ref().map(IntrospectionLane::guard));
         tool_guards.extend([
             // Both coding-namespace guards of the crate's own chain: the
             // permission matrix and the high-risk fresh-approval guard.

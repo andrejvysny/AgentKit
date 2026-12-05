@@ -17,6 +17,7 @@ pub use builder::{AgentRuntimeBuilder, ExternalToolsPolicy, RefusingExecutor};
 pub use error::RuntimeError;
 pub use lanes::advisor::AdvisorLane;
 pub use lanes::coding::CodingLane;
+pub use lanes::introspection::IntrospectionLane;
 pub use lanes::lsp::LspLane;
 pub use lanes::native::NativeLane;
 pub use lanes::sandbox::SandboxLane;

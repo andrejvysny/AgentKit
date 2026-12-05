@@ -2,6 +2,7 @@
 
 pub(crate) mod advisor;
 pub(crate) mod coding;
+pub(crate) mod introspection;
 pub(crate) mod lsp;
 pub(crate) mod memory;
 pub(crate) mod memory_capture;

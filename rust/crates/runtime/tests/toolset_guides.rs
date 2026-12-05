@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use agentkit_agents::{SUBAGENT_TOOL_NAMES, delegation_toolsets};
 use agentkit_core::{Toolset, common_dialect, guide_placeholders, render_guide};
 use agentkit_lsp::lsp_toolsets;
+use agentkit_runtime::IntrospectionLane;
 use agentkit_toolpacks_coding::{CODING_TOOL_NAMES, coding_toolsets};
 
 const LSP_TOOL_NAMES: [&str; 6] = [
@@ -19,11 +20,14 @@ const LSP_TOOL_NAMES: [&str; 6] = [
     "lsp_diagnostics",
 ];
 
+const INTROSPECTION_TOOL_NAMES: [&str; 2] = ["session_search", "session_read"];
+
 fn all_toolsets() -> Vec<Toolset> {
     coding_toolsets()
         .into_iter()
         .chain(lsp_toolsets())
         .chain(delegation_toolsets())
+        .chain(IntrospectionLane::toolsets())
         .collect()
 }
 
@@ -32,7 +36,15 @@ fn the_agentkit_toolsets_are_files_shell_git_plan_code_intel_and_delegation() {
     let ids: Vec<String> = all_toolsets().into_iter().map(|set| set.id).collect();
     assert_eq!(
         ids,
-        ["files", "shell", "git", "plan", "code_intel", "delegation"]
+        [
+            "files",
+            "shell",
+            "git",
+            "plan",
+            "code_intel",
+            "delegation",
+            "introspection"
+        ]
     );
 }
 
@@ -49,6 +61,7 @@ fn every_static_tool_is_in_exactly_one_toolset() {
         .iter()
         .chain(SUBAGENT_TOOL_NAMES.iter())
         .chain(LSP_TOOL_NAMES.iter())
+        .chain(INTROSPECTION_TOOL_NAMES.iter())
         .map(|name| (*name).to_owned())
         .collect();
     assert_eq!(seen.keys().cloned().collect::<BTreeSet<_>>(), expected);
@@ -85,6 +98,7 @@ fn guides_name_only_known_tools_and_render_the_dialect_names() {
         .iter()
         .chain(SUBAGENT_TOOL_NAMES.iter())
         .chain(LSP_TOOL_NAMES.iter())
+        .chain(INTROSPECTION_TOOL_NAMES.iter())
         .map(|name| (*name).to_owned())
         .collect();
     let dialect = common_dialect();

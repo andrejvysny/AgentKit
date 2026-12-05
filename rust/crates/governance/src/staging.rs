@@ -21,7 +21,8 @@ mod execution_recheck;
 /// must never become blanket authority to forget). A sandbox export is
 /// approved on its own content hash and a network host by its own grant
 /// (ADR 0038), so a remembered yes never covers a `sandbox` call either.
-const NO_STANDING_NAMESPACES: [&str; 2] = ["memory", "sandbox"];
+/// Reading another session's transcript is approved per call (ADR 0046).
+const NO_STANDING_NAMESPACES: [&str; 3] = ["memory", "sandbox", "introspection"];
 
 fn standing_eligible(context: &ToolGuardContext) -> bool {
     !NO_STANDING_NAMESPACES.contains(&context.namespace.as_str())
