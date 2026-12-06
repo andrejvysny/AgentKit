@@ -293,6 +293,10 @@ export interface NativeCodingToolsOptions {
    * refuse (`shell_isolation_unavailable`); `"off"` runs unsandboxed — an
    * explicit opt-in for trusted hosts and CI, never the default. */
   sandbox?: "required" | "off";
+  /** Absolute directories the tools and sandboxed commands may read and run
+   * but never write, e.g. materialized skill bundles (ADR 0047). Each must
+   * lie outside `workspaceRoot`; missing ones are dropped. */
+  readOnlyRoots?: readonly string[];
   /** Default false: the sandbox denies network. */
   network?: boolean;
   /** Exact command strings `run_tests` may run, e.g. `["bun test"]`. */

@@ -182,6 +182,10 @@ pub struct SandboxPolicy {
     pub allow_git_writes: bool,
     /// Extra absolute canonical directories the command may read.
     pub readable: Vec<String>,
+    /// Read-only roots (skill bundles): readable and executable from, never
+    /// writable, even when they sit under a writable path. A root that is not
+    /// profile-safe is dropped, not an error.
+    pub read_only: Vec<String>,
     /// The host allows sensitive paths (`.env`, keys) under the root, as it
     /// does for the file tools; false denies them to commands too.
     pub allow_sensitive: bool,
@@ -201,9 +205,15 @@ pub fn sandbox_available(env: &SandboxEnvironment) -> bool {
 
 /// SBPL applies the last matching rule: broad deny, narrow allow, final deny.
 pub fn sandbox_profile(policy: &SandboxPolicy) -> Result<String, CodingError> {
+    let read_only: Vec<&String> = policy
+        .read_only
+        .iter()
+        .filter(|path| path.starts_with('/') && profile_safe_path(path))
+        .collect();
     let paths: Vec<&String> = [&policy.scratch, &policy.root]
         .into_iter()
         .chain(policy.readable.iter())
+        .chain(read_only.iter().copied())
         .collect();
     if !paths.iter().all(|path| profile_safe_path(path)) {
         return Err(CodingError::new(
@@ -222,8 +232,21 @@ pub fn sandbox_profile(policy: &SandboxPolicy) -> Result<String, CodingError> {
     } else {
         vec![join_path(&policy.root, ".git")]
     };
+    // After every write allow: the last matching rule wins.
+    let read_only_denies = if read_only.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "(deny file-write* {})",
+            read_only
+                .iter()
+                .map(|p| subpath(p))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )
+    };
     Ok(format!(
-        "{}{}{}{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}{}",
         "(version 1)(allow default)",
         if policy.network {
             ""
@@ -252,6 +275,7 @@ pub fn sandbox_profile(policy: &SandboxPolicy) -> Result<String, CodingError> {
                 .collect::<Vec<_>>()
                 .join(" ")
         ),
+        read_only_denies,
         format_args!(
             "(deny file-read-data {})",
             DENIED_READ_ROOTS
@@ -422,6 +446,7 @@ mod tests {
             network: false,
             allow_git_writes: false,
             readable: vec![],
+            read_only: vec![],
             allow_sensitive: false,
         }
     }
@@ -479,6 +504,23 @@ mod tests {
         let text = sandbox_profile(&p).unwrap();
         assert!(text
             .contains("(allow file-read-data (subpath \"/w/scratch\") (subpath \"/w/root\") (subpath \"/Users/me/.cargo/bin\"))"));
+    }
+
+    #[test]
+    fn read_only_roots_are_read_allowed_and_write_denied_last() {
+        let mut p = policy();
+        p.read_only = vec!["/skills/a".to_owned(), "/skills/bad\"q".to_owned()];
+        let text = sandbox_profile(&p).unwrap();
+        let write_allow = text.find("(allow file-write* ").unwrap();
+        let deny = text
+            .find("(deny file-write* (subpath \"/skills/a\"))")
+            .expect("write deny");
+        assert!(deny > write_allow);
+        assert!(text.contains(
+            "(allow file-read-data (subpath \"/w/scratch\") (subpath \"/w/root\") (subpath \"/skills/a\"))"
+        ));
+        // The unsafe root is dropped, not an error.
+        assert!(!text.contains("bad"));
     }
 
     #[test]

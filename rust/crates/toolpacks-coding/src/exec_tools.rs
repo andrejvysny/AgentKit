@@ -282,6 +282,7 @@ async fn run_shell_inner(
             network: env.network,
             allow_git_writes: env.allow_git_writes,
             readable: toolchain_paths(&base),
+            read_only: env.read_only_roots.clone(),
             allow_sensitive: env.allow_sensitive,
         })?;
         (

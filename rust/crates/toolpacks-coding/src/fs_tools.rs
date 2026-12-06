@@ -27,7 +27,7 @@ use crate::fs_util::{
     read_regular_file_in_root, sha256,
 };
 use crate::paths::{
-    ConfineOptions, ConfinedPath, PathAccess, confine, is_sensitive_segment, resolve_inside_scratch,
+    ConfineOptions, ConfinedPath, PathAccess, confine, is_sensitive_segment, resolve_inside_roots,
 };
 use crate::search::load_ignore_matcher;
 use crate::truncate::{TruncatedBy, TruncationLimits, format_size, split_lines, truncate_head};
@@ -138,9 +138,9 @@ struct FileRead {
 }
 
 /// Workspace confinement, plus (for `read_file` only) an absolute path inside
-/// the pack's scratch directory, where full command logs live. The scratch
-/// directory is only consulted, and so created, for an absolute path that
-/// left the workspace.
+/// the pack's scratch directory, where full command logs live, or inside a
+/// read-only root. The scratch directory is only consulted, and so created,
+/// for an absolute path that left the workspace.
 async fn confine_read(env: &PackEnv, root: &str, path: &str) -> Result<ConfinedPath, CodingError> {
     let options = ConfineOptions {
         access: PathAccess::Read,
@@ -151,7 +151,9 @@ async fn confine_read(env: &PackEnv, root: &str, path: &str) -> Result<ConfinedP
             let Ok(scratch) = env.scratch().await else {
                 return Err(error);
             };
-            match resolve_inside_scratch(&scratch, path, env.allow_sensitive).await {
+            let mut roots = vec![scratch];
+            roots.extend(env.read_only_roots.iter().cloned());
+            match resolve_inside_roots(&roots, path, env.allow_sensitive, false).await {
                 Ok(target) => Ok(target),
                 Err(refusal) if refusal.code == "path_sensitive" => Err(refusal),
                 Err(_) => Err(error),
@@ -561,15 +563,33 @@ pub fn list_dir_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
                 let include_ignored = opt_bool(input, "include_ignored")?.unwrap_or(false);
                 throw_if_aborted(&ctx)?;
                 let root = env.root().await?;
-                let target = confine(
-                    &root,
-                    &path,
-                    ConfineOptions {
-                        access: PathAccess::Read,
-                        allow_sensitive: env.allow_sensitive,
-                    },
-                )
-                .await?;
+                let options = ConfineOptions {
+                    access: PathAccess::Read,
+                    allow_sensitive: env.allow_sensitive,
+                };
+                let target = match confine(&root, &path, options).await {
+                    Err(error)
+                        if error.code == "path_outside_root"
+                            && path.starts_with('/')
+                            && !env.read_only_roots.is_empty() =>
+                    {
+                        match resolve_inside_roots(
+                            &env.read_only_roots,
+                            &path,
+                            env.allow_sensitive,
+                            true,
+                        )
+                        .await
+                        {
+                            Ok(target) => target,
+                            Err(refusal) if refusal.code == "path_sensitive" => {
+                                return Err(refusal);
+                            }
+                            Err(_) => return Err(error),
+                        }
+                    }
+                    other => other?,
+                };
                 let info = tokio::fs::metadata(&target.path).await.ok();
                 let Some(info) = info else {
                     return Err(CodingError::new(
@@ -618,7 +638,7 @@ pub fn list_dir_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
                 let matcher = if include_ignored {
                     None
                 } else {
-                    Some(load_ignore_matcher(&target.path, &root, &env.limits).await)
+                    Some(load_ignore_matcher(&target.path, &target.root, &env.limits).await)
                 };
                 let permitted: Vec<&(String, bool, bool)> = all
                     .iter()
@@ -1443,6 +1463,10 @@ mod tests {
 
     impl Harness {
         fn new(limits: CodingLimits) -> Self {
+            Self::with_read_only_roots(limits, vec![])
+        }
+
+        fn with_read_only_roots(limits: CodingLimits, read_only_roots: Vec<String>) -> Self {
             let base = std::env::temp_dir().join(format!(
                 "ak-fstools-{}-{}",
                 std::process::id(),
@@ -1450,21 +1474,24 @@ mod tests {
             ));
             std::fs::create_dir_all(&base).unwrap();
             let root = std::fs::canonicalize(&base).unwrap();
-            let env = Arc::new(PackEnv::new(crate::context::EnvInit {
-                workspace_root: root.to_string_lossy().into_owned(),
-                limits,
-                allow_sensitive: false,
-                clock: crate::types::system_clock(),
-                sandbox: SandboxMode::Off,
-                network: false,
-                allow_git_writes: false,
-                test_commands: vec![],
-                platform: "linux".to_owned(),
-                sandbox_exec_path: String::new(),
-                coordinator: crate::coordination::create_in_process_workspace_coordinator(None),
-                coordination_wait_ms: 5_000,
-                environment: None,
-            }));
+            let env = Arc::new(
+                PackEnv::new(crate::context::EnvInit {
+                    workspace_root: root.to_string_lossy().into_owned(),
+                    limits,
+                    allow_sensitive: false,
+                    clock: crate::types::system_clock(),
+                    sandbox: SandboxMode::Off,
+                    network: false,
+                    allow_git_writes: false,
+                    test_commands: vec![],
+                    platform: "linux".to_owned(),
+                    sandbox_exec_path: String::new(),
+                    coordinator: crate::coordination::create_in_process_workspace_coordinator(None),
+                    coordination_wait_ms: 5_000,
+                    environment: None,
+                })
+                .with_read_only_roots(read_only_roots),
+            );
             Harness {
                 chat: format!("chat-{}", uuid::Uuid::new_v4().simple()),
                 env: Arc::clone(&env),
@@ -1647,6 +1674,100 @@ mod tests {
         std::fs::remove_file(&outside).ok();
         h.env.dispose().await;
         h.remove();
+    }
+
+    #[tokio::test]
+    async fn read_only_roots_are_readable_listable_and_never_writable() {
+        let ro_base = std::env::temp_dir().join(format!("ak-ro-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(ro_base.join("references")).unwrap();
+        let ro = std::fs::canonicalize(&ro_base)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        std::fs::write(format!("{ro}/SKILL.md"), "skill\n").unwrap();
+        std::fs::write(format!("{ro}/references/a.md"), "ref\n").unwrap();
+        std::fs::write(format!("{ro}/.env"), "SECRET=1\n").unwrap();
+        let outside =
+            std::env::temp_dir().join(format!("ak-ro-out-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&outside, "outside\n").unwrap();
+        std::os::unix::fs::symlink(&outside, format!("{ro}/link.md")).unwrap();
+        let h = Harness::with_read_only_roots(CodingLimits::default(), vec![ro.clone()]);
+
+        let r = h
+            .run(&h.read_file, json!({ "path": format!("{ro}/SKILL.md") }))
+            .await;
+        assert!(r.ok, "{}", Harness::text(&r));
+        assert_eq!(Harness::text(&r), "1\tskill");
+        let r = h
+            .run(
+                &h.read_file,
+                json!({ "path": format!("{ro}/references/a.md") }),
+            )
+            .await;
+        assert!(r.ok);
+        let r = h.run(&h.list_dir, json!({ "path": ro })).await;
+        assert!(r.ok, "{}", Harness::text(&r));
+        assert!(Harness::text(&r).contains("SKILL.md"));
+        assert!(Harness::text(&r).contains("references/"));
+        assert!(!Harness::text(&r).contains(".env"));
+        let r = h
+            .run(&h.list_dir, json!({ "path": format!("{ro}/references") }))
+            .await;
+        assert!(r.ok);
+
+        // Escapes, symlinks out, sensitive names.
+        for path in [
+            format!("{ro}/../ak-ro-nothing"),
+            format!("{ro}/link.md"),
+            format!("{ro}/.env"),
+        ] {
+            let r = h.run(&h.read_file, json!({ "path": path })).await;
+            assert!(!r.ok, "{path}");
+        }
+        let r = h
+            .run(&h.read_file, json!({ "path": format!("{ro}/link.md") }))
+            .await;
+        assert!(Harness::first_line(&r).starts_with("path_outside_root"));
+        let r = h
+            .run(&h.list_dir, json!({ "path": format!("{ro}/..") }))
+            .await;
+        assert!(!r.ok);
+
+        // Writes and edits stay confined to the workspace.
+        let r = h
+            .run(
+                &h.write_file,
+                json!({ "path": format!("{ro}/x.md"), "content": "x" }),
+            )
+            .await;
+        assert!(!r.ok);
+        assert!(!std::path::Path::new(&format!("{ro}/x.md")).exists());
+        let r = h
+            .run(
+                &h.edit_file,
+                json!({ "path": format!("{ro}/SKILL.md"), "old_string": "skill", "new_string": "hacked" }),
+            )
+            .await;
+        assert!(!r.ok);
+        assert_eq!(
+            std::fs::read_to_string(format!("{ro}/SKILL.md")).unwrap(),
+            "skill\n"
+        );
+
+        // Without the grant the same path is refused.
+        let plain = Harness::new(CodingLimits::default());
+        let r = plain
+            .run(
+                &plain.read_file,
+                json!({ "path": format!("{ro}/SKILL.md") }),
+            )
+            .await;
+        assert!(!r.ok);
+        std::fs::remove_file(&outside).ok();
+        std::fs::remove_dir_all(&ro_base).ok();
+        h.env.dispose().await;
+        h.remove();
+        plain.remove();
     }
 
     #[tokio::test]

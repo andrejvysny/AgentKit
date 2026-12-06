@@ -80,6 +80,11 @@ pub struct CodingToolPackOptions {
     /// `StandingApprovalWorkspace::environment` so the grant key and the
     /// spawn agree.
     pub environment: Option<HashMap<String, String>>,
+    /// Extra absolute directories (skill bundles) that `read_file` and
+    /// `list_dir` open by absolute path and sandboxed commands read and
+    /// execute from, never write. Missing roots, and roots equal to, inside
+    /// or containing the workspace, are ignored.
+    pub read_only_roots: Vec<String>,
 }
 
 impl Default for CodingToolPackOptions {
@@ -101,6 +106,7 @@ impl Default for CodingToolPackOptions {
             coordinator: None,
             coordination_wait_ms: None,
             environment: None,
+            read_only_roots: vec![],
         }
     }
 }

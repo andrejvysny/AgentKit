@@ -369,15 +369,18 @@ pub async fn confine(
     Ok(confined)
 }
 
-/// Read access to the pack's scratch directory (full command logs): an
-/// absolute `raw` that, with symlinks resolved, lies inside the canonical
-/// `scratch`. A symlink in scratch that points elsewhere, or a `..` that
-/// leaves it, resolves outside and is refused. The sensitive denylist still
-/// applies to the scratch-relative path.
-pub async fn resolve_inside_scratch(
-    scratch: &str,
+/// Read access to extra directories outside the workspace (the pack's
+/// scratch for full command logs, read-only roots for skill bundles): an
+/// absolute `raw` that, with symlinks resolved, lies inside one of the
+/// canonical `roots`. A symlink in a root that points elsewhere, or a `..`
+/// that leaves it, resolves outside and is refused. The sensitive denylist
+/// still applies to the root-relative path. `allow_root` admits a root
+/// itself (a directory listing); file reads refuse it.
+pub async fn resolve_inside_roots(
+    roots: &[String],
     raw: &str,
     allow_sensitive: bool,
+    allow_root: bool,
 ) -> Result<ConfinedPath, CodingError> {
     let outside = || {
         denied(
@@ -388,35 +391,77 @@ pub async fn resolve_inside_scratch(
     if !raw.starts_with('/') || raw.contains('\0') || raw.encode_utf16().count() > 4096 {
         return Err(outside());
     }
-    let scratch = tokio::fs::canonicalize(scratch)
-        .await
-        .map_err(|_| outside())?
-        .to_string_lossy()
-        .into_owned();
     let path = tokio::fs::canonicalize(raw)
         .await
         .map_err(|_| outside())?
         .to_string_lossy()
         .into_owned();
-    let relative_path = relative(&scratch, &path);
-    if relative_path.is_empty() || escapes(&relative_path) {
-        return Err(outside());
+    for root in roots {
+        let Ok(root) = tokio::fs::canonicalize(root).await else {
+            continue;
+        };
+        let root = root.to_string_lossy().into_owned();
+        let relative_path = relative(&root, &path);
+        if (relative_path.is_empty() && !allow_root) || escapes(&relative_path) {
+            continue;
+        }
+        if !allow_sensitive
+            && let Some(hit) = segments_of(&relative_path)
+                .into_iter()
+                .find(|segment| is_sensitive_segment(segment))
+        {
+            return Err(denied(
+                "path_sensitive",
+                format!("{raw} names a sensitive path ({hit}); refused"),
+            ));
+        }
+        return Ok(ConfinedPath {
+            root,
+            path,
+            relative_path,
+        });
     }
-    if !allow_sensitive
-        && let Some(hit) = segments_of(&relative_path)
-            .into_iter()
-            .find(|segment| is_sensitive_segment(segment))
-    {
-        return Err(denied(
-            "path_sensitive",
-            format!("{raw} names a sensitive path ({hit}); refused"),
-        ));
+    Err(outside())
+}
+
+/// Canonical read-only roots the pack grants: each existing absolute root,
+/// minus the ones equal to, inside or containing the workspace `root`, or
+/// inside `scratch`. Unknown, relative or unsafe entries are dropped.
+pub fn canonical_read_only_roots(
+    candidates: &[String],
+    root: &str,
+    scratch: Option<&str>,
+) -> Vec<String> {
+    let root = std::fs::canonicalize(root)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| root.to_owned());
+    let scratch = scratch
+        .and_then(|s| std::fs::canonicalize(s).ok())
+        .map(|p| p.to_string_lossy().into_owned());
+    let inside = |outer: &str, inner: &str| {
+        let rel = relative(outer, inner);
+        rel.is_empty() || !escapes(&rel)
+    };
+    let mut out: Vec<String> = Vec::new();
+    for candidate in candidates {
+        if !candidate.starts_with('/') || candidate.contains('\0') {
+            continue;
+        }
+        let Ok(canonical) = std::fs::canonicalize(candidate) else {
+            continue;
+        };
+        let canonical = canonical.to_string_lossy().into_owned();
+        if inside(&root, &canonical) || inside(&canonical, &root) {
+            continue;
+        }
+        if scratch.as_deref().is_some_and(|s| inside(s, &canonical)) {
+            continue;
+        }
+        if !out.contains(&canonical) {
+            out.push(canonical);
+        }
     }
-    Ok(ConfinedPath {
-        root: scratch,
-        path,
-        relative_path,
-    })
+    out
 }
 
 #[cfg(test)]

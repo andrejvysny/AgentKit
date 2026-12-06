@@ -36,6 +36,8 @@ pub struct PackEnv {
     pub coordination_wait_ms: u64,
     /// Base environment for spawned commands; `None` = host process env.
     pub environment: Option<Arc<HashMap<String, String>>>,
+    /// Canonical read-only roots (skill bundles); see `with_read_only_roots`.
+    pub read_only_roots: Vec<String>,
     root: Mutex<Option<Result<String, CodingError>>>,
     scratch: Mutex<Option<Result<String, CodingError>>>,
     closed: agentkit_core::CancellationToken,
@@ -74,10 +76,17 @@ impl PackEnv {
             coordinator: init.coordinator,
             coordination_wait_ms: init.coordination_wait_ms,
             environment: init.environment,
+            read_only_roots: Vec::new(),
             root: Mutex::new(None),
             scratch: Mutex::new(None),
             closed: agentkit_core::CancellationToken::new(),
         }
+    }
+
+    /// Grants the (already canonical) read-only roots.
+    pub fn with_read_only_roots(mut self, roots: Vec<String>) -> Self {
+        self.read_only_roots = roots;
+        self
     }
 
     /// Canonical workspace root (resolved lazily, cached).

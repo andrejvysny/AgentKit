@@ -173,30 +173,35 @@ impl CodingToolPack {
                 std::env::consts::OS.to_owned()
             }
         });
-        let env = Arc::new(PackEnv::new(crate::context::EnvInit {
-            workspace_root: root,
-            limits,
-            allow_sensitive: options.allow_sensitive,
-            clock: options
-                .clock
-                .clone()
-                .unwrap_or_else(crate::types::system_clock),
-            sandbox: options.sandbox,
-            network: options.network,
-            allow_git_writes: options.allow_git_writes,
-            test_commands: options.test_commands.clone(),
-            platform,
-            sandbox_exec_path: options
-                .sandbox_exec_path
-                .clone()
-                .unwrap_or_else(|| SANDBOX_EXEC.to_owned()),
-            coordinator: options
-                .coordinator
-                .clone()
-                .unwrap_or_else(default_workspace_coordinator),
-            coordination_wait_ms,
-            environment: options.environment.clone().map(Arc::new),
-        }));
+        let read_only_roots =
+            crate::paths::canonical_read_only_roots(&options.read_only_roots, &root, None);
+        let env = Arc::new(
+            PackEnv::new(crate::context::EnvInit {
+                workspace_root: root,
+                limits,
+                allow_sensitive: options.allow_sensitive,
+                clock: options
+                    .clock
+                    .clone()
+                    .unwrap_or_else(crate::types::system_clock),
+                sandbox: options.sandbox,
+                network: options.network,
+                allow_git_writes: options.allow_git_writes,
+                test_commands: options.test_commands.clone(),
+                platform,
+                sandbox_exec_path: options
+                    .sandbox_exec_path
+                    .clone()
+                    .unwrap_or_else(|| SANDBOX_EXEC.to_owned()),
+                coordinator: options
+                    .coordinator
+                    .clone()
+                    .unwrap_or_else(default_workspace_coordinator),
+                coordination_wait_ms,
+                environment: options.environment.clone().map(Arc::new),
+            })
+            .with_read_only_roots(read_only_roots),
+        );
         Ok(Arc::new(Self {
             env,
             permission: options.permission.clone(),

@@ -60,6 +60,7 @@ fn test_options() -> CodingToolPackOptions {
         coordinator: None,
         coordination_wait_ms: None,
         environment: None,
+        read_only_roots: vec![],
         permission: None,
     }
 }

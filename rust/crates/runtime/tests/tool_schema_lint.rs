@@ -204,6 +204,7 @@ async fn all_tools() -> Vec<Arc<dyn Tool>> {
         coordinator: None,
         coordination_wait_ms: None,
         environment: None,
+        read_only_roots: vec![],
         permission: None,
     })
     .await

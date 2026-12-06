@@ -214,6 +214,7 @@ impl Harness {
             coordinator: Some(default_in_process_coordinator()),
             coordination_wait_ms: Some(500),
             environment: None,
+            read_only_roots: vec![],
             permission: None,
         })
         .await

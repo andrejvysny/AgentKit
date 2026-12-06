@@ -84,6 +84,8 @@ struct CodingToolsInput {
     /// Base environment for spawned commands AND the standing-approval key;
     /// `None` = the host process environment.
     environment: Option<HashMap<String, String>>,
+    /// Absolute read-only directories (skill bundles) the pack opens.
+    read_only_roots: Vec<String>,
     /// Also refuse sessions that carry no descriptor workspace.
     require_session_workspace: bool,
 }
@@ -150,6 +152,7 @@ impl CodingLane {
             coordinator: Some(lockdir_coordinator(input.coordination_dir.as_deref())),
             coordination_wait_ms: input.coordination_wait_ms,
             environment: input.environment.clone(),
+            read_only_roots: input.read_only_roots.clone(),
         })
         .await
         .map_err(coding)?;
@@ -406,6 +409,7 @@ fn parse_coding_options(text: &str) -> Result<CodingToolsInput, RuntimeError> {
                 | "coordinationWaitMs"
                 | "environment"
                 | "requireSessionWorkspace"
+                | "readOnlyRoots"
         ) {
             return Err(RuntimeError::invalid(format!(
                 "unknown coding tools option \"{key}\""
@@ -529,6 +533,10 @@ fn parse_coding_options(text: &str) -> Result<CodingToolsInput, RuntimeError> {
     };
     let environment = parse_environment(object.get("environment"))?;
     let require_session_workspace = optional_bool(object, "requireSessionWorkspace")?;
+    let read_only_roots = match object.get("readOnlyRoots") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(value) => parse_read_only_roots(value)?,
+    };
     Ok(CodingToolsInput {
         workspace_root,
         sandbox,
@@ -543,8 +551,36 @@ fn parse_coding_options(text: &str) -> Result<CodingToolsInput, RuntimeError> {
         coordination_dir,
         coordination_wait_ms,
         environment,
+        read_only_roots,
         require_session_workspace,
     })
+}
+
+/// Same grammar as the session descriptor's `workspace.readOnlyRoots`:
+/// at most 16 absolute paths, no NUL, at most 4096 UTF-16 units each.
+fn parse_read_only_roots(value: &Value) -> Result<Vec<String>, RuntimeError> {
+    let invalid = || {
+        RuntimeError::invalid(
+            "readOnlyRoots must be an array of at most 16 absolute paths (no NUL, at most 4096 UTF-16 units each)",
+        )
+    };
+    let items = value
+        .as_array()
+        .filter(|a| a.len() <= 16)
+        .ok_or_else(invalid)?;
+    items
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .filter(|path| {
+                    path.starts_with('/')
+                        && !path.contains('\0')
+                        && path.encode_utf16().count() <= 4096
+                })
+                .map(str::to_owned)
+                .ok_or_else(invalid)
+        })
+        .collect()
 }
 
 const MAX_ENVIRONMENT_ENTRIES: usize = 1024;
@@ -673,6 +709,17 @@ mod tests {
         // Identity defaults to the root itself.
         assert_eq!(input.identity, "/tmp/repo");
         assert!(input.coordination_dir.is_none());
+    }
+
+    #[test]
+    fn read_only_roots_parse_and_validate() {
+        let input = parse_coding_options(r#"{"workspaceRoot":"/r","readOnlyRoots":["/s/a"]}"#)
+            .expect("valid options");
+        assert_eq!(input.read_only_roots, ["/s/a"]);
+        for bad in [r#""/s/a""#, r#"["rel"]"#, r#"[1]"#] {
+            let text = format!(r#"{{"workspaceRoot":"/r","readOnlyRoots":{bad}}}"#);
+            assert!(register_error(&text).contains("readOnlyRoots"), "{bad}");
+        }
     }
 
     #[test]

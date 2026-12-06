@@ -195,6 +195,43 @@ async fn create_accepts_legal_descriptors_including_host_kinds() {
     );
 }
 
+#[tokio::test]
+async fn workspace_read_only_roots_are_validated_and_kept() {
+    let with = |roots: Value| CreateSessionInput {
+        workspace: Some(json!({"root": "/project", "trusted": true, "readOnlyRoots": roots})),
+        ..create_input()
+    };
+    let state = fixture()
+        .service
+        .create_session(&with(json!(["/skills/a", "/skills/b"])))
+        .await
+        .unwrap();
+    assert_eq!(
+        state.descriptor["workspace"]["readOnlyRoots"],
+        json!(["/skills/a", "/skills/b"])
+    );
+    let too_long = format!("/{}", "a".repeat(4096));
+    let too_many: Vec<String> = (0..17).map(|i| format!("/skills/{i}")).collect();
+    for (what, roots) in [
+        ("relative", json!(["skills/a"])),
+        ("NUL", json!(["/skills/a\u{0}b"])),
+        ("over 4096 units", json!([too_long])),
+        ("17 entries", json!(too_many)),
+        ("non-string entry", json!([1])),
+        ("scalar", json!("/skills/a")),
+        ("null", Value::Null),
+    ] {
+        let error = fixture().service.create_session(&with(roots)).await;
+        assert!(error.is_err(), "{what} must be rejected");
+    }
+    let sixteen: Vec<String> = (0..16).map(|i| format!("/skills/{i}")).collect();
+    fixture()
+        .service
+        .create_session(&with(json!(sixteen)))
+        .await
+        .unwrap();
+}
+
 // ---------------------------------------------------------------------------
 // D2 — submission refuses what the native executor cannot honor
 // ---------------------------------------------------------------------------

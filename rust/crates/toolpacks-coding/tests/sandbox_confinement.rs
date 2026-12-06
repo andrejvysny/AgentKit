@@ -51,6 +51,7 @@ impl Fixture {
             network: false,
             allow_git_writes: false,
             readable: toolchain_paths(&env),
+            read_only: vec![],
             allow_sensitive,
         })
         .unwrap();
@@ -238,5 +239,45 @@ fn allow_sensitive_lets_commands_read_secret_names() {
     fx.denied(
         "outside the root still",
         &format!("cat '{}'", outside.display()),
+    );
+}
+
+#[test]
+fn read_only_roots_are_readable_and_runnable_but_never_writable() {
+    let Some(mut fx) = Fixture::new("readonly") else {
+        return;
+    };
+    let ro = fx.base.join("ro");
+    std::fs::create_dir_all(ro.join("scripts")).unwrap();
+    std::fs::write(ro.join("SKILL.md"), "skill-body").unwrap();
+    std::fs::write(ro.join("scripts/x.sh"), "echo ran-from-ro\n").unwrap();
+    let env: HashMap<String, String> = std::env::vars().collect();
+    fx.profile = sandbox_profile(&SandboxPolicy {
+        root: fx.root.to_string_lossy().into_owned(),
+        scratch: fx.scratch.to_string_lossy().into_owned(),
+        network: false,
+        allow_git_writes: false,
+        readable: toolchain_paths(&env),
+        read_only: vec![ro.to_string_lossy().into_owned()],
+        allow_sensitive: false,
+    })
+    .unwrap();
+    let ro = ro.display();
+    // Not granted: the sibling folder stays closed.
+    fx.denied(
+        "reading a sibling folder",
+        &format!("cat '{}'", fx.base.join("outside/secret.txt").display()),
+    );
+    fx.allowed("reading SKILL.md", &format!("cat '{ro}/SKILL.md'"));
+    fx.allowed(
+        "running a script from the root through an interpreter",
+        &format!("test \"$(sh '{ro}/scripts/x.sh')\" = ran-from-ro"),
+    );
+    fx.denied("creating a file", &format!("touch '{ro}/x'"));
+    fx.denied("overwriting a file", &format!("echo hi > '{ro}/SKILL.md'"));
+    fx.denied("removing a file", &format!("rm '{ro}/SKILL.md'"));
+    assert_eq!(
+        std::fs::read_to_string(format!("{ro}/SKILL.md")).unwrap(),
+        "skill-body"
     );
 }

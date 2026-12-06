@@ -12,7 +12,9 @@
 //! - `providerId` / `model` are absent or strings;
 //! - `reasoningEffort` is absent or one of [`REASONING_EFFORTS`];
 //! - `createdAt` is a required string;
-//! - `workspace` is absent, or `{ root: non-empty string, trusted: boolean }`.
+//! - `workspace` is absent, or `{ root: non-empty string, trusted: boolean,
+//!   readOnlyRoots?: string[] }`; `readOnlyRoots` (skill bundles, ADR 0047) is at
+//!   most 16 absolute paths, none containing NUL or over 4096 UTF-16 units.
 //!   Anything else that is present — `null`, a scalar, an array — is malformed
 //!   (`isRecord` rejects all three in TS), never silently dropped;
 //! - `context` is absent or a record with `policy` ∈ {`final_answers`,
@@ -213,10 +215,32 @@ fn read_workspace(raw: Option<&Value>) -> Field<Value> {
     let Some(trusted) = raw.get("trusted").and_then(Value::as_bool) else {
         return Field::Malformed;
     };
-    Field::Valid(Value::Object(Map::from_iter([
+    let mut out = Map::from_iter([
         ("root".to_owned(), Value::from(root)),
         ("trusted".to_owned(), Value::Bool(trusted)),
-    ])))
+    ]);
+    match raw.get("readOnlyRoots") {
+        None => {}
+        Some(roots) => match read_read_only_roots(roots) {
+            Some(roots) => {
+                out.insert("readOnlyRoots".to_owned(), roots);
+            }
+            None => return Field::Malformed,
+        },
+    }
+    Field::Valid(Value::Object(out))
+}
+
+/// At most 16 absolute paths, each free of NUL and at most 4096 UTF-16 units.
+fn read_read_only_roots(raw: &Value) -> Option<Value> {
+    let items = raw.as_array().filter(|items| items.len() <= 16)?;
+    for item in items {
+        let path = item.as_str()?;
+        if !path.starts_with('/') || path.contains('\0') || path.encode_utf16().count() > 4096 {
+            return None;
+        }
+    }
+    Some(raw.clone())
 }
 
 fn read_context(raw: Option<&Value>) -> Field<Value> {
