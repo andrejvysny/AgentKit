@@ -27,7 +27,7 @@ http = "=1.5.0"
 hyper = { version = "=1.12.0", default-features = false }
 hyper-util = { version = "=0.1.21", default-features = false }
 http-body-util = "=0.1.5"
-url = "=2.5.8"
+url = "=2.5.9"
 tokio-util = "=0.7.20"
 uuid = { version = "=1.28.0", features = ["v4", "v7"] }
 libc = "=0.2.191"
