@@ -39,7 +39,7 @@ rules (R1–R13) over `cargo metadata`; violations live in
 | 1 | `agentkit-sandbox-proto` | Track B sandbox wire protocol: frame codec, guest and launcher messages ([ADR 0039](adr/0039-sandbox-track-b-server-backend.md)); no async runtime |
 | 2 | `agentkit-core` | Model/tool loop and its ports: provider streams, bounded tool execution, budgets, the advisor `Consultant` port and its harness triggers ([ADR 0042](adr/0042-advisor-consult.md)) |
 | 2 | `agentkit-governance` | Ports only: tool guards, approvals, execution authority, receipts, proposals |
-| 2 | `agentkit-native` | Versioned execution contracts, capability policy and injected ports for vendor agent runtimes ([ADR 0025](adr/0025-claude-code-native-backend-contracts.md)); also declares the native-lane ports `AttemptBrokerHandle` and `NativeRunRepository` (ADR 0024 addendum) |
+| 2 | `agentkit-native` | Versioned execution contracts, capability policy and injected ports for vendor agent runtimes ([ADR 0025](adr/0025-claude-code-native-backend-contracts.md)); also declares the native-lane ports `AttemptBrokerHandle`, `NativeRunRepository` (ADR 0024 addendum) and `NativeAdmissionRepository` (AGENTKIT-197) |
 | 3 | `agentkit-engine` | Generic durable task execution: `AgentHost`, worker, retry, subscription, the `TaskRepository` port and the task/lease/attempt model |
 | 3 | `agentkit-sessions` | Durable agent-session service, agent/run profiles, run-content freezing |
 | 3 | `agentkit-chat` | Chat execution and governance: `AgentExecutor`, compaction, correction passes, proposals, project instructions, the advisor consult (`ChatConsultant`, ADR 0042) |
@@ -85,8 +85,12 @@ for its kind; that executor alone decides the terminal outcome.
   tool execution, budgets, compaction, correction passes and proposals.
 - **The vendor runtime lane.** `agentkit-native` declares the contracts and
   ports (`NativeBackend`, `ProcessSupervisor`, `ExecutableLocator`,
-  `AttemptBrokerHandle`, `NativeRunRepository`); `agentkit-native-exec` runs
-  the durable executor with one owned process per attempt;
+  `AttemptBrokerHandle`, `NativeRunRepository`, `NativeAdmissionRepository`);
+  `agentkit-native-exec` runs the durable executor with one owned process per
+  attempt and, when the consumer injects an `AdmissionScheduler`, admits runs
+  per connection (interactive first, background budgeted and paused on
+  vendor rate limits; SQLite ledger at schema version 25, in-memory twin in
+  `agentkit-testkit`);
   `agentkit-native-broker` serves the per-attempt governed tool endpoint;
   `agentkit-claude` is the driver. With a native lane configured the turn
   executor becomes `NativeDispatchExecutor`: native-target payloads run the

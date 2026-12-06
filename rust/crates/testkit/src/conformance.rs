@@ -5,6 +5,7 @@ mod case_support;
 pub mod embedder;
 pub mod mcp_repository;
 pub mod memory_repository;
+pub mod native_admission;
 pub mod native_backend;
 pub mod output_store;
 pub mod reranker;

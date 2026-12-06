@@ -8,6 +8,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ports::AuthMode;
+
 /// Phase of a vendor tool observation (data only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +61,11 @@ pub enum NativeEvent {
         /// Absent in older persisted events (defaults to empty).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         mcp_servers: Vec<McpServerStatus>,
+        /// Authentication route the vendor reported for this run, when its
+        /// init frame carries one (ADR 0043 decision 4). Absent means not
+        /// reported; the executor then relies on preflight alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observed_auth: Option<AuthMode>,
     },
     /// Incremental assistant text.
     TextDelta { text: String },
@@ -243,6 +250,10 @@ pub enum FailureClass {
     UncertainOutcome,
     CleanupUncertain,
     McpBridgeUnavailable,
+    /// The run's own auth report contradicts the admitted auth
+    /// expectation (ADR 0043 decision 4). Not retryable: the environment
+    /// or settings route a different credential.
+    AuthModeMismatch,
     UnsupportedContent,
     UnsupportedCapability,
     DeferredUnsupported,
@@ -399,6 +410,7 @@ mod tests {
                 name: "n".into(),
                 status: "connected".into(),
             }],
+            observed_auth: Some(AuthMode::ApiKey),
         };
         assert_eq!(
             keys(&init),
@@ -409,7 +421,8 @@ mod tests {
                 "observedEffort",
                 "observedVersion",
                 "capabilities",
-                "mcpServers"
+                "mcpServers",
+                "observedAuth"
             ])
         );
         assert_eq!(

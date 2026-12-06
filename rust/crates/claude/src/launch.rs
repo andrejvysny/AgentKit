@@ -46,6 +46,8 @@ impl ChatLaunchProfiles {
     /// Owned-MCP Chat: the tool loop may interleave several vendor turns;
     /// bounded to keep a runaway loop finite.
     pub const MCP_MAX_TURNS: u32 = 30;
+    /// Generation: exactly one tool-free vendor turn (ADR 0043).
+    pub const GENERATION_MAX_TURNS: u32 = 1;
 }
 
 /// Vendor-side HTTP MCP request budget (`MCP_TOOL_TIMEOUT`, ms) for the
@@ -129,6 +131,37 @@ pub fn build_launch_plan(
                     .max_vendor_turns
                     .unwrap_or(ChatLaunchProfiles::MCP_MAX_TURNS),
             )
+        }
+        NativeProfile::Coding => {
+            let spec = mcp.expect("validated: Coding carries an endpoint");
+            let policy = coding::policy(target)?;
+            let preapproved = coding::shape_argv(&mut argv, policy, spec);
+            (
+                PermissionPromptPolicy::BrokerHost {
+                    preapproved_tool_names: preapproved,
+                    prompt_tool: spec.permission_prompt_tool.clone().unwrap_or_default(),
+                },
+                input.max_vendor_turns.unwrap_or(coding::CODING_MAX_TURNS),
+            )
+        }
+        NativeProfile::Generation => {
+            argv.push("--safe-mode".into());
+            argv.push("--disallowedTools".into());
+            argv.push("mcp__*".into());
+            // One-shot: nothing to resume, so nothing is written to the
+            // vendor's session store.
+            argv.push("--no-session-persistence".into());
+            if let Some(schema) = &input.json_schema {
+                argv.push("--json-schema".into());
+                argv.push(schema.clone());
+            }
+            // A caller may lower the bound, never raise it: one turn is the
+            // profile's contract.
+            let turns = input
+                .max_vendor_turns
+                .unwrap_or(ChatLaunchProfiles::GENERATION_MAX_TURNS)
+                .min(ChatLaunchProfiles::GENERATION_MAX_TURNS);
+            (PermissionPromptPolicy::None, turns)
         }
     };
 
@@ -218,10 +251,14 @@ pub fn build_launch_plan(
     // session and break exact resume. It is the sibling `<run_root>/cwd`
     // of the unique per-attempt dir (which stays private and is the only
     // thing cleanup removes).
-    let cwd = per_run_dir
-        .parent()
-        .map(|root| root.join("cwd"))
-        .unwrap_or_else(|| per_run_dir.clone());
+    let cwd = match &target.coding {
+        // Coding runs in the granted workspace itself.
+        Some(policy) if target.profile == NativeProfile::Coding => PathBuf::from(&policy.workspace),
+        _ => per_run_dir
+            .parent()
+            .map(|root| root.join("cwd"))
+            .unwrap_or_else(|| per_run_dir.clone()),
+    };
 
     Ok(LaunchPlan {
         argv,
@@ -243,6 +280,17 @@ pub fn build_launch_plan(
 /// every terminal path).
 pub fn write_per_run_files(
     per_run_dir: &Path,
+    system_prompt: Option<&str>,
+    mcp: Option<&McpEndpointSpec>,
+) -> Result<(), NativeRefusal> {
+    write_per_run_files_with_settings(per_run_dir, "{}\n", system_prompt, mcp)
+}
+
+/// [`write_per_run_files`] with an explicit pinned settings body (Coding
+/// pins deny and ask rules, [`coding_settings_json`]).
+pub fn write_per_run_files_with_settings(
+    per_run_dir: &Path,
+    settings_json: &str,
     system_prompt: Option<&str>,
     mcp: Option<&McpEndpointSpec>,
 ) -> Result<(), NativeRefusal> {
@@ -273,7 +321,7 @@ pub fn write_per_run_files(
     };
 
     write_private("mcp.json", mcp_config_json(mcp)?.as_bytes())?;
-    write_private("settings.json", b"{}\n")?;
+    write_private("settings.json", settings_json.as_bytes())?;
     match system_prompt {
         Some(prompt) => write_private("prompt.txt", prompt.as_bytes())?,
         None => {
@@ -428,6 +476,20 @@ fn validate_shape(
             require_supported(target, "owned-mcp-chat")?;
             require_supported(target, "strict-mcp-config")?;
         }
+        NativeProfile::Generation => validate_generation(target, input, mcp)?,
+        NativeProfile::Coding => {
+            coding::validate(target, mcp)?;
+            endpoint_value(mcp.expect("validated: Coding carries an endpoint"))?;
+            require_supported(target, "coding")?;
+            require_supported(target, "strict-mcp-config")?;
+        }
+    }
+    if input.json_schema.is_some() && target.profile != NativeProfile::Generation {
+        return Err(NativeRefusal::new(
+            "json_schema_profile_unsupported",
+            "a JSON schema is accepted only by the Generation profile",
+            false,
+        ));
     }
     match &input.resume {
         TurnResume::Exact { vendor_session_id }
@@ -453,6 +515,49 @@ fn validate_shape(
             "session forking is not qualified; use Fresh with seeded ancestry",
             false,
         ));
+    }
+    Ok(())
+}
+
+/// Generation is one-shot and tool-free: no MCP endpoint, no resume or
+/// fork (nothing was persisted to resume), and a schema must be a JSON
+/// object backed by the version-qualified capability.
+fn validate_generation(
+    target: &NativeExecutionTarget,
+    input: &TurnInput,
+    mcp: Option<&McpEndpointSpec>,
+) -> Result<(), NativeRefusal> {
+    if mcp.is_some() {
+        return Err(NativeRefusal::new(
+            "mcp_on_generation_profile",
+            "the Generation profile must not receive an MCP endpoint",
+            false,
+        ));
+    }
+    if !matches!(input.resume, TurnResume::Fresh { .. }) {
+        return Err(NativeRefusal::new(
+            "generation_resume_unsupported",
+            "Generation turns are one-shot and cannot resume or fork a session",
+            false,
+        ));
+    }
+    require_supported(target, "generation")?;
+    if let Some(schema) = &input.json_schema {
+        let parsed: Value = serde_json::from_str(schema).map_err(|e| {
+            NativeRefusal::new(
+                "json_schema_invalid",
+                format!("JSON schema does not parse: {e}"),
+                false,
+            )
+        })?;
+        if !parsed.is_object() {
+            return Err(NativeRefusal::new(
+                "json_schema_invalid",
+                "JSON schema must be a JSON object",
+                false,
+            ));
+        }
+        require_supported(target, "json-schema-output")?;
     }
     Ok(())
 }
@@ -574,6 +679,8 @@ pub(crate) mod tests_exports {
             config_identity: "cfg".into(),
             system_prompt_revision: Some("rev-7".into()),
             content: ContentPolicy::default(),
+            feature_class: None,
+            coding: None,
         }
     }
 
@@ -587,9 +694,20 @@ pub(crate) mod tests_exports {
             system_prompt: Some("Stable app prompt.".into()),
             max_vendor_turns: None,
             turn_deadline_ms: 60_000,
+            json_schema: None,
         }
     }
 }
+
+mod coding;
+pub use coding::{
+    CLAUDE_MD_MAX_BYTES, CODING_MAX_TURNS, coding_settings_json, read_workspace_claude_md,
+};
+
+#[cfg(test)]
+mod coding_tests;
+#[cfg(test)]
+mod generation_tests;
 
 #[cfg(test)]
 mod tests {
@@ -616,6 +734,8 @@ mod tests {
             config_identity: "cfg".into(),
             system_prompt_revision: Some("rev-7".into()),
             content: ContentPolicy::default(),
+            feature_class: None,
+            coding: None,
         }
     }
 
@@ -629,6 +749,7 @@ mod tests {
             system_prompt: Some("You are a chat assistant.\nline2".into()),
             max_vendor_turns: None,
             turn_deadline_ms: 60_000,
+            json_schema: None,
         }
     }
 
@@ -645,6 +766,7 @@ mod tests {
             ]),
             http_url: None,
             auth_token: Some("brk-3f9c…cret".into()),
+            permission_prompt_tool: None,
         }
     }
 
@@ -991,6 +1113,7 @@ mod tests {
             stdio_command: None,
             http_url: Some("http://127.0.0.1:41121/mcp".into()),
             auth_token: Some("brk-secret-1".into()),
+            permission_prompt_tool: None,
         };
         let cfg = mcp_config_json(Some(&spec)).unwrap();
         assert!(cfg.contains("\"Authorization\": \"Bearer brk-secret-1\""));

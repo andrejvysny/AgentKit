@@ -20,6 +20,9 @@
 //!   interrupt the owned child with distinct policies and are reaped to
 //!   completion before settling.
 
+mod admission;
+mod coding;
+use admission::parse_admission_scope;
 mod usage;
 
 use std::sync::Arc;
@@ -31,12 +34,12 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use agentkit_native::{
-    AttemptBrokerHandle, BindNativeSession, BrokerLimits, BrokerToolDefinition, CommitContinuation,
-    ExecutableLocator, ExecutionTarget, FailureClass, FinishDisposition, FrameLine,
-    InterruptPolicy, NativeBackend, NativeContinuationBinding, NativeError, NativeEvent,
-    NativeExecutionTarget, NativeProfile, NativeRunRepository, NativeTerminalOutcome,
-    PreflightReport, ProcessExit, ProcessSupervisor, ResourceLimits, TransportFault, TurnInput,
-    TurnResume, validate_execution_target,
+    AttemptBrokerHandle, AuthExpectation, AuthMode, BindNativeSession, BrokerLimits,
+    BrokerToolDefinition, CommitContinuation, ExecutableLocator, ExecutionTarget, FailureClass,
+    FinishDisposition, FrameLine, InterruptPolicy, NativeBackend, NativeContinuationBinding,
+    NativeError, NativeEvent, NativeExecutionTarget, NativeProfile, NativeRunRepository,
+    NativeTerminalOutcome, PreflightReport, ProcessExit, ProcessSupervisor, ResourceLimits,
+    TransportFault, TurnInput, TurnResume, validate_execution_target,
 };
 
 use agentkit_engine::{EngineError, ExecutionFailure, RetrySafety, TaskExecutor, TaskRepository};
@@ -48,7 +51,11 @@ type HostError<R> = agentkit_engine::EngineError<<R as TaskRepository>::Error>;
 type HostResult<R, T> = Result<T, HostError<R>>;
 type ExecutionContext<R> = agentkit_engine::ExecutionContext<R>;
 
+pub use admission::{
+    ADMISSION_LEASE_GRACE_MS, AdmissionGate, AdmissionGateError, AdmissionScheduler,
+};
 pub use agentkit_native::{
+    ADMISSION_PAYLOAD_KEY, AdmissionClass, AdmissionPolicy, AdmissionScope, AdmissionVerdict,
     BROKER_PAYLOAD_KEY, BrokerLimitsSpec, BrokerSpec, BrokerToolSpec,
     CONTINUATION_SCOPE_PAYLOAD_KEY, ContinuationScope, EXECUTION_TARGET_PAYLOAD_KEY,
     TURN_INPUT_PAYLOAD_KEY,
@@ -71,6 +78,11 @@ pub struct AttemptBrokerContext<'a> {
     /// lease-superseded attempt must be refused from the durable task
     /// row, not from process-local state.
     pub dispatch_guard: Option<Arc<dyn agentkit_core::DispatchGuard>>,
+    /// The broker must serve the permission prompt tool (ADR 0043): true for
+    /// a `Coding` target, whose vendor CLI routes its own tool permissions
+    /// to the authority's `decide_permission`. A broker started without it
+    /// is refused before the plan.
+    pub permission_prompt: bool,
 }
 
 /// Consumer-supplied authority source: the factory owns the
@@ -92,6 +104,10 @@ pub struct NativeExecutorOptions {
     pub kinds: Vec<String>,
     pub limits: ResourceLimits,
     pub broker_limits: BrokerLimits,
+    /// Per-connection admission (AGENTKIT-197). Without it, tasks with an
+    /// interactive admission scope run unscheduled and background ones are
+    /// refused.
+    pub admission: Option<Arc<dyn AdmissionGate>>,
 }
 
 impl Default for NativeExecutorOptions {
@@ -100,6 +116,7 @@ impl Default for NativeExecutorOptions {
             kinds: vec!["native.turn".to_string()],
             limits: ResourceLimits::default(),
             broker_limits: BrokerLimits::default(),
+            admission: None,
         }
     }
 }
@@ -205,6 +222,8 @@ where
     /// discharge belongs to this owner: an aborted future must not strand
     /// the input position in `owned`.
     continuation: std::sync::Mutex<Option<Arc<ContinuationClaim<R>>>>,
+    /// The gate holding this attempt's admission lease, once admitted.
+    admission: std::sync::Mutex<Option<Arc<dyn AdmissionGate>>>,
     settled: std::sync::atomic::AtomicBool,
 }
 
@@ -227,6 +246,7 @@ where
             broker,
             per_run_dir,
             continuation: std::sync::Mutex::new(None),
+            admission: std::sync::Mutex::new(None),
             settled: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -246,6 +266,10 @@ where
     /// future abortion.
     fn set_continuation(&self, claim: Option<Arc<ContinuationClaim<R>>>) {
         *self.continuation.lock().unwrap() = claim;
+    }
+
+    fn set_admission(&self, gate: Arc<dyn AdmissionGate>) {
+        *self.admission.lock().unwrap() = Some(gate);
     }
 
     fn mark_settled(&self) {
@@ -274,6 +298,7 @@ where
         let broker = self.broker.take();
         let per_run_dir = self.per_run_dir.take();
         let continuation = self.continuation.lock().unwrap().take();
+        let admission = self.admission.lock().unwrap().take();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
                 // Undispositioned ledger claim (aborted future, `?`
@@ -301,6 +326,9 @@ where
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |elapsed| elapsed.as_millis() as i64);
                 let _ = store.invalidate_interactions(&attempt_id, now).await;
+                if let Some(gate) = admission {
+                    let _ = gate.release(&attempt_id, now).await;
+                }
                 if let Some(dir) = per_run_dir {
                     let _ = std::fs::remove_dir_all(dir);
                 }
@@ -422,6 +450,11 @@ where
             .store
             .invalidate_interactions(&context.attempt_id, context.runtime.now_ms())
             .await;
+        if let Some(gate) = &self.options.admission {
+            let _ = gate
+                .release(&context.attempt_id, context.runtime.now_ms())
+                .await;
+        }
         if let Some(broker) = broker {
             broker.shutdown().await;
         }
@@ -554,6 +587,10 @@ where
             }
         }
 
+        // 3c. Frozen admission scope (AGENTKIT-197). Absent: unscheduled.
+        let admission_scope = parse_admission_scope(&context.task.payload)
+            .map_err(|detail| self.terminal("admission_scope_invalid", detail))?;
+
         // 4. Lineage preconditions for exact resume (AGENTKIT-113,
         // hardened by review round-4 F3-B). The task-local observed
         // session proves IDENTITY only: WITH a frozen scope, reuse
@@ -684,7 +721,7 @@ where
 
         // 6. Broker for the governed profile: started BEFORE the vendor
         // process, so a bridge failure never spawns a tool-less orphan.
-        let broker = if target.profile == NativeProfile::OwnedMcpChat {
+        let broker = if coding::needs_broker(target.profile) {
             let spec: BrokerSpec = serde_json::from_value(
                 context
                     .task
@@ -694,7 +731,7 @@ where
                     .ok_or_else(|| {
                         self.terminal(
                             "broker_catalog_missing",
-                            "OwnedMcpChat requires a frozen broker catalog",
+                            format!("{:?} requires a frozen broker stanza", target.profile),
                         )
                     })?,
             )
@@ -702,7 +739,10 @@ where
             let Some(factory) = &self.broker_factory else {
                 return Err(self.terminal(
                     "broker_unavailable",
-                    "OwnedMcpChat requires a broker factory on the executor",
+                    format!(
+                        "{:?} requires a broker factory on the executor",
+                        target.profile
+                    ),
                 ));
             };
             let catalog: Vec<BrokerToolDefinition> = spec
@@ -740,6 +780,7 @@ where
                     // governed tool dispatch is authorised from the task
                     // row, never from process-local state (AGENTKIT-115).
                     dispatch_guard: Some(context.dispatch_guard()),
+                    permission_prompt: coding::needs_permission_host(target.profile),
                 })
                 .await?;
             Some(broker)
@@ -747,7 +788,7 @@ where
             if context.task.payload.get(BROKER_PAYLOAD_KEY).is_some() {
                 return Err(self.terminal(
                     "broker_not_allowed",
-                    "plain Chat must not carry a broker catalog",
+                    format!("{:?} must not carry a broker stanza", target.profile),
                 ));
             }
             None
@@ -764,6 +805,34 @@ where
             broker.clone(),
             None,
         );
+
+        // 6b'. A Coding broker without the permission host would let the
+        // CLI run with every prompt silently denied: refuse it.
+        if let Some(handle) = broker.as_ref()
+            && coding::permission_host_missing(target.profile, handle.as_ref())
+        {
+            self.settle_cleanup(&context, broker.as_ref(), None).await;
+            owner.mark_settled();
+            return Err(self.terminal(
+                "permission_host_unavailable",
+                "the Coding broker does not serve the permission prompt tool",
+            ));
+        }
+
+        // 6c. Admission: the lease is taken before the plan and spawn, and
+        // the owner releases it on every exit path.
+        let admitted_at = context.runtime.now_ms();
+        let mut lease_expires_at = None;
+        if let Some(scope) = &admission_scope {
+            match self.admit(&context, scope, &input, &owner).await {
+                Ok(expires_at) => lease_expires_at = expires_at,
+                Err(failure) => {
+                    self.settle_cleanup(&context, broker.as_ref(), None).await;
+                    owner.mark_settled();
+                    return Err(failure);
+                }
+            }
+        }
 
         // 7. Frozen plan.
         let plan = match self.backend.plan_turn(
@@ -998,6 +1067,9 @@ where
         // broker's server as `connected` runs WITHOUT its tools; the model
         // may then fabricate tool calls as plain text. Fail closed.
         let mut mcp_bridge_failure: Option<String> = None;
+        // ADR 0043 decision 4: the run's own auth report must match the
+        // admitted expectation before any tool runs. Fail closed.
+        let mut auth_mismatch: Option<String> = None;
         let mut transport_faults: Vec<TransportFault> = Vec::new();
         let mut timed_out: Option<FailureClass> = None;
         let mut interrupt_receipt = None;
@@ -1068,6 +1140,14 @@ where
             // thinking; the consumer's approvalTimeoutMs bounds the wait,
             // the broker call quota bounds the loop.
             let parked = broker.as_ref().map_or(0, |b| b.parked_ms());
+            self.keep_lease(
+                &context,
+                &mut lease_expires_at,
+                parked,
+                admitted_at,
+                input.turn_deadline_ms,
+            )
+            .await;
             let charged = started
                 .elapsed()
                 .as_millis()
@@ -1089,6 +1169,16 @@ where
                             Some(FrameLine::Line(line)) => {
                                 match adapter.push_line(&line) {
                                     Ok(events) => for event in events {
+                                        // A late init still decides auth:
+                                        // the turn must not complete on a
+                                        // contradicting route.
+                                        if let NativeEvent::Init { observed_auth: Some(observed), .. } = &event
+                                            && auth_mismatch.is_none()
+                                        {
+                                            auth_mismatch =
+                                                auth_route_mismatch(target.auth_expectation, observed);
+                                        }
+                                        self.note_rate_limit(&context, admission_scope.as_ref(), &event).await;
                                         if let NativeEvent::Usage(usage) = &event {
                                             try_reap!(self.emit(&context, "native.event", json!({"event": event, "fingerprint": plan.fingerprint})));
                                             usage::remember(&mut pending_usage, usage);
@@ -1181,7 +1271,17 @@ where
                                 if let NativeEvent::Usage(usage) = &event {
                                     usage::remember(&mut pending_usage, usage);
                                 }
+                                self.note_rate_limit(&context, admission_scope.as_ref(), &event).await;
                                 // Evidence is durable (above) before failing.
+                                if let NativeEvent::Init { observed_auth: Some(observed), .. } = &event
+                                    && auth_mismatch.is_none()
+                                    && let Some(message) =
+                                        auth_route_mismatch(target.auth_expectation, observed)
+                                {
+                                    auth_mismatch = Some(message);
+                                    interrupt_receipt =
+                                        Some(child.interrupt(InterruptPolicy::Quarantine).await);
+                                }
                                 if let (Some(broker), NativeEvent::Init { mcp_servers, .. }) =
                                     (broker.as_ref(), &event)
                                     && mcp_bridge_failure.is_none()
@@ -1291,6 +1391,12 @@ where
             NativeTerminalOutcome::Failed {
                 class: FailureClass::ProtocolViolation,
                 message: format!("{code}: {message}"),
+                partial_text: None,
+            }
+        } else if let Some(message) = &auth_mismatch {
+            NativeTerminalOutcome::Failed {
+                class: FailureClass::AuthModeMismatch,
+                message: message.clone(),
                 partial_text: None,
             }
         } else if let Some(message) = &mcp_bridge_failure {
@@ -1626,11 +1732,28 @@ fn class_code(class: FailureClass) -> &'static str {
         FailureClass::UncertainOutcome => "uncertain_outcome",
         FailureClass::CleanupUncertain => "cleanup_uncertain",
         FailureClass::McpBridgeUnavailable => "mcp_bridge_unavailable",
+        FailureClass::AuthModeMismatch => "auth_mode_mismatch",
         FailureClass::UnsupportedContent => "unsupported_content",
         FailureClass::UnsupportedCapability => "unsupported_capability",
         FailureClass::DeferredUnsupported => "deferred_unsupported",
         FailureClass::Internal => "internal",
     }
+}
+
+/// Whether the auth route a run reported contradicts the admitted
+/// expectation. Only the subscription expectation is enforced: spikes
+/// (ADR 0043) proved `apiKeySource: none` for the CLI's own sign-in, but
+/// never observed what a stored API login reports, so `ApiAuth` is
+/// recorded, not refused.
+fn auth_route_mismatch(expected: AuthExpectation, observed: &AuthMode) -> Option<String> {
+    let refused = expected == AuthExpectation::SubscriptionLogin
+        && !matches!(observed, AuthMode::Subscription { .. });
+    refused.then(|| {
+        format!(
+            "target expects {expected:?} but the run reported {observed:?}; a credential \
+             other than the CLI's own sign-in would serve this turn"
+        )
+    })
 }
 
 fn native_error_code(error: &NativeError) -> (String, String) {

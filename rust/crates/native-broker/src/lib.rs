@@ -37,10 +37,14 @@ use tokio_util::sync::CancellationToken;
 use agentkit_native::canonical_digest;
 
 use agentkit_mcp::ErrorData;
+
+mod permission;
 use agentkit_mcp::model::{CallToolResult, ContentBlock, JsonObject, Tool};
 use agentkit_mcp::{
     Backend, BearerAuth, CatalogTool, McpServer, RpcId, ServerOptions, SessionScope,
 };
+use permission::PromptLedger;
+pub use permission::{PERMISSION_PROMPT_TOOL, PermissionDecision, PermissionRequest};
 
 // Broker contracts now live in `agentkit-native` (phase N1); re-exported so
 // existing paths keep working.
@@ -128,6 +132,29 @@ pub trait BrokerAuthority: Send + Sync + 'static {
 
     /// Durable bookkeeping hook for every terminal call outcome.
     fn record(&self, _invocation: &BrokerInvocation, _outcome: &Value) {}
+
+    /// Decide one Claude Code permission prompt (ADR 0043, AGENTKIT-195):
+    /// a built-in tool or `AskUserQuestion` the CLI wants to run. Called
+    /// only when the broker was started with the permission host on. The
+    /// default denies, so an authority that predates the host fails closed.
+    async fn decide_permission(
+        &self,
+        _invocation: &BrokerInvocation,
+        _request: &PermissionRequest,
+    ) -> Result<PermissionDecision, BrokerDenial> {
+        Err(BrokerDenial {
+            code: "permission_host_unavailable".into(),
+            message: "authority does not decide permission prompts".into(),
+        })
+    }
+}
+
+/// Optional broker features, off by default.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BrokerOptions {
+    /// Serve the reserved [`PERMISSION_PROMPT_TOOL`] so the vendor CLI can
+    /// route its own tool permissions to the authority (ADR 0043).
+    pub permission_prompt: bool,
 }
 
 /// Headroom the broker adds to the SERVER-side per-call deadline on top of
@@ -250,6 +277,8 @@ pub struct BrokerBackend {
     /// replays a result it did not produce.
     memos: Mutex<HashMap<MemoKey, Memo>>,
     cancellation: CancellationToken,
+    /// Permission prompt decisions when the host is on; `None` otherwise.
+    prompts: Option<PromptLedger>,
     /// Durable refinements scheduled by abandoned dispatches. Only ever
     /// pushed through a checked live handle (see the Drop contract on
     /// [`ReservationGuard`], AGENTKIT-140); drained at shutdown.
@@ -266,6 +295,30 @@ impl BrokerBackend {
         authority: Arc<dyn BrokerAuthority>,
         cancellation: CancellationToken,
     ) -> Result<Arc<Self>, BrokerDenial> {
+        Self::new_with_options(
+            task_id,
+            attempt_id,
+            server_name,
+            catalog,
+            limits,
+            authority,
+            cancellation,
+            BrokerOptions::default(),
+        )
+    }
+
+    /// [`BrokerBackend::new`] with optional features.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_options(
+        task_id: impl Into<String>,
+        attempt_id: impl Into<String>,
+        server_name: &str,
+        catalog: Vec<BrokerToolDefinition>,
+        limits: BrokerLimits,
+        authority: Arc<dyn BrokerAuthority>,
+        cancellation: CancellationToken,
+        options: BrokerOptions,
+    ) -> Result<Arc<Self>, BrokerDenial> {
         validate_server_name(server_name)?;
         if limits.max_result_bytes < 100 {
             return Err(BrokerDenial {
@@ -277,6 +330,12 @@ impl BrokerBackend {
         let mut allowed = Vec::with_capacity(catalog.len());
         for entry in catalog {
             validate_tool_name(&entry.name)?;
+            if entry.name == PERMISSION_PROMPT_TOOL {
+                return Err(BrokerDenial {
+                    code: "broker_catalog".into(),
+                    message: format!("tool name {PERMISSION_PROMPT_TOOL} is reserved"),
+                });
+            }
             if entry.input_schema.get("type").and_then(Value::as_str) != Some("object") {
                 return Err(BrokerDenial {
                     code: "broker_catalog".into(),
@@ -286,7 +345,8 @@ impl BrokerBackend {
             allowed.push(entry.name.clone());
             defs.push(entry);
         }
-        if allowed.is_empty() {
+        // A Coding attempt may need only the permission host.
+        if allowed.is_empty() && !options.permission_prompt {
             return Err(BrokerDenial {
                 code: "broker_catalog".into(),
                 message: "broker catalog is empty".into(),
@@ -318,6 +378,7 @@ impl BrokerBackend {
             parked_ms: std::sync::atomic::AtomicU64::new(0),
             park_gate: Mutex::new(ParkState::default()),
             memos: Mutex::new(HashMap::new()),
+            prompts: options.permission_prompt.then(PromptLedger::default),
             settlements: Mutex::new(Vec::new()),
             cancellation,
         }))
@@ -742,7 +803,23 @@ impl Backend for BrokerBackend {
         {
             return Err(ErrorData::internal_error("broker revoked", None));
         }
-        Ok(self.catalog.clone())
+        let mut tools = self.catalog.clone();
+        if self.prompts.is_some() {
+            tools.push(CatalogTool {
+                definition: Tool::new(
+                    PERMISSION_PROMPT_TOOL,
+                    "Permission prompt handler for the vendor runtime's own tools",
+                    std::sync::Arc::new(
+                        json!({"type": "object", "additionalProperties": true})
+                            .as_object()
+                            .cloned()
+                            .unwrap_or_default(),
+                    ),
+                ),
+                writes: false,
+            });
+        }
+        Ok(tools)
     }
 
     async fn call_tool(
@@ -751,6 +828,14 @@ impl Backend for BrokerBackend {
         arguments: JsonObject,
         scope: &SessionScope,
     ) -> Result<CallToolResult, ErrorData> {
+        // The reserved prompt tool answers every failure with a well-formed
+        // deny and is not charged to the call quota (a coding turn may
+        // prompt far more often than it calls broker tools).
+        if name == PERMISSION_PROMPT_TOOL
+            && let Some(ledger) = &self.prompts
+        {
+            return Ok(self.permission_prompt(ledger, arguments, scope).await);
+        }
         // Attempt liveness first: a settled attempt answers nothing.
         let Some(generation) = self.authority.attempt_generation() else {
             return Ok(self.denied("attempt_not_live", "attempt no longer live"));
@@ -969,8 +1054,30 @@ impl AttemptBroker {
         limits: BrokerLimits,
         authority: Arc<dyn BrokerAuthority>,
     ) -> Result<Arc<Self>, String> {
+        Self::start_with_options(
+            task_id,
+            attempt_id,
+            server_name,
+            catalog,
+            limits,
+            authority,
+            BrokerOptions::default(),
+        )
+        .await
+    }
+
+    /// [`AttemptBroker::start`] with optional features.
+    pub async fn start_with_options(
+        task_id: &str,
+        attempt_id: &str,
+        server_name: &str,
+        catalog: Vec<BrokerToolDefinition>,
+        limits: BrokerLimits,
+        authority: Arc<dyn BrokerAuthority>,
+        options: BrokerOptions,
+    ) -> Result<Arc<Self>, String> {
         let cancellation = CancellationToken::new();
-        let backend = BrokerBackend::new(
+        let backend = BrokerBackend::new_with_options(
             task_id,
             attempt_id,
             server_name,
@@ -978,6 +1085,7 @@ impl AttemptBroker {
             limits,
             authority,
             cancellation.clone(),
+            options,
         )
         .map_err(|denial| format!("{}: {}", denial.code, denial.message))?;
         let token = format!(
@@ -1045,6 +1153,12 @@ impl AttemptBroker {
             stdio_command: None,
             http_url: Some(self.url.clone()),
             auth_token: Some(self.token.clone()),
+            permission_prompt_tool: self.backend.prompts.as_ref().map(|_| {
+                format!(
+                    "mcp__{}__{}",
+                    self.backend.server_name, PERMISSION_PROMPT_TOOL
+                )
+            }),
         }
     }
 

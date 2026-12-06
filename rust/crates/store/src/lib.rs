@@ -23,6 +23,7 @@ mod memory_repository;
 #[cfg(feature = "vec")]
 mod memory_vec;
 mod memory_vectors;
+mod native_admission;
 mod native_continuations;
 mod native_exec;
 mod native_repository;

@@ -34,6 +34,9 @@ pub fn well_known_flags() -> &'static [&'static str] {
         "permission-prompts-none",
         "safe-mode",
         "strict-mcp-config",
+        "generation",
+        "json-schema-output",
+        "coding",
     ]
 }
 
@@ -156,6 +159,17 @@ fn validate_native_target(native: &NativeExecutionTarget) -> Result<(), Vec<Capa
             detail: "no executable reference frozen on the target".into(),
         });
     }
+    if let Some(class) = native.feature_class
+        && !class.fits(native.profile)
+    {
+        violations.push(CapabilityViolation {
+            code: "feature_class_profile_mismatch",
+            detail: format!(
+                "feature class {class:?} cannot run on profile {:?}",
+                native.profile
+            ),
+        });
+    }
     if native.config_identity.trim().is_empty() {
         violations.push(CapabilityViolation {
             code: "config_identity_missing",
@@ -176,7 +190,34 @@ fn validate_native_target(native: &NativeExecutionTarget) -> Result<(), Vec<Capa
     let profile_flag = match native.profile {
         NativeProfile::PlainChat => "plain-chat",
         NativeProfile::OwnedMcpChat => "owned-mcp-chat",
+        NativeProfile::Generation => "generation",
+        NativeProfile::Coding => "coding",
     };
+    match (native.profile, &native.coding) {
+        (NativeProfile::Coding, None) => violations.push(CapabilityViolation {
+            code: "coding_policy_missing",
+            detail: "a Coding target must freeze its coding policy".into(),
+        }),
+        (NativeProfile::Coding, Some(policy)) => {
+            if !std::path::Path::new(&policy.workspace).is_absolute() {
+                violations.push(CapabilityViolation {
+                    code: "coding_workspace_invalid",
+                    detail: "the granted workspace must be an absolute path".into(),
+                });
+            }
+            if policy.tools.is_empty() {
+                violations.push(CapabilityViolation {
+                    code: "coding_tools_empty",
+                    detail: "a Coding target needs at least one built-in tool".into(),
+                });
+            }
+        }
+        (_, Some(_)) => violations.push(CapabilityViolation {
+            code: "coding_policy_unexpected",
+            detail: "only a Coding target carries a coding policy".into(),
+        }),
+        (_, None) => {}
+    }
     require(native, profile_flag, &mut violations);
     require(native, "text-input", &mut violations);
     require(native, "extracted-text-input", &mut violations);
@@ -304,6 +345,8 @@ mod tests {
             config_identity: "cfg".into(),
             system_prompt_revision: None,
             content: ContentPolicy::default(),
+            feature_class: None,
+            coding: None,
         }
     }
 

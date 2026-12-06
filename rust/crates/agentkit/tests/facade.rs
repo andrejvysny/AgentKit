@@ -68,6 +68,8 @@ fn plain_target(profile: NativeProfile) -> NativeExecutionTarget {
         config_identity: "facade-test".to_owned(),
         system_prompt_revision: None,
         content: ContentPolicy::default(),
+        feature_class: None,
+        coding: None,
     }
 }
 
@@ -81,6 +83,7 @@ fn turn_input(resume: TurnResume, text: &str) -> TurnInput {
         system_prompt: None,
         max_vendor_turns: None,
         turn_deadline_ms: 10_000,
+        json_schema: None,
     }
 }
 

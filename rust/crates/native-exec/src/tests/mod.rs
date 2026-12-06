@@ -49,6 +49,26 @@ fn snapshot(profile: NativeProfile, plain_unknown: bool) -> CapabilitySnapshot {
             }
         },
     );
+    flags.insert(
+        "coding".to_string(),
+        if profile == NativeProfile::Coding {
+            supported()
+        } else {
+            CapabilityState::Unsupported {
+                reason: "not exercised".into(),
+            }
+        },
+    );
+    flags.insert(
+        "generation".to_string(),
+        if profile == NativeProfile::Generation {
+            supported()
+        } else {
+            CapabilityState::Unsupported {
+                reason: "not exercised".into(),
+            }
+        },
+    );
     CapabilitySnapshot {
         backend: BACKEND.into(),
         matrix_version: 1,
@@ -71,6 +91,8 @@ fn native_target(profile: NativeProfile, plain_unknown: bool) -> NativeExecution
         config_identity: "cfg-digest".into(),
         system_prompt_revision: None,
         content: agentkit_native::ContentPolicy::default(),
+        feature_class: None,
+        coding: None,
     }
 }
 
@@ -84,6 +106,7 @@ fn turn_input(resume: TurnResume) -> TurnInput {
         system_prompt: None,
         max_vendor_turns: None,
         turn_deadline_ms: 5_000,
+        json_schema: None,
     }
 }
 
@@ -242,6 +265,35 @@ impl StreamFrameAdapter for ScriptAdapter {
                             .collect()
                     })
                     .unwrap_or_default(),
+                // Scripted as `"auth": "subscription" | "apiKey" | "unknown"`.
+                observed_auth: value["auth"].as_str().map(|auth| match auth {
+                    "subscription" => AuthMode::Subscription {
+                        account_scope: "apiKeySource:none".into(),
+                    },
+                    "apiKey" => AuthMode::ApiKey,
+                    _ => AuthMode::Unknown,
+                }),
+            }]),
+            // Scripted as `{"e":"rate","st":"<status>","r":<resets_at s>}`.
+            "rate" => Ok(vec![NativeEvent::RateLimit {
+                status: value["st"].as_str().unwrap_or_default().to_string(),
+                resets_at: value["r"].as_f64(),
+                utilization: None,
+                rate_limit_type: None,
+            }]),
+            // Scripted as `{"e":"tool","n":"<name>","id":"<id>","ph":"req"|"res"}`.
+            "tool" => Ok(vec![NativeEvent::ToolObservation {
+                vendor_tool_use_id: value["id"].as_str().unwrap_or_default().to_string(),
+                name: value["n"].as_str().unwrap_or_default().to_string(),
+                phase: if value["ph"] == "res" {
+                    agentkit_native::VendorToolPhase::Result
+                } else {
+                    agentkit_native::VendorToolPhase::Requested
+                },
+                input: None,
+                parent_tool_use_id: None,
+                is_error: None,
+                result: None,
             }]),
             "usage_unknown" => Ok(vec![NativeEvent::Usage(Default::default())]),
             "usage" => Ok(vec![NativeEvent::Usage(agentkit_native::NativeUsage {
@@ -562,6 +614,11 @@ type BrokerContextRecord = (String, String, String, usize);
 struct RecordingFactory {
     started: Arc<Mutex<Vec<Arc<AttemptBroker>>>>,
     contexts: Arc<Mutex<Vec<BrokerContextRecord>>>,
+    /// `permission_prompt` of every context the executor passed.
+    prompts: Arc<Mutex<Vec<bool>>>,
+    /// Starts brokers without the permission host whatever was asked, as a
+    /// factory that predates the Coding profile would.
+    ignore_permission_prompt: AtomicBool,
 }
 
 #[async_trait]
@@ -576,14 +633,19 @@ impl AttemptBrokerFactory for RecordingFactory {
             ctx.server_name.to_string(),
             ctx.catalog.len(),
         ));
+        self.prompts.lock().unwrap().push(ctx.permission_prompt);
         let authority = Arc::new(AllowAll);
-        let broker = AttemptBroker::start(
+        let broker = AttemptBroker::start_with_options(
             ctx.task_id,
             ctx.attempt_id,
             ctx.server_name,
             ctx.catalog.clone(),
             ctx.limits,
             authority,
+            agentkit_native_broker::BrokerOptions {
+                permission_prompt: ctx.permission_prompt
+                    && !self.ignore_permission_prompt.load(Ordering::SeqCst),
+            },
         )
         .await
         .map_err(ExecutionFailure::new)?;
@@ -634,6 +696,8 @@ fn harness() -> Harness {
         factory: Arc::new(RecordingFactory {
             started: Arc::new(Mutex::new(Vec::new())),
             contexts: Arc::new(Mutex::new(Vec::new())),
+            prompts: Arc::new(Mutex::new(Vec::new())),
+            ignore_permission_prompt: AtomicBool::new(false),
         }),
     }
 }
@@ -694,6 +758,16 @@ impl Harness {
         }
     }
 
+    /// The default executor with an admission gate (AGENTKIT-197).
+    fn executor_admitting(
+        &self,
+        gate: Option<Arc<dyn crate::AdmissionGate>>,
+    ) -> NativeAgentExecutor<SqliteStore> {
+        let mut executor = self.executor();
+        executor.options.admission = gate;
+        executor
+    }
+
     fn executor(&self) -> NativeAgentExecutor<SqliteStore> {
         self.executor_with(Arc::new(FakeSupervisor {
             shared: self.shared.clone(),
@@ -729,6 +803,7 @@ impl Harness {
                     cleanup_timeout_ms: 100,
                 },
                 broker_limits: BrokerLimits::default(),
+                admission: None,
             },
         )
     }
@@ -778,6 +853,8 @@ impl Harness {
     }
 }
 
+mod admission;
+mod coding;
 mod continuation;
 mod dispatch;
 mod mcp;

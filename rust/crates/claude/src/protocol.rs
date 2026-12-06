@@ -68,9 +68,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use agentkit_native::{
-    BillingInclusion, FailureClass, FinishDisposition, McpServerStatus, NativeEvent, NativeRefusal,
-    NativeTerminalOutcome, NativeUsage, ProcessExit, ProtocolViolation, StreamFrameAdapter,
-    TokenSet, UsageProvenance, VendorToolPhase,
+    AuthMode, BillingInclusion, FailureClass, FinishDisposition, McpServerStatus, NativeEvent,
+    NativeRefusal, NativeTerminalOutcome, NativeUsage, ProcessExit, ProtocolViolation,
+    StreamFrameAdapter, TokenSet, UsageProvenance, VendorToolPhase,
 };
 
 /// Minimum official CLI version this adapter's protocol handling is
@@ -185,6 +185,21 @@ pub struct ClaudeStreamAdapter {
     /// `tool_result` (which carries no name) can be labelled. FIFO-bounded
     /// at [`MAX_TOOL_NAMES`]; root and child scopes alike.
     tool_names: std::collections::VecDeque<(String, String)>,
+}
+
+/// Maps the init frame's `apiKeySource` to an auth route. Spikes on CLI
+/// 2.1.336 (ADR 0043, clean environment) showed `none` for the CLI's own
+/// sign-in and the serving key's source otherwise. Any other value is
+/// `Unknown`, which never satisfies an explicit expectation.
+fn auth_from_key_source(source: &str) -> AuthMode {
+    match source {
+        "none" => AuthMode::Subscription {
+            account_scope: "apiKeySource:none".to_owned(),
+        },
+        "ANTHROPIC_API_KEY" => AuthMode::ApiKey,
+        "apiKeyHelper" => AuthMode::ApiKeyHelper,
+        _ => AuthMode::Unknown,
+    }
 }
 
 impl ClaudeStreamAdapter {
@@ -531,6 +546,8 @@ impl ClaudeStreamAdapter {
                     .collect()
             })
             .unwrap_or_default();
+        let observed_auth =
+            opt_str(frame, "apiKeySource", "init_api_key_source_type")?.map(auth_from_key_source);
         self.init_model = observed_model.clone();
         Ok(vec![NativeEvent::Init {
             session_id,
@@ -539,6 +556,7 @@ impl ClaudeStreamAdapter {
             observed_version,
             capabilities,
             mcp_servers,
+            observed_auth,
         }])
     }
 
@@ -1586,6 +1604,7 @@ mod tests {
                     name: "agentkit".into(),
                     status: "connected".into()
                 }],
+                observed_auth: None,
             }]
         );
         let mut with_effort = ClaudeStreamAdapter::new();
@@ -1604,6 +1623,37 @@ mod tests {
             other => panic!("expected Init, got {other:?}"),
         }
         assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn init_api_key_source_maps_to_an_auth_route() {
+        let cases = [
+            (
+                "none",
+                Some(AuthMode::Subscription {
+                    account_scope: "apiKeySource:none".into(),
+                }),
+            ),
+            ("ANTHROPIC_API_KEY", Some(AuthMode::ApiKey)),
+            ("apiKeyHelper", Some(AuthMode::ApiKeyHelper)),
+            ("ANTHROPIC_AUTH_TOKEN", Some(AuthMode::Unknown)),
+        ];
+        for (source, expected) in cases {
+            let line = format!(
+                r#"{{"type":"system","subtype":"init","session_id":"s","apiKeySource":"{source}"}}"#
+            );
+            let events = push(&mut ClaudeStreamAdapter::new(), &line);
+            match &events[0] {
+                NativeEvent::Init { observed_auth, .. } => assert_eq!(observed_auth, &expected),
+                other => panic!("expected Init, got {other:?}"),
+            }
+        }
+        let bad = r#"{"type":"system","subtype":"init","session_id":"s","apiKeySource":7}"#;
+        assert!(
+            ClaudeStreamAdapter::new()
+                .push_line(bad.as_bytes())
+                .is_err()
+        );
     }
 
     #[test]

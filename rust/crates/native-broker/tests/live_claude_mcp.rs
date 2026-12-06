@@ -150,6 +150,8 @@ async fn run_turn(
         config_identity: "live-qualification".into(),
         system_prompt_revision: Some("r1".into()),
         content: ContentPolicy::default(),
+        feature_class: None,
+        coding: None,
     };
     let authority = Arc::new(Authority {
         executed: Mutex::new(Vec::new()),
@@ -200,6 +202,7 @@ async fn run_turn(
         system_prompt: Some("You are a helpful assistant with access to tools.".into()),
         max_vendor_turns: None,
         turn_deadline_ms: 180_000,
+        json_schema: None,
     };
     let plan = backend
         .plan_turn(&target, &input, Some(&spec))

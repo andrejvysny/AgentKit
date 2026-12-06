@@ -48,6 +48,37 @@ async fn completed_turn_binds_lineage_and_emits() {
     assert_eq!(h.shared.spawn_count.load(Ordering::SeqCst), 1);
 }
 
+/// ADR 0043: a `Generation` turn runs through the same executor path as
+/// plain Chat. Its vendor session is bound for lineage and audit only; the
+/// driver refuses to resume a `Generation` session.
+#[tokio::test]
+async fn generation_turn_completes_through_the_executor() {
+    let h = harness();
+    h.shared.queue(&[
+        r#"{"e":"init","s":"vendor-g","m":"sonnet-x"}"#,
+        r#"{"e":"delta","t":"{\"label\":\"spam\"}"}"#,
+    ]);
+    h.shared
+        .set_outcome(Shared::completed("vendor-g", r#"{"label":"spam"}"#));
+    h.submit(
+        "g1",
+        &payload(
+            &native_target(NativeProfile::Generation, false),
+            &fresh_input(),
+            None,
+        ),
+    )
+    .await;
+    let claimed = h.claim("g1").await;
+    h.executor()
+        .execute(h.context(&claimed, CancellationToken::new(), CancellationToken::new()))
+        .await
+        .expect("generation turn completes");
+    let types = h.event_types("g1").await;
+    assert!(types.iter().any(|t| t == "native.completed"), "{types:?}");
+    assert_eq!(h.shared.spawn_count.load(Ordering::SeqCst), 1);
+}
+
 /// Round-4 F5: an unconfirmed normal-completion process-group reconcile
 /// must reach the durable attempt record as `cleanupUncertain: true`.
 /// No interrupt ladder ran and no transport fault occurred, so the
@@ -628,4 +659,77 @@ async fn unknown_native_usage_does_not_create_a_billable_request() {
             .iter()
             .any(|event| event.event["type"] == "run.usage")
     );
+}
+
+// ----- ADR 0043 decision 4: the run's own auth report must match ---
+
+#[tokio::test]
+async fn init_auth_route_contradicting_the_target_fails_closed_before_tools() {
+    let h = harness();
+    h.shared
+        .queue(&[r#"{"e":"init","s":"vendor-a","m":"sonnet-x","auth":"apiKey"}"#]);
+    h.submit(
+        "a1",
+        &payload(
+            &native_target(NativeProfile::PlainChat, false),
+            &fresh_input(),
+            None,
+        ),
+    )
+    .await;
+    let claimed = h.claim("a1").await;
+    let err = h
+        .executor()
+        .execute(h.context(&claimed, CancellationToken::new(), CancellationToken::new()))
+        .await
+        .expect_err("a subscription target served by an API key must fail");
+    let (code, _) = Harness::failure(err);
+    assert_eq!(code.as_deref(), Some("native_auth_mode_mismatch"));
+    let failed = h.event_data("a1", "native.failed").await.unwrap();
+    assert_eq!(failed["class"], "auth_mode_mismatch");
+    let types = h.event_types("a1").await;
+    assert!(!types.iter().any(|t| t == "native.completed"), "{types:?}");
+    assert_eq!(
+        *h.shared.interrupts.lock().unwrap(),
+        [InterruptPolicy::Quarantine]
+    );
+}
+
+#[tokio::test]
+async fn init_auth_route_matching_the_target_completes() {
+    let h = harness();
+    h.shared.queue(&[
+        r#"{"e":"init","s":"vendor-b","m":"sonnet-x","auth":"subscription"}"#,
+        r#"{"e":"delta","t":"ok"}"#,
+    ]);
+    h.shared.set_outcome(Shared::completed("vendor-b", "ok"));
+    h.submit(
+        "a2",
+        &payload(
+            &native_target(NativeProfile::PlainChat, false),
+            &fresh_input(),
+            None,
+        ),
+    )
+    .await;
+    let claimed = h.claim("a2").await;
+    h.executor()
+        .execute(h.context(&claimed, CancellationToken::new(), CancellationToken::new()))
+        .await
+        .expect("matching auth route completes");
+    assert!(h.shared.interrupts.lock().unwrap().is_empty());
+}
+
+#[test]
+fn only_the_subscription_expectation_is_enforced_from_init() {
+    let sub = AuthMode::Subscription {
+        account_scope: "apiKeySource:none".into(),
+    };
+    for observed in [AuthMode::ApiKey, AuthMode::ApiKeyHelper, AuthMode::Unknown] {
+        assert!(auth_route_mismatch(AuthExpectation::SubscriptionLogin, &observed).is_some());
+        assert!(auth_route_mismatch(AuthExpectation::ApiAuth, &observed).is_none());
+        assert!(auth_route_mismatch(AuthExpectation::AsConfigured, &observed).is_none());
+    }
+    assert!(auth_route_mismatch(AuthExpectation::SubscriptionLogin, &sub).is_none());
+    assert!(auth_route_mismatch(AuthExpectation::ApiAuth, &sub).is_none());
 }

@@ -79,6 +79,8 @@ fn target(evidence: &ExecutableEvidence) -> NativeExecutionTarget {
         config_identity: "live-qualification".into(),
         system_prompt_revision: Some("r1".into()),
         content: ContentPolicy::default(),
+        feature_class: None,
+        coding: None,
     }
 }
 
@@ -92,6 +94,7 @@ fn input(id: &str, text: &str, resume: TurnResume) -> TurnInput {
         system_prompt: Some("You are a terse assistant.".into()),
         max_vendor_turns: None,
         turn_deadline_ms: 120_000,
+        json_schema: None,
     }
 }
 

@@ -22,8 +22,9 @@ pub(crate) const APPLICATION_ID: i64 = 0x414b5253;
 /// ordered mailbox; version 16 adds the `tasks_agent` expression index so
 /// per-agent task reads (reconcile, history pages, deletion gate) are not
 /// full scans; version 23 adds the sandbox workspace tables (ADR 0038);
-/// version 24 records a sandbox workspace's previous image (WP-5.3).
-pub const SCHEMA_VERSION: i64 = 24;
+/// version 24 records a sandbox workspace's previous image (WP-5.3);
+/// version 25 adds the native admission ledger (AGENTKIT-197).
+pub const SCHEMA_VERSION: i64 = 25;
 const VERSION: i64 = SCHEMA_VERSION;
 
 /// Exclusive-ownership locks for one database file: the lock beside the
@@ -340,6 +341,9 @@ pub(crate) fn open(path: &Path) -> Result<(Connection, Option<Vec<File>>)> {
         if version < 24 {
             migrate_sandbox_images(&mut connection)?;
         }
+        if version < 25 {
+            migrate_native_admission(&mut connection)?;
+        }
     }
     if path != Path::new(":memory:") {
         connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -486,6 +490,9 @@ fn schema_sql(version: i64) -> String {
     if version >= 24 {
         sql.push_str(SANDBOX_IMAGES_SCHEMA);
     }
+    if version >= 25 {
+        sql.push_str(NATIVE_ADMISSION_SCHEMA);
+    }
     sql
 }
 
@@ -605,6 +612,28 @@ fn migrate_sandbox_images(connection: &mut Connection) -> Result<()> {
     let transaction = connection.transaction()?;
     transaction.execute_batch(SANDBOX_IMAGES_SCHEMA)?;
     transaction.pragma_update(None, "user_version", 24)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Native admission ledger (AGENTKIT-197), additive at schema version 25.
+/// One row per admitted native attempt: it is the run's lease while it is
+/// neither released nor expired, and the background budget's record of the
+/// run for the rest of the window. Pauses hold the end of the latest
+/// rate-limit pause per connection. Connections are consumer-defined keys;
+/// no foreign key to `tasks`, so the ledger outlives task deletion within
+/// its window. Timestamps are Unix milliseconds.
+const NATIVE_ADMISSION_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS native_admission_leases(attempt_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, connection TEXT NOT NULL, class TEXT NOT NULL CHECK(class IN ('interactive','background')), acquired_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, released_at INTEGER, CHECK(expires_at>acquired_at));
+CREATE INDEX IF NOT EXISTS native_admission_leases_connection ON native_admission_leases(connection, class, acquired_at);
+CREATE INDEX IF NOT EXISTS native_admission_leases_task ON native_admission_leases(connection, task_id);
+CREATE TABLE IF NOT EXISTS native_connection_pauses(connection TEXT PRIMARY KEY, paused_until INTEGER NOT NULL, reason TEXT NOT NULL, recorded_at INTEGER NOT NULL);
+"#;
+
+fn migrate_native_admission(connection: &mut Connection) -> Result<()> {
+    let transaction = connection.transaction()?;
+    transaction.execute_batch(NATIVE_ADMISSION_SCHEMA)?;
+    transaction.pragma_update(None, "user_version", 25)?;
     transaction.commit()?;
     Ok(())
 }

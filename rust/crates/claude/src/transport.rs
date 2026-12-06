@@ -56,14 +56,34 @@ pub(crate) const CREDENTIAL_ENV_PREFIXES: &[&str] = &[
     "AZURE_OPENAI_API_KEY",
 ];
 
-/// Ambient environment keys that belong to a credential family.
+/// Host-session markers a parent Claude Code or Agent SDK process exports to
+/// its children. They are not credentials, but they change how the child CLI
+/// behaves (nested-session detection, effort, SDK entrypoint), so a host
+/// running inside a Claude desktop session would leak its own state into the
+/// delivery (ADR 0043 spikes, 2026-12-03). `CLAUDE_CONFIG_DIR` is kept on
+/// purpose: it locates the user's own sign-in.
+pub(crate) const HOST_SESSION_ENV_PREFIXES: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+    "CLAUDE_AGENT_SDK_",
+    "CLAUDE_PREVIEW_",
+];
+
+/// Whether an ambient key is removed from every spawned vendor process.
+pub(crate) fn is_scrubbed_env_key(key: &str) -> bool {
+    CREDENTIAL_ENV_PREFIXES
+        .iter()
+        .chain(HOST_SESSION_ENV_PREFIXES)
+        .any(|p| key.starts_with(p))
+}
+
+/// Ambient environment keys that belong to a credential or host-session
+/// family.
 pub(crate) fn credential_env_keys() -> Vec<std::ffi::OsString> {
     std::env::vars_os()
         .map(|(key, _)| key)
-        .filter(|key| {
-            key.to_str()
-                .is_some_and(|key| CREDENTIAL_ENV_PREFIXES.iter().any(|p| key.starts_with(p)))
-        })
+        .filter(|key| key.to_str().is_some_and(is_scrubbed_env_key))
         .collect()
 }
 
@@ -1088,6 +1108,26 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use tempfile::TempDir;
+
+    #[test]
+    fn scrub_covers_credentials_and_host_session_markers_but_keeps_config_dir() {
+        for key in [
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_SIMPLE",
+            "CLAUDECODE",
+            "CLAUDE_EFFORT",
+            "CLAUDE_PID",
+            "CLAUDE_AGENT_SDK_VERSION",
+            "CLAUDE_PREVIEW_PORT",
+        ] {
+            assert!(is_scrubbed_env_key(key), "{key} must be scrubbed");
+        }
+        for key in ["CLAUDE_CONFIG_DIR", "HOME", "PATH", "TMPDIR"] {
+            assert!(!is_scrubbed_env_key(key), "{key} must be kept");
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

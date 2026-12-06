@@ -13,12 +13,15 @@ use tokio_util::sync::CancellationToken;
 
 use agentkit_native::{
     AuthExpectation, AuthMode, ExecutableLocator, LaunchPlan, McpEndpointSpec, NativeBackend,
-    NativeExecutionTarget, NativeRefusal, NativeTerminalOutcome, PolicyState, PreflightReport,
-    ProcessExit, StreamFrameAdapter, TurnInput,
+    NativeExecutionTarget, NativeProfile, NativeRefusal, NativeTerminalOutcome, PolicyState,
+    PreflightReport, ProcessExit, StreamFrameAdapter, TurnInput,
 };
 
 use crate::discovery::{ClaudeSupportMatrix, recheck_replaced};
-use crate::launch::{BACKEND_ID, build_launch_plan, new_per_run_dir, write_per_run_files};
+use crate::launch::{
+    BACKEND_ID, build_launch_plan, coding_settings_json, new_per_run_dir,
+    write_per_run_files_with_settings,
+};
 use crate::protocol::{ClaudeStreamAdapter, claude_input_frame, claude_terminal_outcome};
 
 /// Driver entry point. `run_root` parents private per-attempt run
@@ -212,7 +215,12 @@ impl NativeBackend for ClaudeCodeBackend {
             let _ = std::fs::remove_dir_all(&per_run_dir);
             return Err(e);
         }
-        if let Err(e) = stage_run_dir(&per_run_dir, input.system_prompt.as_deref(), mcp) {
+        let settings = match &target.coding {
+            Some(policy) if target.profile == NativeProfile::Coding => coding_settings_json(policy),
+            _ => "{}\n".to_owned(),
+        };
+        if let Err(e) = stage_run_dir(&per_run_dir, &settings, input.system_prompt.as_deref(), mcp)
+        {
             let _ = std::fs::remove_dir_all(&per_run_dir);
             return Err(e);
         }
@@ -270,11 +278,12 @@ fn ensure_private_dir(dir: &std::path::Path, field: &'static str) -> Result<(), 
 /// Create the private run directory (0700) and stage its files (0600).
 fn stage_run_dir(
     per_run_dir: &std::path::Path,
+    settings_json: &str,
     system_prompt: Option<&str>,
     mcp: Option<&McpEndpointSpec>,
 ) -> Result<(), NativeRefusal> {
     ensure_private_dir(per_run_dir, "per_run_dir")?;
-    write_per_run_files(per_run_dir, system_prompt, mcp)
+    write_per_run_files_with_settings(per_run_dir, settings_json, system_prompt, mcp)
 }
 
 /// Convenience constructor used by standalone consumers: backend wired with
@@ -585,6 +594,7 @@ mod tests {
             stdio_command: Some(vec!["/bin/bridge".into()]),
             http_url: None,
             auth_token: None,
+            permission_prompt_tool: None,
         };
         let err = backend.plan_turn(&t, &input, Some(&broker)).unwrap_err();
         assert_eq!(err.code, "mcp_on_plain_profile");
@@ -620,6 +630,7 @@ mod tests {
             stdio_command: Some(vec!["/bin/bridge".into(), "--attempt".into()]),
             http_url: None,
             auth_token: None,
+            permission_prompt_tool: None,
         };
         let plan = backend.plan_turn(&t, &input, Some(&broker)).unwrap();
         let cfg = std::fs::read_to_string(plan.per_run_dir.join("mcp.json")).unwrap();

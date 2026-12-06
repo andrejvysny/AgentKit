@@ -47,11 +47,11 @@ pub use agentkit_claude::{ClaudeLocator, ClaudeSupportMatrix as SupportMatrix};
 pub use agentkit_native::{
     AuthEvidence, AuthExpectation, AuthMode, CapabilitySnapshot, CapabilityState, ContentPolicy,
     ContextBlock, EXECUTION_TARGET_SCHEMA_VERSION, ExecutableEvidence, ExecutableLocator,
-    FailureClass, FinishDisposition, FrameLine, InterruptPolicy, InterruptReceipt, LaunchPlan,
-    McpServerStatus, NativeBackend, NativeError, NativeEvent, NativeExecutionTarget, NativeProfile,
-    NativeRefusal, NativeResult, NativeTerminalOutcome, OwnedChildHandle, PermissionPromptPolicy,
-    PolicyState, PreflightReport, ProcessExit, ProcessSupervisor, ProtocolViolation,
-    ResourceLimits, StreamFrameAdapter, TransportFault, TurnInput, TurnResume,
+    FailureClass, FeatureClass, FinishDisposition, FrameLine, InterruptPolicy, InterruptReceipt,
+    LaunchPlan, McpServerStatus, NativeBackend, NativeError, NativeEvent, NativeExecutionTarget,
+    NativeProfile, NativeRefusal, NativeResult, NativeTerminalOutcome, OwnedChildHandle,
+    PermissionPromptPolicy, PolicyState, PreflightReport, ProcessExit, ProcessSupervisor,
+    ProtocolViolation, ResourceLimits, StreamFrameAdapter, TransportFault, TurnInput, TurnResume,
     validate_execution_target,
 };
 /// Cancellation handle used by [`NativeChatOptions::cancellation`].
@@ -230,6 +230,8 @@ impl NativeChat {
             config_identity: "agentkit-facade-preflight".to_owned(),
             system_prompt_revision: None,
             content: ContentPolicy::default(),
+            feature_class: Some(FeatureClass::Chat),
+            coding: None,
         }
     }
 
@@ -238,7 +240,7 @@ impl NativeChat {
     /// delivery → bounded streaming with interrupt-on-timeout → reap →
     /// adapter-decided terminal outcome.
     ///
-    /// Refuses [`NativeProfile::OwnedMcpChat`] targets with the stable code
+    /// Refuses every profile but [`NativeProfile::PlainChat`] with the stable code
     /// `"facade_profile_unsupported"`; there is no durable store to bind
     /// lineage to, so caller-side persistence of the returned session id is
     /// required for any later [`TurnResume::Exact`].
@@ -251,8 +253,8 @@ impl NativeChat {
             return Err(FacadeError::Refusal {
                 refusal: NativeRefusal::new(
                     "facade_profile_unsupported",
-                    "the standalone facade serves PlainChat only; OwnedMcpChat needs the \
-                     host-staged broker endpoint",
+                    "the standalone facade serves PlainChat only; other profiles need the \
+                     durable host",
                     false,
                 ),
             });

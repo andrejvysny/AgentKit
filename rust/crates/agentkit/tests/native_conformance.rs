@@ -70,6 +70,8 @@ fn plain_target() -> NativeExecutionTarget {
         config_identity: "agentkit-facade-conformance".to_owned(),
         system_prompt_revision: None,
         content: ContentPolicy::default(),
+        feature_class: None,
+        coding: None,
     }
 }
 

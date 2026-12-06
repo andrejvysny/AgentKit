@@ -1,4 +1,33 @@
 pub mod agentkit_native
+pub enum agentkit_native::AdmissionClass
+pub agentkit_native::AdmissionClass::Background
+pub agentkit_native::AdmissionClass::Interactive
+impl agentkit_native::AdmissionClass
+pub fn agentkit_native::AdmissionClass::as_str(self) -> &'static str
+pub enum agentkit_native::AdmissionDecision
+pub agentkit_native::AdmissionDecision::Admitted(agentkit_native::AdmissionLease)
+pub agentkit_native::AdmissionDecision::Deferred(agentkit_native::AdmissionDeferral)
+pub agentkit_native::AdmissionDecision::Refused(agentkit_native::AdmissionRefusal)
+pub enum agentkit_native::AdmissionDeferral
+pub agentkit_native::AdmissionDeferral::BudgetExhausted
+pub agentkit_native::AdmissionDeferral::BudgetExhausted::until: i64
+pub agentkit_native::AdmissionDeferral::InteractiveActive
+pub agentkit_native::AdmissionDeferral::Paused
+pub agentkit_native::AdmissionDeferral::Paused::until: i64
+impl agentkit_native::AdmissionDeferral
+pub fn agentkit_native::AdmissionDeferral::code(&self) -> &'static str
+pub fn agentkit_native::AdmissionDeferral::retry_at(&self) -> core::option::Option<i64>
+pub enum agentkit_native::AdmissionRefusal
+pub agentkit_native::AdmissionRefusal::AttemptSettled
+pub agentkit_native::AdmissionRefusal::BackgroundDisabled
+pub agentkit_native::AdmissionRefusal::Invalid
+pub agentkit_native::AdmissionRefusal::Invalid::detail: alloc::string::String
+impl agentkit_native::AdmissionRefusal
+pub fn agentkit_native::AdmissionRefusal::code(&self) -> &'static str
+pub enum agentkit_native::AdmissionVerdict
+pub agentkit_native::AdmissionVerdict::Admit
+pub agentkit_native::AdmissionVerdict::Defer(agentkit_native::AdmissionDeferral)
+pub agentkit_native::AdmissionVerdict::Refuse(agentkit_native::AdmissionRefusal)
 pub enum agentkit_native::AnswerDisposition
 pub agentkit_native::AnswerDisposition::Accepted
 pub agentkit_native::AnswerDisposition::Accepted::answered_at_ms: i64
@@ -36,6 +65,11 @@ pub agentkit_native::CapabilityState::Unsupported::reason: alloc::string::String
 impl agentkit_native::CapabilityState
 pub fn agentkit_native::CapabilityState::is_capable(&self) -> bool
 pub fn agentkit_native::CapabilityState::is_supported(&self) -> bool
+pub enum agentkit_native::CodingPermissionMode
+pub agentkit_native::CodingPermissionMode::Ask
+pub agentkit_native::CodingPermissionMode::AutoEdit
+pub agentkit_native::CodingPermissionMode::FullAuto
+pub agentkit_native::CodingPermissionMode::Plan
 pub enum agentkit_native::Decision
 pub agentkit_native::Decision::Allow
 pub agentkit_native::Decision::Deny
@@ -50,6 +84,7 @@ pub fn agentkit_native::ExecutionTarget::is_native(&self) -> bool
 pub fn agentkit_native::ExecutionTarget::model_loop(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub enum agentkit_native::FailureClass
 pub agentkit_native::FailureClass::AuthExpired
+pub agentkit_native::FailureClass::AuthModeMismatch
 pub agentkit_native::FailureClass::BillingBlocked
 pub agentkit_native::FailureClass::CleanupUncertain
 pub agentkit_native::FailureClass::DeferredUnsupported
@@ -74,6 +109,13 @@ pub agentkit_native::FailureClass::UnsupportedContent
 pub agentkit_native::FailureClass::UnsupportedVersion
 impl agentkit_native::FailureClass
 pub fn agentkit_native::FailureClass::retryable(&self) -> bool
+pub enum agentkit_native::FeatureClass
+pub agentkit_native::FeatureClass::BoundedAgent
+pub agentkit_native::FeatureClass::Chat
+pub agentkit_native::FeatureClass::Coding
+pub agentkit_native::FeatureClass::Generation
+impl agentkit_native::FeatureClass
+pub fn agentkit_native::FeatureClass::fits(self, agentkit_native::NativeProfile) -> bool
 pub enum agentkit_native::FinishDisposition
 pub agentkit_native::FinishDisposition::NoResult
 pub agentkit_native::FinishDisposition::NoResult::partial_text: core::option::Option<alloc::string::String>
@@ -115,6 +157,7 @@ pub agentkit_native::NativeEvent::CompactBoundary::trigger: core::option::Option
 pub agentkit_native::NativeEvent::Init
 pub agentkit_native::NativeEvent::Init::capabilities: alloc::vec::Vec<alloc::string::String>
 pub agentkit_native::NativeEvent::Init::mcp_servers: alloc::vec::Vec<agentkit_native::McpServerStatus>
+pub agentkit_native::NativeEvent::Init::observed_auth: core::option::Option<agentkit_native::AuthMode>
 pub agentkit_native::NativeEvent::Init::observed_effort: core::option::Option<alloc::string::String>
 pub agentkit_native::NativeEvent::Init::observed_model: core::option::Option<alloc::string::String>
 pub agentkit_native::NativeEvent::Init::observed_version: core::option::Option<alloc::string::String>
@@ -151,6 +194,8 @@ pub agentkit_native::NativeEvent::Warning
 pub agentkit_native::NativeEvent::Warning::code: alloc::string::String
 pub agentkit_native::NativeEvent::Warning::message: alloc::string::String
 pub enum agentkit_native::NativeProfile
+pub agentkit_native::NativeProfile::Coding
+pub agentkit_native::NativeProfile::Generation
 pub agentkit_native::NativeProfile::OwnedMcpChat
 pub agentkit_native::NativeProfile::PlainChat
 pub enum agentkit_native::NativeTerminalOutcome
@@ -175,6 +220,9 @@ pub agentkit_native::NativeTerminalOutcome::Uncertain::class: agentkit_native::F
 pub agentkit_native::NativeTerminalOutcome::Uncertain::detail: alloc::string::String
 pub agentkit_native::NativeTerminalOutcome::Uncertain::partial_text: core::option::Option<alloc::string::String>
 pub enum agentkit_native::PermissionPromptPolicy
+pub agentkit_native::PermissionPromptPolicy::BrokerHost
+pub agentkit_native::PermissionPromptPolicy::BrokerHost::preapproved_tool_names: alloc::vec::Vec<alloc::string::String>
+pub agentkit_native::PermissionPromptPolicy::BrokerHost::prompt_tool: alloc::string::String
 pub agentkit_native::PermissionPromptPolicy::None
 pub agentkit_native::PermissionPromptPolicy::PreapprovedBroker
 pub agentkit_native::PermissionPromptPolicy::PreapprovedBroker::broker_tool_names: alloc::vec::Vec<alloc::string::String>
@@ -198,6 +246,40 @@ pub agentkit_native::UsageProvenance::VendorReported
 pub enum agentkit_native::VendorToolPhase
 pub agentkit_native::VendorToolPhase::Requested
 pub agentkit_native::VendorToolPhase::Result
+pub struct agentkit_native::AcquireAdmission
+pub agentkit_native::AcquireAdmission::attempt_id: alloc::string::String
+pub agentkit_native::AcquireAdmission::class: agentkit_native::AdmissionClass
+pub agentkit_native::AcquireAdmission::connection: alloc::string::String
+pub agentkit_native::AcquireAdmission::expires_at: i64
+pub agentkit_native::AcquireAdmission::now: i64
+pub agentkit_native::AcquireAdmission::policy: agentkit_native::AdmissionPolicy
+pub agentkit_native::AcquireAdmission::task_id: alloc::string::String
+pub struct agentkit_native::AdmissionLease
+pub agentkit_native::AdmissionLease::acquired_at: i64
+pub agentkit_native::AdmissionLease::attempt_id: alloc::string::String
+pub agentkit_native::AdmissionLease::class: agentkit_native::AdmissionClass
+pub agentkit_native::AdmissionLease::connection: alloc::string::String
+pub agentkit_native::AdmissionLease::expires_at: i64
+pub agentkit_native::AdmissionLease::released_at: core::option::Option<i64>
+pub agentkit_native::AdmissionLease::task_id: alloc::string::String
+pub struct agentkit_native::AdmissionPolicy
+pub agentkit_native::AdmissionPolicy::background_enabled: bool
+pub agentkit_native::AdmissionPolicy::background_runs_per_window: u32
+pub agentkit_native::AdmissionPolicy::rate_limit_pause_ms: i64
+pub agentkit_native::AdmissionPolicy::window_ms: i64
+impl core::default::Default for agentkit_native::AdmissionPolicy
+pub fn agentkit_native::AdmissionPolicy::default() -> Self
+pub struct agentkit_native::AdmissionScope
+pub agentkit_native::AdmissionScope::class: agentkit_native::AdmissionClass
+pub agentkit_native::AdmissionScope::connection: alloc::string::String
+impl agentkit_native::AdmissionScope
+pub fn agentkit_native::AdmissionScope::validate(&self) -> core::result::Result<(), alloc::string::String>
+pub struct agentkit_native::AdmissionSnapshot
+pub agentkit_native::AdmissionSnapshot::background_in_window: u32
+pub agentkit_native::AdmissionSnapshot::live_background: u32
+pub agentkit_native::AdmissionSnapshot::live_interactive: u32
+pub agentkit_native::AdmissionSnapshot::oldest_background_in_window: core::option::Option<i64>
+pub agentkit_native::AdmissionSnapshot::paused_until: core::option::Option<i64>
 pub struct agentkit_native::AnswerSubmission
 pub agentkit_native::AnswerSubmission::answer_id: alloc::string::String
 pub agentkit_native::AnswerSubmission::decision: agentkit_native::Decision
@@ -257,6 +339,11 @@ pub fn agentkit_native::CapabilitySnapshot::supports(&self, &str) -> bool
 pub struct agentkit_native::CapabilityViolation
 pub agentkit_native::CapabilityViolation::code: &'static str
 pub agentkit_native::CapabilityViolation::detail: alloc::string::String
+pub struct agentkit_native::CodingPolicy
+pub agentkit_native::CodingPolicy::deny: alloc::vec::Vec<alloc::string::String>
+pub agentkit_native::CodingPolicy::permission_mode: agentkit_native::CodingPermissionMode
+pub agentkit_native::CodingPolicy::tools: alloc::vec::Vec<alloc::string::String>
+pub agentkit_native::CodingPolicy::workspace: alloc::string::String
 pub struct agentkit_native::CommitContinuation
 pub agentkit_native::CommitContinuation::backend: alloc::string::String
 pub agentkit_native::CommitContinuation::committed_at: i64
@@ -320,6 +407,7 @@ pub struct agentkit_native::McpEndpointSpec
 pub agentkit_native::McpEndpointSpec::auth_token: core::option::Option<alloc::string::String>
 pub agentkit_native::McpEndpointSpec::broker_tool_names: alloc::vec::Vec<alloc::string::String>
 pub agentkit_native::McpEndpointSpec::http_url: core::option::Option<alloc::string::String>
+pub agentkit_native::McpEndpointSpec::permission_prompt_tool: core::option::Option<alloc::string::String>
 pub agentkit_native::McpEndpointSpec::server_name: alloc::string::String
 pub agentkit_native::McpEndpointSpec::stdio_command: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub struct agentkit_native::McpServerStatus
@@ -353,9 +441,11 @@ pub agentkit_native::NativeExecutionTarget::auth_expectation: agentkit_native::A
 pub agentkit_native::NativeExecutionTarget::backend: alloc::string::String
 pub agentkit_native::NativeExecutionTarget::backend_version: core::option::Option<alloc::string::String>
 pub agentkit_native::NativeExecutionTarget::capabilities: agentkit_native::CapabilitySnapshot
+pub agentkit_native::NativeExecutionTarget::coding: core::option::Option<agentkit_native::CodingPolicy>
 pub agentkit_native::NativeExecutionTarget::config_identity: alloc::string::String
 pub agentkit_native::NativeExecutionTarget::content: agentkit_native::ContentPolicy
 pub agentkit_native::NativeExecutionTarget::executable: alloc::string::String
+pub agentkit_native::NativeExecutionTarget::feature_class: core::option::Option<agentkit_native::FeatureClass>
 pub agentkit_native::NativeExecutionTarget::profile: agentkit_native::NativeProfile
 pub agentkit_native::NativeExecutionTarget::requested_effort: core::option::Option<alloc::string::String>
 pub agentkit_native::NativeExecutionTarget::requested_model: core::option::Option<alloc::string::String>
@@ -452,12 +542,15 @@ pub agentkit_native::TransportFault::message: alloc::string::String
 pub struct agentkit_native::TurnInput
 pub agentkit_native::TurnInput::context_blocks: alloc::vec::Vec<agentkit_native::ContextBlock>
 pub agentkit_native::TurnInput::input_id: alloc::string::String
+pub agentkit_native::TurnInput::json_schema: core::option::Option<alloc::string::String>
 pub agentkit_native::TurnInput::max_vendor_turns: core::option::Option<u32>
 pub agentkit_native::TurnInput::resume: agentkit_native::TurnResume
 pub agentkit_native::TurnInput::system_prompt: core::option::Option<alloc::string::String>
 pub agentkit_native::TurnInput::system_prompt_revision: core::option::Option<alloc::string::String>
 pub agentkit_native::TurnInput::text: alloc::string::String
 pub agentkit_native::TurnInput::turn_deadline_ms: i64
+pub const agentkit_native::ADMISSION_CONNECTION_MAX_BYTES: usize
+pub const agentkit_native::ADMISSION_PAYLOAD_KEY: &str
 pub const agentkit_native::BROKER_AUTHORIZE_BUDGET_MS: i64
 pub const agentkit_native::BROKER_PAYLOAD_KEY: &str
 pub const agentkit_native::CONTENT_POLICY_VERSION: u32
@@ -476,6 +569,13 @@ pub fn agentkit_native::AttemptBrokerHandle::spec(&self) -> agentkit_native::Mcp
 pub trait agentkit_native::ExecutableLocator: core::marker::Send + core::marker::Sync
 pub fn agentkit_native::ExecutableLocator::auth_status<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::AuthEvidence, agentkit_native::NativeRefusal>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_native::ExecutableLocator::locate<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::ExecutableEvidence, agentkit_native::NativeRefusal>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait agentkit_native::NativeAdmissionRepository: core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
+pub type agentkit_native::NativeAdmissionRepository::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub fn agentkit_native::NativeAdmissionRepository::acquire_admission<'life0, 'async_trait>(&'life0 self, agentkit_native::AcquireAdmission) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::AdmissionDecision, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_native::NativeAdmissionRepository::admission_snapshot<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, i64, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::AdmissionSnapshot, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_native::NativeAdmissionRepository::extend_admission<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, i64, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<bool, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_native::NativeAdmissionRepository::pause_connection<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 str, i64, &'life2 str, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<i64, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_native::NativeAdmissionRepository::release_admission<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<bool, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub trait agentkit_native::NativeBackend: core::marker::Send + core::marker::Sync
 pub fn agentkit_native::NativeBackend::backend_id(&self) -> &str
 pub fn agentkit_native::NativeBackend::encode_input(&self, &agentkit_native::TurnInput) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::NativeRefusal>
@@ -515,8 +615,11 @@ pub fn agentkit_native::StreamFrameAdapter::terminal_outcome(&self, &agentkit_na
 pub fn agentkit_native::bounded_stderr_tail(&[u8]) -> alloc::string::String
 pub fn agentkit_native::canonical_digest(&serde_json::value::Value) -> alloc::string::String
 pub async fn agentkit_native::collect_frames(&mut dyn agentkit_native::OwnedChildHandle, &mut dyn agentkit_native::StreamFrameAdapter) -> core::result::Result<(alloc::vec::Vec<agentkit_native::NativeEvent>, core::option::Option<agentkit_native::TransportFault>), agentkit_native::NativeError>
+pub fn agentkit_native::decide(&agentkit_native::AdmissionSnapshot, agentkit_native::AdmissionClass, &agentkit_native::AdmissionPolicy, i64) -> agentkit_native::AdmissionVerdict
 pub fn agentkit_native::fingerprint(&serde_json::value::Value) -> alloc::string::String
 pub fn agentkit_native::parse_target(&serde_json::value::Value) -> core::result::Result<agentkit_native::ExecutionTarget, alloc::string::String>
+pub fn agentkit_native::pause_until(core::option::Option<f64>, i64, i64) -> i64
+pub fn agentkit_native::validate_acquire(&agentkit_native::AcquireAdmission) -> core::result::Result<(), agentkit_native::AdmissionRefusal>
 pub fn agentkit_native::validate_execution_target(&agentkit_native::ExecutionTarget) -> core::result::Result<(), alloc::vec::Vec<agentkit_native::CapabilityViolation>>
 pub fn agentkit_native::validate_frozen_semantics(&serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<(), alloc::string::String>
 pub fn agentkit_native::validate_frozen_stanza(&serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<(), alloc::string::String>

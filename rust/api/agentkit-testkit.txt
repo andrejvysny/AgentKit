@@ -37,6 +37,9 @@ pub async fn agentkit_testkit::conformance::mcp_repository::run<T, F, Fut>(F) wh
 pub mod agentkit_testkit::conformance::memory_repository
 pub const agentkit_testkit::conformance::memory_repository::CASES: &[&str]
 pub async fn agentkit_testkit::conformance::memory_repository::run<T, F, Fut>(F) where T: agentkit_memory::ports::MemoryRepository + 'static, F: core::ops::function::Fn() -> Fut, Fut: core::future::future::Future<Output = T>
+pub mod agentkit_testkit::conformance::native_admission
+pub const agentkit_testkit::conformance::native_admission::CASES: &[&str]
+pub async fn agentkit_testkit::conformance::native_admission::run<T, F, Fut>(F) where T: agentkit_native::admission::NativeAdmissionRepository + 'static, F: core::ops::function::Fn() -> Fut, Fut: core::future::future::Future<Output = T>
 pub mod agentkit_testkit::conformance::native_backend
 pub struct agentkit_testkit::conformance::native_backend::ConformanceCase
 pub agentkit_testkit::conformance::native_backend::ConformanceCase::id: &'static str
@@ -370,6 +373,16 @@ pub fn agentkit_testkit::HashEmbedder::embed_query<'life0, 'life1, 'async_trait>
 pub fn agentkit_testkit::HashEmbedder::spec(&self) -> &agentkit_memory::retrieval::ModelSpec
 impl core::default::Default for agentkit_testkit::HashEmbedder
 pub fn agentkit_testkit::HashEmbedder::default() -> Self
+pub struct agentkit_testkit::InMemoryAdmissionRepository
+impl agentkit_testkit::InMemoryAdmissionRepository
+pub fn agentkit_testkit::InMemoryAdmissionRepository::new() -> Self
+impl agentkit_native::admission::NativeAdmissionRepository for agentkit_testkit::InMemoryAdmissionRepository
+pub type agentkit_testkit::InMemoryAdmissionRepository::Error = agentkit_testkit::InMemoryRepositoryError
+pub fn agentkit_testkit::InMemoryAdmissionRepository::acquire_admission<'life0, 'async_trait>(&'life0 self, agentkit_native::admission::AcquireAdmission) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::admission::AdmissionDecision, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_testkit::InMemoryAdmissionRepository::admission_snapshot<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, i64, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::admission::AdmissionSnapshot, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_testkit::InMemoryAdmissionRepository::extend_admission<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, i64, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<bool, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_testkit::InMemoryAdmissionRepository::pause_connection<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 str, i64, &'life2 str, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<i64, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_testkit::InMemoryAdmissionRepository::release_admission<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<bool, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub struct agentkit_testkit::InMemoryMcpConfigFixture
 impl agentkit_testkit::InMemoryMcpConfigFixture
 pub fn agentkit_testkit::InMemoryMcpConfigFixture::new() -> Self

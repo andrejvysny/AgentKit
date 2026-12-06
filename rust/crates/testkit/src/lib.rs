@@ -24,6 +24,7 @@
 //! [`FakeSandboxBackend`] is its scriptable `SandboxBackend` with scripted
 //! faults; the backend suite runs on it.
 
+mod admission_memory;
 pub mod cache_provider;
 pub mod conformance;
 pub mod context_fixtures;
@@ -39,6 +40,7 @@ pub mod scripted;
 mod session_memory;
 mod workspace_memory;
 
+pub use admission_memory::InMemoryAdmissionRepository;
 pub use mcp_memory::{
     InMemoryMcpConfigFixture, InMemoryMcpConfigRepository, InMemoryMcpConfigRepositoryError,
 };

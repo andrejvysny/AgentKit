@@ -42,6 +42,24 @@ use tokio::process::Command;
 /// (AGENTKIT-116 qualification-honesty lane).
 pub const QUALIFIED_FLOOR: (u32, u32, u32) = (2, 1, 259);
 
+/// Floor for the `generation` capability (ADR 0043): the first version on
+/// which `--no-session-persistence` and `--json-schema` were observed in
+/// `claude --help` (2.1.335). Observation only, never qualification.
+/// `json-schema-output` has its own floor, [`JSON_SCHEMA_FLOOR`].
+pub const GENERATION_FLOOR: (u32, u32, u32) = (2, 1, 335);
+
+/// Floor for `json-schema-output` (ADR 0043 spike Q-08): on 2.1.336,
+/// `--json-schema` with `--tools ""` and `--max-turns 1` returned the object
+/// as the result text (and `structured_output`) through the CLI's own
+/// `StructuredOutput` tool. Capture: `tests/fixtures/live-2.1.336`.
+pub const JSON_SCHEMA_FLOOR: (u32, u32, u32) = (2, 1, 336);
+
+/// Floor for the `coding` capability (ADR 0043 spike Q-10, AGENTKIT-199):
+/// permission modes with `--permission-prompts host` and a broker prompt
+/// tool were observed on 2.1.336. Never `Supported` without a recorded
+/// live qualification.
+pub const CODING_FLOOR: (u32, u32, u32) = (2, 1, 336);
+
 /// Honest qualification ledger (review §3: minimum feature compatibility is
 /// not tested readiness). A capability flag reaches
 /// [`agentkit_native::CapabilityState::Supported`] only once a live
@@ -887,6 +905,60 @@ impl ClaudeSupportMatrix {
                         },
                     );
                 }
+                flags.insert(
+                    "generation".to_owned(),
+                    if version_at_least(triple, GENERATION_FLOOR) {
+                        CapabilityState::Capable {
+                            reason: format!(
+                                "generation floor {}.{}.{} met; flags observed in --help, no recorded live qualification",
+                                GENERATION_FLOOR.0, GENERATION_FLOOR.1, GENERATION_FLOOR.2
+                            ),
+                        }
+                    } else {
+                        CapabilityState::Unsupported {
+                            reason: format!(
+                                "version below generation floor {}.{}.{}",
+                                GENERATION_FLOOR.0, GENERATION_FLOOR.1, GENERATION_FLOOR.2
+                            ),
+                        }
+                    },
+                );
+                flags.insert(
+                    "json-schema-output".to_owned(),
+                    if version_at_least(triple, JSON_SCHEMA_FLOOR) {
+                        CapabilityState::Capable {
+                            reason: format!(
+                                "json-schema floor {}.{}.{} met; observed in spike Q-08, no recorded live qualification",
+                                JSON_SCHEMA_FLOOR.0, JSON_SCHEMA_FLOOR.1, JSON_SCHEMA_FLOOR.2
+                            ),
+                        }
+                    } else {
+                        CapabilityState::Unsupported {
+                            reason: format!(
+                                "version below json-schema floor {}.{}.{}",
+                                JSON_SCHEMA_FLOOR.0, JSON_SCHEMA_FLOOR.1, JSON_SCHEMA_FLOOR.2
+                            ),
+                        }
+                    },
+                );
+                flags.insert(
+                    "coding".to_owned(),
+                    if version_at_least(triple, CODING_FLOOR) {
+                        CapabilityState::Capable {
+                            reason: format!(
+                                "coding floor {}.{}.{} met; observed in spike Q-10, no recorded live qualification",
+                                CODING_FLOOR.0, CODING_FLOOR.1, CODING_FLOOR.2
+                            ),
+                        }
+                    } else {
+                        CapabilityState::Unsupported {
+                            reason: format!(
+                                "version below coding floor {}.{}.{}",
+                                CODING_FLOOR.0, CODING_FLOOR.1, CODING_FLOOR.2
+                            ),
+                        }
+                    },
+                );
             }
             Some(_) => {
                 for flag in agentkit_native::well_known_flags() {
@@ -1588,6 +1660,48 @@ mod tests {
     ];
 
     #[test]
+    fn generation_flags_follow_their_own_floor() {
+        let below = ClaudeSupportMatrix::snapshot(Some("2.1.334"));
+        assert!(
+            matches!(below.state("generation"), CapabilityState::Unsupported { reason } if reason.contains("2.1.335")),
+            "generation must be unsupported below its floor"
+        );
+        let at = ClaudeSupportMatrix::snapshot(Some("2.1.335"));
+        assert!(at.state("generation").is_capable());
+        assert!(!at.state("generation").is_supported());
+        // Structured output has its own, later floor (spike Q-08).
+        for version in ["2.1.100", "2.1.335"] {
+            let snap = ClaudeSupportMatrix::snapshot(Some(version));
+            assert!(
+                matches!(
+                    snap.state("json-schema-output"),
+                    CapabilityState::Unsupported { .. }
+                ),
+                "{version}"
+            );
+        }
+        let at = ClaudeSupportMatrix::snapshot(Some("2.1.336"));
+        assert!(at.state("json-schema-output").is_capable());
+        assert!(!at.state("json-schema-output").is_supported());
+        let unknown = ClaudeSupportMatrix::snapshot(None);
+        assert_eq!(unknown.state("generation"), CapabilityState::Unknown);
+    }
+
+    #[test]
+    fn coding_follows_its_floor_and_is_never_supported() {
+        let below = ClaudeSupportMatrix::snapshot(Some("2.1.335"));
+        assert!(
+            matches!(below.state("coding"), CapabilityState::Unsupported { reason } if reason.contains("2.1.336")),
+            "coding must be unsupported below its floor"
+        );
+        let at = ClaudeSupportMatrix::snapshot(Some("2.1.336"));
+        assert!(at.state("coding").is_capable());
+        assert!(!at.state("coding").is_supported());
+        let unknown = ClaudeSupportMatrix::snapshot(None);
+        assert_eq!(unknown.state("coding"), CapabilityState::Unknown);
+    }
+
+    #[test]
     fn matrix_compatible_version_admits_required_flags() {
         let snap = ClaudeSupportMatrix::snapshot(Some("2.1.310"));
         assert_eq!(snap.backend, "claude-code");
@@ -1815,6 +1929,8 @@ mod tests {
             config_identity: "sha256:test".to_owned(),
             system_prompt_revision: None,
             content: ContentPolicy::default(),
+            feature_class: None,
+            coding: None,
         })
     }
 

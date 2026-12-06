@@ -138,6 +138,7 @@ fn probe_input() -> TurnInput {
         system_prompt: None,
         max_vendor_turns: None,
         turn_deadline_ms: 60_000,
+        json_schema: None,
     }
 }
 

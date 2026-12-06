@@ -71,8 +71,10 @@ pub struct ModelLoopTarget {
     pub reasoning_effort: Option<String>,
 }
 
-/// The two delivery profiles of this scope (AGENTKIT-107 §1). Bare mode is
+/// Native delivery profiles (AGENTKIT-107 §1, ADR 0043). Bare mode is
 /// deliberately unrepresentable: it cannot serve the subscription-auth path.
+/// Variants are additive: existing wire names never change, and the target
+/// schema version is not bumped for a new variant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NativeProfile {
@@ -80,6 +82,44 @@ pub enum NativeProfile {
     PlainChat,
     /// Conversation plus an explicit catalog of AgentKit-owned MCP tools.
     OwnedMcpChat,
+    /// One-shot, tool-free text or JSON generation (ADR 0043): no built-in
+    /// tools, no MCP, no saved vendor session, one vendor turn. Never
+    /// resumed or forked.
+    Generation,
+    /// Coding in a granted workspace (ADR 0043): qualified built-in tools,
+    /// every permission decision routed to the broker's permission host.
+    /// Requires [`NativeExecutionTarget::coding`].
+    Coding,
+}
+
+/// How a Coding turn asks for permission (ADR 0043, spec §8.1). Never maps
+/// to `bypassPermissions`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CodingPermissionMode {
+    /// Every edit and command goes to the host.
+    Ask,
+    /// Edits are accepted; every shell command goes to the host.
+    AutoEdit,
+    /// Only the frozen tool list runs; anything else is denied unprompted.
+    FullAuto,
+    /// Read-only planning; leaving plan needs explicit acknowledgement.
+    Plan,
+}
+
+/// Policy frozen on a Coding target (ADR 0043). Part of the target digest,
+/// so a changed grant or mode is a different target.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodingPolicy {
+    /// Absolute path of the granted workspace; the CLI runs there.
+    pub workspace: String,
+    pub permission_mode: CodingPermissionMode,
+    /// Built-in tools the CLI may load, e.g. `Read`, `Edit`, `Bash`.
+    pub tools: Vec<String>,
+    /// Extra pinned deny rules (`permissions.deny` syntax).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny: Vec<String>,
 }
 
 /// Frozen authentication expectation. Credentials stay CLI-owned; this is an
@@ -135,6 +175,44 @@ pub struct NativeExecutionTarget {
     pub system_prompt_revision: Option<String>,
     /// Content admission policy for this target.
     pub content: ContentPolicy,
+    /// Product feature class this turn serves, recorded for audit
+    /// (ADR 0043 decision 7). Release policy for a class lives in the
+    /// consumer. Absent on targets admitted before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature_class: Option<FeatureClass>,
+    /// Coding policy; present exactly when `profile` is `Coding`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coding: Option<CodingPolicy>,
+}
+
+/// Product feature class of a native turn (ADR 0043 decision 7). Variants
+/// are additive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FeatureClass {
+    /// General conversation.
+    Chat,
+    /// Coding in a granted workspace.
+    Coding,
+    /// A bounded autonomous task.
+    BoundedAgent,
+    /// One-shot text or structured generation.
+    Generation,
+}
+
+impl FeatureClass {
+    /// Whether this class may run on `profile`. `Generation` and the
+    /// `Generation` profile imply each other; `Coding` needs a profile with
+    /// built-in tools, which only the `Coding` profile offers.
+    pub fn fits(self, profile: NativeProfile) -> bool {
+        match (self, profile) {
+            (FeatureClass::Generation, NativeProfile::Generation) => true,
+            (_, NativeProfile::Generation) | (FeatureClass::Generation, _) => false,
+            (FeatureClass::Coding | FeatureClass::BoundedAgent, NativeProfile::Coding) => true,
+            (_, NativeProfile::Coding) | (FeatureClass::Coding, _) => false,
+            (FeatureClass::Chat | FeatureClass::BoundedAgent, _) => true,
+        }
+    }
 }
 
 impl NativeExecutionTarget {
@@ -203,6 +281,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn feature_class_must_fit_the_profile() {
+        let mut target = native_target(NativeProfile::PlainChat);
+        assert_eq!(target.feature_class, None);
+        let wire = serde_json::to_value(&target).unwrap();
+        assert!(wire.get("featureClass").is_none(), "absent stays absent");
+        for (class, profile, ok) in [
+            (FeatureClass::Chat, NativeProfile::PlainChat, true),
+            (
+                FeatureClass::BoundedAgent,
+                NativeProfile::OwnedMcpChat,
+                true,
+            ),
+            (FeatureClass::Generation, NativeProfile::Generation, true),
+            (FeatureClass::Generation, NativeProfile::PlainChat, false),
+            (FeatureClass::Chat, NativeProfile::Generation, false),
+            (FeatureClass::Coding, NativeProfile::PlainChat, false),
+            (FeatureClass::Coding, NativeProfile::Coding, true),
+            (FeatureClass::Chat, NativeProfile::Coding, false),
+        ] {
+            assert_eq!(class.fits(profile), ok, "{class:?} on {profile:?}");
+            target.profile = profile;
+            target.feature_class = Some(class);
+            let refused = validate_execution_target(&ExecutionTarget::Native(target.clone()))
+                .err()
+                .is_some_and(|v| v.iter().any(|v| v.code == "feature_class_profile_mismatch"));
+            assert_eq!(refused, !ok, "{class:?} on {profile:?}");
+        }
+        target.feature_class = Some(FeatureClass::BoundedAgent);
+        let wire = serde_json::to_value(&target).unwrap();
+        assert_eq!(wire["featureClass"], "boundedAgent");
+    }
+
     fn native_target(profile: NativeProfile) -> NativeExecutionTarget {
         NativeExecutionTarget {
             schema_version: EXECUTION_TARGET_SCHEMA_VERSION,
@@ -217,6 +328,8 @@ mod tests {
             config_identity: "cfg-test".into(),
             system_prompt_revision: Some("onemind-general-v1".into()),
             content: ContentPolicy::default(),
+            feature_class: None,
+            coding: None,
         }
     }
 
@@ -229,6 +342,23 @@ mod tests {
             value["native"]["schemaVersion"],
             EXECUTION_TARGET_SCHEMA_VERSION
         );
+        let back: ExecutionTarget = serde_json::from_value(value).unwrap();
+        assert_eq!(back, target);
+    }
+
+    #[test]
+    fn profile_wire_names_are_stable_and_generation_is_additive() {
+        for (profile, wire) in [
+            (NativeProfile::PlainChat, "plainChat"),
+            (NativeProfile::OwnedMcpChat, "ownedMcpChat"),
+            (NativeProfile::Generation, "generation"),
+        ] {
+            assert_eq!(serde_json::to_value(profile).unwrap(), json!(wire));
+        }
+        // A persisted Chat target keeps the same schema version.
+        let target = ExecutionTarget::Native(native_target(NativeProfile::Generation));
+        let value = serde_json::to_value(&target).unwrap();
+        assert_eq!(value["native"]["schemaVersion"], 1);
         let back: ExecutionTarget = serde_json::from_value(value).unwrap();
         assert_eq!(back, target);
     }

@@ -2,6 +2,11 @@ pub mod agentkit_native_broker
 pub use agentkit_native_broker::BROKER_AUTHORIZE_BUDGET_MS
 pub use agentkit_native_broker::BrokerLimits
 pub use agentkit_native_broker::BrokerToolDefinition
+pub enum agentkit_native_broker::PermissionDecision
+pub agentkit_native_broker::PermissionDecision::Allow
+pub agentkit_native_broker::PermissionDecision::Allow::answers: core::option::Option<serde_json::value::Value>
+pub agentkit_native_broker::PermissionDecision::Deny
+pub agentkit_native_broker::PermissionDecision::Deny::message: alloc::string::String
 pub struct agentkit_native_broker::AttemptBroker
 impl agentkit_native_broker::AttemptBroker
 pub fn agentkit_native_broker::AttemptBroker::backend(&self) -> &alloc::rcs::arc::Arc<agentkit_native_broker::BrokerBackend>
@@ -11,6 +16,7 @@ pub fn agentkit_native_broker::AttemptBroker::server_call_deadline(&self) -> cor
 pub async fn agentkit_native_broker::AttemptBroker::shutdown(&self)
 pub fn agentkit_native_broker::AttemptBroker::spec(&self) -> agentkit_native::ports::McpEndpointSpec
 pub async fn agentkit_native_broker::AttemptBroker::start(&str, &str, &str, alloc::vec::Vec<agentkit_native::broker::BrokerToolDefinition>, agentkit_native::broker::BrokerLimits, alloc::rcs::arc::Arc<dyn agentkit_native_broker::BrokerAuthority>) -> core::result::Result<alloc::rcs::arc::Arc<Self>, alloc::string::String>
+pub async fn agentkit_native_broker::AttemptBroker::start_with_options(&str, &str, &str, alloc::vec::Vec<agentkit_native::broker::BrokerToolDefinition>, agentkit_native::broker::BrokerLimits, alloc::rcs::arc::Arc<dyn agentkit_native_broker::BrokerAuthority>, agentkit_native_broker::BrokerOptions) -> core::result::Result<alloc::rcs::arc::Arc<Self>, alloc::string::String>
 impl agentkit_native::broker::AttemptBrokerHandle for agentkit_native_broker::AttemptBroker
 pub fn agentkit_native_broker::AttemptBroker::live_calls(&self) -> usize
 pub fn agentkit_native_broker::AttemptBroker::parked_ms(&self) -> u64
@@ -25,6 +31,7 @@ pub fn agentkit_native_broker::BrokerBackend::cli_tool_names(&self) -> alloc::ve
 pub fn agentkit_native_broker::BrokerBackend::has_writes(&self) -> bool
 pub fn agentkit_native_broker::BrokerBackend::live_calls(&self) -> usize
 pub fn agentkit_native_broker::BrokerBackend::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str, alloc::vec::Vec<agentkit_native::broker::BrokerToolDefinition>, agentkit_native::broker::BrokerLimits, alloc::rcs::arc::Arc<dyn agentkit_native_broker::BrokerAuthority>, tokio_util::sync::cancellation_token::CancellationToken) -> core::result::Result<alloc::rcs::arc::Arc<Self>, agentkit_native_broker::BrokerDenial>
+pub fn agentkit_native_broker::BrokerBackend::new_with_options(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str, alloc::vec::Vec<agentkit_native::broker::BrokerToolDefinition>, agentkit_native::broker::BrokerLimits, alloc::rcs::arc::Arc<dyn agentkit_native_broker::BrokerAuthority>, tokio_util::sync::cancellation_token::CancellationToken, agentkit_native_broker::BrokerOptions) -> core::result::Result<alloc::rcs::arc::Arc<Self>, agentkit_native_broker::BrokerDenial>
 pub fn agentkit_native_broker::BrokerBackend::parked_ms(&self) -> u64
 pub fn agentkit_native_broker::BrokerBackend::revoke(&self)
 impl agentkit_mcp::backend::Backend for agentkit_native_broker::BrokerBackend
@@ -46,10 +53,19 @@ pub agentkit_native_broker::BrokerInvocation::request_id: core::option::Option<a
 pub agentkit_native_broker::BrokerInvocation::server_name: alloc::string::String
 pub agentkit_native_broker::BrokerInvocation::task_id: alloc::string::String
 pub agentkit_native_broker::BrokerInvocation::tool_name: alloc::string::String
+pub struct agentkit_native_broker::BrokerOptions
+pub agentkit_native_broker::BrokerOptions::permission_prompt: bool
+pub struct agentkit_native_broker::PermissionRequest
+pub agentkit_native_broker::PermissionRequest::approval_id: alloc::string::String
+pub agentkit_native_broker::PermissionRequest::input: serde_json::value::Value
+pub agentkit_native_broker::PermissionRequest::tool_name: alloc::string::String
+pub agentkit_native_broker::PermissionRequest::tool_use_id: alloc::string::String
 pub const agentkit_native_broker::BROKER_SERVER_DEADLINE_OVERHEAD_MS: i64
+pub const agentkit_native_broker::PERMISSION_PROMPT_TOOL: &str
 pub trait agentkit_native_broker::BrokerAuthority: core::marker::Send + core::marker::Sync + 'static
 pub fn agentkit_native_broker::BrokerAuthority::attempt_generation(&self) -> core::option::Option<u64>
 pub fn agentkit_native_broker::BrokerAuthority::authorize<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_native_broker::BrokerInvocation, &'life2 serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_native_broker::BrokerDenial>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_native_broker::BrokerAuthority::decide_permission<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_native_broker::BrokerInvocation, &'life2 agentkit_native_broker::PermissionRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native_broker::PermissionDecision, agentkit_native_broker::BrokerDenial>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_native_broker::BrokerAuthority::execute<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_native_broker::BrokerInvocation, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native_broker::BrokerExecuted, agentkit_native_broker::BrokerDenial>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_native_broker::BrokerAuthority::record(&self, &agentkit_native_broker::BrokerInvocation, &serde_json::value::Value)
 pub fn agentkit_native_broker::BrokerAuthority::record_lifecycle<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_native_broker::BrokerInvocation, &'life2 str, &'life3 serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_native_broker::BrokerDenial>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait

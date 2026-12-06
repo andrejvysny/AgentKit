@@ -26,6 +26,12 @@ pub enum PermissionPromptPolicy {
     /// without prompting; everything else is denied. Host-side governance
     /// still gates every actual operation.
     PreapprovedBroker { broker_tool_names: Vec<String> },
+    /// Coding (ADR 0043): prompts go to the broker's permission prompt
+    /// tool; `preapproved_tool_names` run without a prompt.
+    BrokerHost {
+        preapproved_tool_names: Vec<String>,
+        prompt_tool: String,
+    },
 }
 
 /// Endpoint of the per-attempt scoped MCP bridge staged by the host
@@ -48,6 +54,11 @@ pub struct McpEndpointSpec {
     /// per-run MCP config; it never enters argv, logs or evidence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_token: Option<String>,
+    /// CLI-visible name of the broker's permission prompt tool
+    /// (`mcp__<server>__permission_prompt`) when the broker hosts
+    /// permission prompts (ADR 0043). Never part of `broker_tool_names`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_prompt_tool: Option<String>,
 }
 
 /// A frozen launch plan produced by the driver for one attempt. Prompts are
@@ -123,6 +134,11 @@ pub struct TurnInput {
     pub max_vendor_turns: Option<u32>,
     /// Overall wall-clock budget for the vendor turn.
     pub turn_deadline_ms: i64,
+    /// JSON Schema (a JSON object, as text) the final answer must satisfy.
+    /// Only the `Generation` profile accepts it; the consumer still
+    /// validates the output before accepting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub json_schema: Option<String>,
 }
 
 /// A provenance-labelled context block admitted with the turn.

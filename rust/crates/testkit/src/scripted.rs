@@ -84,6 +84,8 @@ pub fn plain_chat_target(config_identity: &str) -> NativeExecutionTarget {
         config_identity: config_identity.into(),
         system_prompt_revision: None,
         content: agentkit_native::ContentPolicy::default(),
+        feature_class: None,
+        coding: None,
     }
 }
 
@@ -104,6 +106,7 @@ pub fn scripted_turn_input() -> TurnInput {
         system_prompt: Some("You are a helpful assistant.".into()),
         max_vendor_turns: Some(1),
         turn_deadline_ms: 30_000,
+        json_schema: None,
     }
 }
 
@@ -243,6 +246,7 @@ impl StreamFrameAdapter for ScriptedAdapter {
                     observed_version: Some(SCRIPTED_VERSION.into()),
                     capabilities: vec![],
                     mcp_servers: vec![],
+                    observed_auth: None,
                 }])
             }
             "delta" => {

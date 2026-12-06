@@ -13,6 +13,10 @@ use agentkit_workspaces::{
 };
 use std::path::{Path, PathBuf};
 
+/// The version-25 admission ledger, dropped to rebuild an older file.
+const ADMISSION_DROP: &str =
+    "DROP TABLE native_connection_pauses; DROP TABLE native_admission_leases;";
+
 const SANDBOX_TABLES: [&str; 6] = [
     "sandbox_network_request",
     "sandbox_network_grant",
@@ -178,6 +182,7 @@ async fn a_version_22_database_gains_the_sandbox_tables_on_open() {
     drop(store);
     {
         let raw = rusqlite::Connection::open(&path).expect("raw connection");
+        raw.execute_batch(ADMISSION_DROP).expect("drop v25 tables");
         for table in SANDBOX_TABLES {
             raw.execute_batch(&format!("DROP TABLE {table};"))
                 .expect("drop");
@@ -205,6 +210,7 @@ async fn a_version_23_database_gains_the_previous_image_column_on_open() {
     drop(store);
     {
         let raw = rusqlite::Connection::open(&path).expect("raw connection");
+        raw.execute_batch(ADMISSION_DROP).expect("drop v25 tables");
         raw.execute_batch("ALTER TABLE sandbox_workspace DROP COLUMN previous_image_digest;")
             .expect("drop column");
         raw.pragma_update(None, "user_version", 23)

@@ -20,6 +20,7 @@
 //! * Terminal outcome, process exit and pipe EOF are three distinct signals
 //!   ([`NativeTerminalOutcome`] vs [`ProcessExit`] vs EOF on the line stream).
 
+mod admission;
 mod broker;
 mod canonical;
 mod capability;
@@ -31,6 +32,12 @@ mod ports;
 mod repository;
 mod target;
 
+pub use admission::{
+    ADMISSION_CONNECTION_MAX_BYTES, ADMISSION_PAYLOAD_KEY, AcquireAdmission, AdmissionClass,
+    AdmissionDecision, AdmissionDeferral, AdmissionLease, AdmissionPolicy, AdmissionRefusal,
+    AdmissionScope, AdmissionSnapshot, AdmissionVerdict, NativeAdmissionRepository, decide,
+    pause_until, validate_acquire,
+};
 pub use broker::{
     AttemptBrokerHandle, BROKER_AUTHORIZE_BUDGET_MS, BrokerLimits, BrokerToolDefinition,
 };
@@ -67,7 +74,7 @@ pub use repository::{
     NativeSessionBinding,
 };
 pub use target::{
-    AuthExpectation, CONTENT_POLICY_VERSION, CONTENT_SCHEMA_VERSION, ContentPolicy,
-    EXECUTION_TARGET_SCHEMA_VERSION, ExecutionTarget, ModelLoopTarget, NativeExecutionTarget,
-    NativeProfile,
+    AuthExpectation, CONTENT_POLICY_VERSION, CONTENT_SCHEMA_VERSION, CodingPermissionMode,
+    CodingPolicy, ContentPolicy, EXECUTION_TARGET_SCHEMA_VERSION, ExecutionTarget, FeatureClass,
+    ModelLoopTarget, NativeExecutionTarget, NativeProfile,
 };

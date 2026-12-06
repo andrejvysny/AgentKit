@@ -27,6 +27,7 @@ pub use agentkit_rust::native_chat::EXECUTION_TARGET_SCHEMA_VERSION
 pub use agentkit_rust::native_chat::ExecutableEvidence
 pub use agentkit_rust::native_chat::ExecutableLocator
 pub use agentkit_rust::native_chat::FailureClass
+pub use agentkit_rust::native_chat::FeatureClass
 pub use agentkit_rust::native_chat::FinishDisposition
 pub use agentkit_rust::native_chat::FrameLine
 pub use agentkit_rust::native_chat::InterruptPolicy

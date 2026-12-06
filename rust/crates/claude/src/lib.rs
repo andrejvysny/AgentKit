@@ -27,7 +27,9 @@ pub mod transport;
 pub use backend::ClaudeCodeBackend;
 pub use discovery::{ClaudeLocator, ClaudeSupportMatrix, QualificationEvidence, recheck_replaced};
 pub use launch::{
-    ChatLaunchProfiles, PRIVATE_RUN_DIR_PREFIX, build_launch_plan, write_per_run_files,
+    CLAUDE_MD_MAX_BYTES, CODING_MAX_TURNS, ChatLaunchProfiles, PRIVATE_RUN_DIR_PREFIX,
+    build_launch_plan, coding_settings_json, read_workspace_claude_md, write_per_run_files,
+    write_per_run_files_with_settings,
 };
 pub use protocol::{
     ClaudeStreamAdapter, QUALIFIED_MIN_VERSION, claude_input_frame, claude_terminal_outcome,
