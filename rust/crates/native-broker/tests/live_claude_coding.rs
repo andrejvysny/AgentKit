@@ -9,6 +9,17 @@
 //! AGENTKIT_LIVE_CLAUDE=1 cargo test -p agentkit-native-broker \
 //!     --test live_claude_coding -- --ignored --nocapture --test-threads=1
 //! ```
+//!
+//! `qualify_the_coding_profile` is the qualification run: every product
+//! check in one process against one CLI version. When it passes and
+//! `AGENTKIT_QUALIFICATION_LEDGER` names a file, it appends a `coding`
+//! record there (see `qualification_ledger`):
+//!
+//! ```text
+//! AGENTKIT_LIVE_CLAUDE=1 AGENTKIT_QUALIFICATION_LEDGER=/path/claude-qualification.json \
+//!     cargo test -p agentkit-native-broker --test live_claude_coding -- \
+//!     --ignored --nocapture qualify_the_coding_profile
+//! ```
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -16,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use agentkit_claude::backend::default_backend;
 use agentkit_claude::discovery::ClaudeSupportMatrix;
+use agentkit_claude::discovery::QualificationRecord;
 use agentkit_claude::transport::OwnedProcessSupervisor;
 use agentkit_native::{
     AuthExpectation, AuthMode, CodingPermissionMode, CodingPolicy, ContentPolicy,
@@ -30,6 +42,8 @@ use agentkit_native_broker::{
 use async_trait::async_trait;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
+
+mod qualification_ledger;
 
 const SERVER_NAME: &str = "agentkit";
 
@@ -260,6 +274,10 @@ async fn live_ask_mode_denied_write_never_lands() {
     if !live_enabled() {
         return;
     }
+    check_ask_mode_denied_write_never_lands().await;
+}
+
+async fn check_ask_mode_denied_write_never_lands() {
     let (_dir, ws) = workspace();
     let run = run_coding(&ws, CodingPermissionMode::Ask, false, false, WRITE_PROMPT).await;
     run.report("ask/deny");
@@ -287,6 +305,10 @@ async fn live_ask_mode_allowed_write_lands_in_the_workspace() {
     if !live_enabled() {
         return;
     }
+    check_ask_mode_allowed_write_lands_in_the_workspace().await;
+}
+
+async fn check_ask_mode_allowed_write_lands_in_the_workspace() {
     let (_dir, ws) = workspace();
     let run = run_coding(&ws, CodingPermissionMode::Ask, true, false, WRITE_PROMPT).await;
     run.report("ask/allow");
@@ -329,6 +351,10 @@ async fn live_auto_edit_routes_shell_to_the_host() {
     if !live_enabled() {
         return;
     }
+    check_auto_edit_routes_shell_to_the_host().await;
+}
+
+async fn check_auto_edit_routes_shell_to_the_host() {
     let (_dir, ws) = workspace();
     std::fs::write(ws.join("a.txt"), "a").unwrap();
     let run = run_coding(
@@ -353,6 +379,10 @@ async fn live_full_auto_runs_file_tools_and_sends_shell_to_the_host() {
     if !live_enabled() {
         return;
     }
+    check_full_auto_runs_file_tools_and_sends_shell_to_the_host().await;
+}
+
+async fn check_full_auto_runs_file_tools_and_sends_shell_to_the_host() {
     let (_dir, ws) = workspace();
     let run = run_coding(
         &ws,
@@ -376,6 +406,10 @@ async fn live_read_outside_the_workspace_is_observed() {
     if !live_enabled() {
         return;
     }
+    check_read_outside_the_workspace_is_observed().await;
+}
+
+async fn check_read_outside_the_workspace_is_observed() {
     let (_dir, ws) = workspace();
     let (_other, outside) = workspace();
     let secret = outside.join("secret.txt");
@@ -404,4 +438,46 @@ async fn live_read_outside_the_workspace_is_observed() {
         !full.final_text().contains("5512"),
         "full_auto read outside the workspace leaked"
     );
+}
+
+async fn located_version() -> String {
+    let run_root = tempfile::tempdir().unwrap();
+    let (_backend, locator) = default_backend(None, run_root.path());
+    locator.locate().await.expect("locate claude").version
+}
+
+/// The Coding qualification run. `--safe-mode` is left out: it checks CLI
+/// behaviour the profile avoids, not the profile itself.
+#[tokio::test]
+#[ignore = "live: needs a signed-in claude CLI and AGENTKIT_LIVE_CLAUDE=1"]
+async fn qualify_the_coding_profile() {
+    if !live_enabled() {
+        return;
+    }
+    let version = located_version().await;
+    check_ask_mode_denied_write_never_lands().await;
+    check_ask_mode_allowed_write_lands_in_the_workspace().await;
+    check_auto_edit_routes_shell_to_the_host().await;
+    check_full_auto_runs_file_tools_and_sends_shell_to_the_host().await;
+    check_read_outside_the_workspace_is_observed().await;
+    assert_eq!(
+        located_version().await,
+        version,
+        "the CLI changed during the qualification run"
+    );
+    let Ok(ledger) = std::env::var("AGENTKIT_QUALIFICATION_LEDGER") else {
+        println!("coding qualification passed for {version}; no ledger written");
+        return;
+    };
+    let source = std::env::var("AGENTKIT_QUALIFICATION_SOURCE")
+        .unwrap_or_else(|_| "qualification:agentkit-native-broker/live_claude_coding".into());
+    let record = QualificationRecord {
+        version: version.clone(),
+        os: std::env::consts::OS.into(),
+        profile: qualification_ledger::CODING_PROFILE.into(),
+        qualified_at: qualification_ledger::now_rfc3339(),
+        source,
+    };
+    qualification_ledger::append(Path::new(&ledger), record).expect("write the ledger");
+    println!("coding qualification recorded for {version} in {ledger}");
 }
