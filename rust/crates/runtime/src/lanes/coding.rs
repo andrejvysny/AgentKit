@@ -156,12 +156,19 @@ impl CodingLane {
         })
         .await
         .map_err(coding)?;
-        let guard = Arc::new(CodingPermissionGuard::new(CodingPermissionGuardOptions {
+        let guard = CodingPermissionGuard::new(CodingPermissionGuardOptions {
             mode: input.configured_mode,
             role: input.role,
             authority: Some(Arc::clone(&self.authority)),
             plan_tool_names: Some(input.plan_tool_names),
-        }));
+        })
+        .with_environment(input.environment.clone()); // what commands spawn with
+        // ADR 0044: the root switches on the shell analyzer, whose proofs lean
+        // on Seatbelt confining reads; without the sandbox it stays off.
+        let guard = Arc::new(match input.sandbox {
+            SandboxMode::Required => guard.with_workspace_root(&input.workspace_root),
+            SandboxMode::Off => guard,
+        });
         let lane_root = canonical_lane_root(std::path::Path::new(&input.workspace_root));
         let standing = StandingApprovalWorkspace {
             root: input.workspace_root,
@@ -688,6 +695,7 @@ fn coding(error: CodingError) -> RuntimeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod sandbox;
 
     fn register_error(text: &str) -> String {
         let error = parse_coding_options(text).unwrap_err();

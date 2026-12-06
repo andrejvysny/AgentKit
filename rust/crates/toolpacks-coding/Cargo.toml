@@ -18,6 +18,7 @@ agentkit-core = { workspace = true }
 agentkit-governance = { workspace = true }
 agentkit-sys = { workspace = true }
 async-trait.workspace = true
+brush-parser = { workspace = true }
 futures.workspace = true
 libc.workspace = true
 regex.workspace = true

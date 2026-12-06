@@ -11,6 +11,8 @@
 //! TypeScript; final refusals (role ceiling, plan-mode blocks) carry no
 //! approval and cannot be answered open.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -26,7 +28,9 @@ use agentkit_core::permission::{
 };
 
 use crate::command_policy::{CommandClass, classify_shell_command, shell_args_of};
+use crate::exec_tools::{process_env, sanitized_env};
 use crate::plan_tool::SUBMIT_PLAN_TOOL_NAME;
+use crate::shell_analysis::{AnalysisContext, ShellVerdict, analyze};
 use crate::types::{CodingMode, CodingPermissionAuthority, CodingRole, PermissionContext};
 
 /// The namespace the coding contributor registers under.
@@ -61,6 +65,10 @@ pub struct CodingPermissionGuard {
     authority: Option<Arc<dyn CodingPermissionAuthority>>,
     plan_tools: Vec<String>,
     tests_in_auto_edit: bool,
+    workspace_root: Option<PathBuf>,
+    /// The environment commands run under; `None` = the process environment,
+    /// the same choice the pack makes at spawn.
+    environment: Option<HashMap<String, String>>,
 }
 
 impl CodingPermissionGuard {
@@ -73,7 +81,62 @@ impl CodingPermissionGuard {
                 .plan_tool_names
                 .unwrap_or_else(|| vec![SUBMIT_PLAN_TOOL_NAME.to_owned()]),
             tests_in_auto_edit: false,
+            workspace_root: None,
+            environment: None,
         }
+    }
+
+    /// Gives the guard the workspace root, which switches on the shell
+    /// analyzer (ADR 0044): a `run_command` it proves read-only runs without
+    /// a prompt in every mode, `ask` included. Without a root (or with a
+    /// relative one) the analyzer is never used and nothing changes. Give it
+    /// only when commands run under the sandbox (`SandboxMode::Required`):
+    /// the proof leans on Seatbelt's sensitive-file denies.
+    #[must_use]
+    pub fn with_workspace_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.workspace_root = Some(root.into());
+        self
+    }
+
+    /// The environment the pack spawns commands with (its `environment`
+    /// option). The analyzer proves nothing when that environment can change
+    /// what bash runs (`BASH_ENV`, `ENV`, ...). Without it the guard reads
+    /// the process environment, like the pack does when it has none; a host
+    /// that gives the pack an explicit environment must give it here too.
+    #[must_use]
+    pub fn with_environment(mut self, environment: Option<HashMap<String, String>>) -> Self {
+        self.environment = environment;
+        self
+    }
+
+    /// True when the analyzer proves this `run_command` read-only. The token
+    /// classifier's `HighRisk` verdict always wins over the analyzer.
+    fn analyzer_proves_read_only(&self, name: &str, args: Option<&Value>) -> bool {
+        let (true, Some(root), Some(shell)) = (
+            name == "run_command",
+            self.workspace_root.as_deref(),
+            args.and_then(shell_args_of),
+        ) else {
+            return false;
+        };
+        // A field the analyzer does not know could change the shell, the
+        // program, the environment or stdin.
+        if !args
+            .and_then(Value::as_object)
+            .is_some_and(|map| map.keys().all(|k| RUN_COMMAND_FIELDS.contains(&k.as_str())))
+        {
+            return false;
+        }
+        if classify_shell_command(&shell.command) == CommandClass::HighRisk {
+            return false;
+        }
+        let cwd = match shell.cwd.as_deref() {
+            Some(cwd) => root.join(cwd),
+            None => root.to_path_buf(),
+        };
+        let base = self.environment.clone().unwrap_or_else(process_env);
+        let env = sanitized_env(&base, "/analysis");
+        analysis_proves(&shell.command, root, &cwd, &env)
     }
 
     /// Lets `run_tests` run without a prompt in `auto_edit` (off by default).
@@ -134,6 +197,11 @@ impl ToolGuard for CodingPermissionGuard {
         {
             return Ok(ToolGuardVerdict::Allowed);
         }
+        // ADR 0044: a command the analyzer proves read-only needs no prompt in
+        // any mode. The role ceiling above has already been applied.
+        if !is_plan_tool && self.analyzer_proves_read_only(&name, context.arguments.as_ref()) {
+            return Ok(ToolGuardVerdict::Allowed);
+        }
         if self.tests_in_auto_edit && matches!(mode, CodingMode::AutoEdit) && name == "run_tests" {
             return Ok(ToolGuardVerdict::Allowed);
         }
@@ -175,6 +243,21 @@ fn is_read_only_command(name: &str, args: Option<&Value>) -> bool {
         && args
             .and_then(shell_args_of)
             .is_some_and(|args| classify_shell_command(&args.command) == CommandClass::ReadOnly)
+}
+
+/// The `run_command` arguments the analyzer understands: `command`, the
+/// working directory (and its aliases) and the timeout (and its alias).
+const RUN_COMMAND_FIELDS: &[&str] = &[
+    "command",
+    "directory",
+    "cwd",
+    "workdir",
+    "timeout",
+    "timeoutMs",
+];
+
+fn analysis_proves(command: &str, root: &Path, cwd: &Path, env: &HashMap<String, String>) -> bool {
+    analyze(command, &AnalysisContext { root, cwd, env }).verdict == ShellVerdict::ProvenReadOnly
 }
 
 /// The mode the plan asks for; recorded for the human, never obeyed.
@@ -455,6 +538,146 @@ mod tests {
         // A high-risk part keeps the whole command out of ReadOnly, so
         // HighRiskCommandGuard still forces a fresh approval in full_auto.
         assert_eq!(classify_shell_command("ls; rm x"), CommandClass::HighRisk);
+    }
+
+    fn rooted(mode: CodingMode, role: Option<CodingRole>) -> CodingPermissionGuard {
+        guard(mode, role)
+            .with_workspace_root("/w/root")
+            .with_environment(Some(HashMap::new()))
+    }
+
+    #[tokio::test]
+    async fn a_shell_changing_environment_or_field_voids_the_proof() {
+        let env = |pairs: &[(&str, &str)]| {
+            Some(
+                pairs
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                    .collect::<HashMap<_, _>>(),
+            )
+        };
+        let with = |environment| rooted(CodingMode::Ask, None).with_environment(environment);
+        assert_eq!(
+            command_verdict(&with(env(&[("PATH", "/bin")])), "run_command", "cat a").await,
+            ""
+        );
+        // `CDPATH` is dropped from the spawned environment, so it is harmless.
+        assert_eq!(
+            command_verdict(&with(env(&[("CDPATH", "/")])), "run_command", "cat a").await,
+            ""
+        );
+        for name in ["BASH_ENV", "ENV"] {
+            assert_eq!(
+                command_verdict(&with(env(&[(name, "/x")])), "run_command", "cat a").await,
+                "approval_required: run_command",
+                "{name}"
+            );
+        }
+        let ask = rooted(CodingMode::Ask, None);
+        let mut context = context("process.exec", "run_command", CODING_NAMESPACE);
+        context.arguments = Some(json!({ "command": "cat a", "shell": "/bin/zsh" }));
+        let verdict = match ask.can_execute(&context).await.unwrap() {
+            ToolGuardVerdict::AwaitingHuman(ask) => ask.reason,
+            _ => "other".to_owned(),
+        };
+        assert_eq!(verdict, "approval_required: run_command");
+    }
+
+    #[tokio::test]
+    async fn analyzer_proven_commands_run_without_a_prompt_in_every_mode() {
+        // ADR 0044 (revises spec 10 U5): `ask` runs a proven command too.
+        for mode in [
+            CodingMode::Ask,
+            CodingMode::AutoEdit,
+            CodingMode::FullAuto,
+            CodingMode::Plan,
+            CodingMode::ReadOnly,
+        ] {
+            let guard = rooted(mode, None);
+            for command in [
+                "cat README.md",
+                "cd src && cat a.rs",
+                "grep -n x README.md 2>/dev/null",
+            ] {
+                assert_eq!(
+                    command_verdict(&guard, "run_command", command).await,
+                    "",
+                    "{mode:?}: {command}"
+                );
+            }
+        }
+        // The token bypass is unchanged: without a root, `ask` still asks.
+        let unrooted = guard(CodingMode::Ask, None);
+        assert_eq!(
+            command_verdict(&unrooted, "run_command", "cat README.md").await,
+            "approval_required: run_command"
+        );
+    }
+
+    #[tokio::test]
+    async fn unproven_and_high_risk_commands_keep_their_verdict() {
+        let ask = rooted(CodingMode::Ask, None);
+        for command in [
+            "cat a; rm b",
+            "npm install",
+            "cat /etc/passwd",
+            "echo hi > f",
+        ] {
+            assert_eq!(
+                command_verdict(&ask, "run_command", command).await,
+                "approval_required: run_command",
+                "{command}"
+            );
+        }
+        // The analyzer proves `git branch`, but the token classifier calls it
+        // high risk and that verdict always wins.
+        assert_eq!(classify_shell_command("git branch"), CommandClass::HighRisk);
+        assert_eq!(
+            command_verdict(&ask, "run_command", "git branch").await,
+            "approval_required: run_command"
+        );
+        let plan = rooted(CodingMode::Plan, None);
+        assert!(
+            command_verdict(&plan, "run_command", "cat a; rm b")
+                .await
+                .starts_with("plan mode:")
+        );
+        // A high-risk command in full_auto is still the high-risk guard's.
+        assert_eq!(classify_shell_command("ls; rm x"), CommandClass::HighRisk);
+    }
+
+    #[tokio::test]
+    async fn analyzer_never_lifts_a_role_ceiling_or_covers_run_tests() {
+        let supervisor = rooted(CodingMode::Ask, Some(CodingRole::Supervisor));
+        assert_eq!(
+            command_verdict(&supervisor, "run_command", "cat README.md").await,
+            "role_ceiling: supervisor may not use exec tools (run_command)"
+        );
+        let ask = rooted(CodingMode::Ask, None);
+        assert_eq!(
+            command_verdict(&ask, "run_tests", "cat README.md").await,
+            "approval_required: run_tests"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_call_cwd_is_confined_to_the_root() {
+        let ask = rooted(CodingMode::Ask, None);
+        for (cwd, expected) in [
+            ("src", ""),
+            ("/w/root/src", ""),
+            ("..", "approval_required: run_command"),
+            ("/etc", "approval_required: run_command"),
+        ] {
+            let mut context = context("process.exec", "run_command", CODING_NAMESPACE);
+            context.arguments = Some(json!({ "command": "cat a.rs", "cwd": cwd }));
+            let verdict = match ask.can_execute(&context).await.unwrap() {
+                ToolGuardVerdict::Allowed => String::new(),
+                ToolGuardVerdict::Refused(reason) => reason,
+                ToolGuardVerdict::AwaitingHuman(ask) => ask.reason,
+            };
+            assert_eq!(verdict, expected, "cwd {cwd}");
+        }
     }
 
     struct FixedAuthority {

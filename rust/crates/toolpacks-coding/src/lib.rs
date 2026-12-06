@@ -30,6 +30,7 @@ pub mod sandbox;
 pub mod search;
 pub mod search_tools;
 pub mod shape;
+mod shell_analysis;
 pub mod toolsets;
 pub mod truncate;
 pub mod types;

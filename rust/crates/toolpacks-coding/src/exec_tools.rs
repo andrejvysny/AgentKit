@@ -62,7 +62,9 @@ fn auth_unless_author(name: &str) -> bool {
 pub fn sanitized_env(source: &HashMap<String, String>, scratch: &str) -> HashMap<String, String> {
     let mut env = HashMap::new();
     for (name, value) in source {
+        // `CDPATH` makes `cd x` land in another directory and print it.
         if AGENT_VARS.contains(name.as_str())
+            || name == "CDPATH"
             || SECRET_NAME.is_match(name)
             || auth_unless_author(name)
             || CREDENTIAL_URL.is_match(value)
@@ -927,6 +929,13 @@ mod tests {
         );
         assert_eq!(env.get("TERM").map(String::as_str), Some("dumb"));
         assert_eq!(env.get("TMPDIR").map(String::as_str), Some("/scratch"));
+    }
+
+    #[test]
+    fn sanitized_env_drops_cdpath() {
+        let env = sanitized_env(&map(&[("CDPATH", "/"), ("FOO", "1")]), "/scratch");
+        assert!(!env.contains_key("CDPATH"));
+        assert_eq!(env.get("FOO").map(String::as_str), Some("1"));
     }
 
     #[test]
