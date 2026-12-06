@@ -467,6 +467,42 @@ impl Fixture {
         }
     }
 
+    /// `send` for any session (a fork has its own id).
+    async fn send_in(&self, session: &str, text: &str, id: &str) -> String {
+        let result = self
+            .service
+            .send(
+                session,
+                &SendInput {
+                    frozen_payload: None,
+                    content: json!(text),
+                    input_id: Some(id.into()),
+                    when_busy: WhenBusy::Reject,
+                    turn_id: None,
+                    on_settled: None,
+                },
+            )
+            .await
+            .unwrap();
+        match result {
+            AgentSendResult::Turn { turn_id, .. } => turn_id,
+            AgentSendResult::Queued { .. } => panic!("an idle session starts the turn"),
+        }
+    }
+
+    async fn pending_in(&self, session: &str, turn_id: &str) -> usize {
+        self.store
+            .list_inputs(AgentInputQuery {
+                session_id: session.into(),
+                kinds: Some(vec![AgentInputKind::HumanRequest]),
+                statuses: Some(vec![AgentInputStatus::Pending]),
+                target_task_id: Some(turn_id.to_owned()),
+            })
+            .await
+            .unwrap()
+            .len()
+    }
+
     async fn status(&self, turn_id: &str) -> TaskStatus {
         self.store.get_task(turn_id).await.unwrap().unwrap().status
     }
@@ -2042,4 +2078,108 @@ async fn approval_resumes_an_indirect_tool_call_with_the_canonical_inner_call() 
         json!({"file_path": "a.txt", "command": "x", "limit": 5}),
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_fork_inherits_a_remembered_approval_only_from_after_the_grant() {
+    let f = fixture("write_file", true, None).await;
+    f.set_ask(true);
+    let turn = f.send("first", "t1").await;
+    f.host.run_once().await.unwrap();
+    let request = f.pending(&turn).await.into_iter().next().unwrap();
+    f.service
+        .approve(&request.input_id, "ans-1", None, Some(true))
+        .await
+        .unwrap();
+    f.set_ask(false);
+    f.host.run_once().await.unwrap();
+    assert_eq!(f.status(&turn).await, TaskStatus::Completed);
+    assert_eq!(f.hits.load(Ordering::SeqCst), 1);
+
+    // The grant is anchored on the branch it was made on.
+    let grants = f.service.list_approval_grants("s1").await.unwrap();
+    let anchor = grants[0]["anchorMessageId"].as_str().unwrap().to_owned();
+    assert_eq!(grants[0]["active"], json!(true));
+    let path = f.store.messages("s1", false).await.unwrap();
+    let anchor_depth = path.iter().find(|m| m.id == anchor).unwrap().depth;
+    let before = path.iter().find(|m| m.depth < anchor_depth).unwrap();
+    let after = path.iter().max_by_key(|m| m.depth).unwrap();
+
+    // A fork from before the grant does not carry it: the call asks again.
+    let early = f.service.fork("s1", &before.id).await.unwrap().session_id;
+    assert!(
+        f.service
+            .list_approval_grants(&early)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    f.set_ask(true);
+    let early_turn = f.send_in(&early, "again", "e1").await;
+    f.host.run_once().await.unwrap();
+    assert_eq!(f.status(&early_turn).await, TaskStatus::WaitingApproval);
+    assert_eq!(f.pending_in(&early, &early_turn).await, 1);
+    assert_eq!(f.hits.load(Ordering::SeqCst), 1);
+
+    // A fork from after it inherits the grant with provenance, and runs.
+    let late = f.service.fork("s1", &after.id).await.unwrap().session_id;
+    let inherited = f.service.list_approval_grants(&late).await.unwrap();
+    assert_eq!(inherited.len(), 1);
+    assert_eq!(inherited[0]["grantId"], grants[0]["grantId"]);
+    assert_eq!(inherited[0]["inheritedFrom"]["sessionId"], json!("s1"));
+    assert_eq!(
+        inherited[0]["inheritedFrom"]["grantId"],
+        grants[0]["grantId"]
+    );
+    assert_eq!(inherited[0]["active"], json!(true));
+    let late_turn = f.send_in(&late, "again", "l1").await;
+    f.host.run_once().await.unwrap();
+    assert_eq!(f.status(&late_turn).await, TaskStatus::Completed);
+    assert_eq!(f.pending_in(&late, &late_turn).await, 0);
+    assert_eq!(f.hits.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn remember_is_skipped_when_the_request_turn_left_the_active_path() {
+    let f = fixture("write_file", true, None).await;
+    f.set_ask(true);
+    let turn = f.send("first", "t1").await;
+    f.host.run_once().await.unwrap();
+    assert_eq!(f.status(&turn).await, TaskStatus::WaitingApproval);
+    let request = f.pending(&turn).await.into_iter().next().unwrap();
+
+    // Rewind while the approval is pending: another root becomes the branch.
+    f.store
+        .append_message(
+            agentkit_store::MessageInput {
+                chat_id: "s1".into(),
+                role: "user".into(),
+                content: json!("elsewhere"),
+                activate: true,
+                explicit_root: true,
+                metadata: json!({}),
+                ..Default::default()
+            },
+            None,
+            now_ms(),
+        )
+        .await
+        .unwrap();
+
+    // The one-time approval still runs the call once; nothing is remembered.
+    f.service
+        .approve(&request.input_id, "ans-1", None, Some(true))
+        .await
+        .unwrap();
+    f.set_ask(false);
+    f.host.run_once().await.unwrap();
+    assert_eq!(f.status(&turn).await, TaskStatus::Completed);
+    assert_eq!(f.hits.load(Ordering::SeqCst), 1);
+    assert!(
+        f.service
+            .list_approval_grants("s1")
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

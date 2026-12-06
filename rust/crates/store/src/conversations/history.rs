@@ -76,6 +76,7 @@ impl SqliteStore {
                     .filter(|m| m.metadata.get("placeholder") != Some(&Value::Bool(true)))
                     .collect(),
             );
+            let source_metadata = source.metadata.clone();
             let chat = ChatRecord {
                 id: new_chat_id,
                 title: source.title.map(|title| format!("Fork of {title}")),
@@ -89,10 +90,12 @@ impl SqliteStore {
                 params![chat.id, json(&transaction, &chat)?],
             )?;
             let mut copied = Vec::new();
+            let mut id_pairs = Vec::new();
             for mut original in path {
                 if let Some(metadata) = original.metadata.as_object_mut() {
                     metadata.remove("placeholder");
                 }
+                let original_id = original.id.clone();
                 let message = append(
                     &transaction,
                     MessageInput {
@@ -108,8 +111,26 @@ impl SqliteStore {
                     },
                     now,
                 )?;
+                id_pairs.push((original_id, message.id.clone()));
                 copied.push(message);
             }
+            // Approvals follow the copied ancestry and the plan grant stays
+            // behind (ADR 0045), so the metadata is settled once the id map
+            // exists. `append` rewrote the chat row, so read it fresh.
+            let mut chat: ChatRecord = required(&transaction, "chats", "id", &chat.id)?;
+            let now_text = ConversationTimestamp::from_epoch_millis(now)?
+                .wire_text()?
+                .into_owned();
+            chat.metadata = agentkit_sessions::metadata_for_fork(
+                &source_metadata,
+                &chat_id,
+                &agentkit_sessions::fork_id_map(&id_pairs),
+                &now_text,
+            );
+            transaction.execute(
+                "UPDATE chats SET record=? WHERE id=?",
+                params![json(&transaction, &chat)?, chat.id],
+            )?;
             transaction.commit()?;
             Ok((chat, copied))
         })

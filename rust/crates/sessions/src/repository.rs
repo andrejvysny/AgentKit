@@ -191,6 +191,12 @@ pub trait SessionRepository: Clone + Send + Sync + 'static {
         now: i64,
     ) -> Result<Value, Self::Error>;
 
+    /// Every standing approval of the session, oldest first, revoked ones
+    /// included, each carrying a computed boolean `active`: the grant is not
+    /// revoked and was made on the branch the chat is on now (ADR 0045). A
+    /// session that does not exist is a not-found.
+    async fn list_standing_approvals(&self, session_id: &str) -> Result<Vec<Value>, Self::Error>;
+
     /// Submit a session turn with its frozen messages: the task and its
     /// messages land together, and the turn's input is marked staged in the
     /// same commit.

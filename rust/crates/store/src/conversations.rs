@@ -2,9 +2,11 @@ use crate::{
     util::{all, get, id, json, required, select},
     *,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::cell::OnceCell;
+use std::collections::HashSet;
 
 mod history;
 mod order;
@@ -236,6 +238,62 @@ pub(crate) fn append(db: &Connection, mut input: MessageInput, now: i64) -> Resu
         params![json(db, &chat)?, chat.id],
     )?;
     Ok(message)
+}
+
+/// True when the message belongs to the chat's current active path: active,
+/// not archived and not a placeholder. A failed read counts as off the path
+/// (fail closed).
+pub(crate) fn message_on_active_path(db: &Connection, chat_id: &str, message_id: &str) -> bool {
+    db.query_row(
+        "SELECT 1 FROM messages WHERE id=?1 AND chat_id=?2 \
+         AND json_extract(record,'$.active')=1 \
+         AND coalesce(json_extract(record,'$.archived'),0)!=1 \
+         AND json_type(record,'$.metadata.placeholder') IS NOT 'true'",
+        params![message_id, chat_id],
+        |_| Ok(()),
+    )
+    .optional()
+    .is_ok_and(|found| found.is_some())
+}
+
+/// Ids of the chat's active-path messages (same rule as
+/// [`message_on_active_path`]) in one query, so a grant check tests every
+/// anchor in memory instead of querying per grant.
+pub(crate) fn active_path_ids(db: &Connection, chat_id: &str) -> Result<HashSet<String>> {
+    let mut statement = db.prepare(
+        "SELECT id FROM messages WHERE chat_id=?1 \
+         AND json_extract(record,'$.active')=1 \
+         AND coalesce(json_extract(record,'$.archived'),0)!=1 \
+         AND json_type(record,'$.metadata.placeholder') IS NOT 'true'",
+    )?;
+    let ids = statement
+        .query_map(params![chat_id], |row| row.get::<_, String>(0))?
+        .collect::<std::result::Result<HashSet<_>, _>>()?;
+    Ok(ids)
+}
+
+/// The chat's active-path ids, read at most once and only if a grant with an
+/// anchor is actually tested. A failed read is an empty set (fail closed).
+pub(crate) struct ActivePath<'a> {
+    db: &'a Connection,
+    chat_id: &'a str,
+    ids: OnceCell<HashSet<String>>,
+}
+
+impl<'a> ActivePath<'a> {
+    pub(crate) fn new(db: &'a Connection, chat_id: &'a str) -> Self {
+        Self {
+            db,
+            chat_id,
+            ids: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn contains(&self, message_id: &str) -> bool {
+        self.ids
+            .get_or_init(|| active_path_ids(self.db, self.chat_id).unwrap_or_default())
+            .contains(message_id)
+    }
 }
 
 pub(crate) fn activate(db: &Connection, message_id: &str) -> Result<Vec<MessageRecord>> {

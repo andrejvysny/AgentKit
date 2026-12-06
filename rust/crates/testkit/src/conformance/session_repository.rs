@@ -180,6 +180,13 @@ suite!(
     request_compact_refuses_a_stale_descriptor,
     request_compact_stamps_a_current_descriptor,
     revoke_standing_approval_is_idempotent,
+    remembered_approval_is_anchored_at_the_requests_turn,
+    fork_inherits_only_eligible_approvals_and_never_the_plan_grant,
+    rewind_switches_off_approvals_of_the_abandoned_branch,
+    remember_is_skipped_when_the_request_turn_left_the_active_path,
+    remember_is_skipped_when_the_run_wrote_no_message,
+    fork_drops_a_placeholder_anchored_grant,
+    fork_of_an_unreadable_approvals_list_gets_an_empty_one,
     submit_turn_writes_the_task_and_its_messages,
     catalog_reads_and_absences,
     resolve_run_content_reports_unavailable_skills,
@@ -1740,6 +1747,423 @@ async fn revoke_standing_approval_is_idempotent<T: SessionFixture>(fixture: T) {
     assert_eq!(
         error.invalid_input(),
         Some("The session's standing approvals are unreadable and were not overwritten. (broken)")
+    );
+}
+
+/// A grant record with the optional fields the branch rules read.
+fn grant_at(grant_id: &str, digest: &str, anchor: Option<&str>, revoked: bool) -> Value {
+    let mut record = grant(grant_id, digest);
+    if let Some(anchor) = anchor {
+        record["anchorMessageId"] = json!(anchor);
+    }
+    if revoked {
+        record["revokedAt"] = json!("2026-01-02T00:00:00.000Z");
+    }
+    record
+}
+
+/// `root -> a -> b`, `b` the active leaf, in a chat carrying `metadata`.
+async fn chat_with_path<T: SessionFixture>(fixture: &T, id: &str, metadata: Value) {
+    port(repo(fixture).create_chat(id, None, metadata, NOW).await);
+    let message = |name: &str, parent: Option<&str>| MessageInput {
+        id: Some(name.into()),
+        parent_message_id: parent.map(str::to_owned),
+        explicit_root: parent.is_none(),
+        ..user_message(name, id, name)
+    };
+    port(
+        repo(fixture)
+            .submit_turn(
+                turn(&format!("t-{id}"), id),
+                vec![
+                    message("root", None),
+                    message("a", Some("root")),
+                    message("b", Some("a")),
+                ],
+            )
+            .await,
+    );
+}
+
+/// Grant id -> computed `active`, through the port.
+async fn activity<T: SessionFixture>(fixture: &T, session: &str) -> Vec<(String, bool)> {
+    port(repo(fixture).list_standing_approvals(session).await)
+        .iter()
+        .map(|grant| {
+            (
+                grant["grantId"].as_str().expect("grant id").to_owned(),
+                grant["active"].as_bool().expect("computed active flag"),
+            )
+        })
+        .collect()
+}
+
+async fn remembered_approval_is_anchored_at_the_requests_turn<T: SessionFixture>(fixture: T) {
+    let session = "s1";
+    session_chat(&fixture, session).await;
+    port(
+        repo(&fixture)
+            .submit_turn(
+                turn("t1", session),
+                vec![
+                    user_message("t1-user", session, "go"),
+                    assistant_message("t1-asst", session, "t1"),
+                ],
+            )
+            .await,
+    );
+    seed!(fixture.park_turn(
+        "t1",
+        human_request("req", session, "t1", approval_content(true)),
+        NOW,
+    ));
+    port(
+        repo(&fixture)
+            .answer_human_request(answer(
+                "req",
+                "ans",
+                json!({"decision": "approve", "remember": true}),
+            ))
+            .await,
+    );
+    let messages = port(repo(&fixture).messages(session, false).await);
+    let leaf = messages
+        .iter()
+        .max_by_key(|message| message.depth)
+        .expect("a message")
+        .id
+        .clone();
+    let grants = port(repo(&fixture).list_standing_approvals(session).await);
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0]["grantId"], json!("grant:req"));
+    assert_eq!(grants[0]["anchorMessageId"], json!(leaf));
+    assert_eq!(grants[0]["active"], json!(true));
+    // The flag is a read-time view: the stored record never carries it.
+    let chat = port(repo(&fixture).get_chat(session).await).expect("chat");
+    assert!(
+        agentkit_sessions::standing_grants(&chat.metadata)[0]
+            .get("active")
+            .is_none()
+    );
+}
+
+async fn fork_inherits_only_eligible_approvals_and_never_the_plan_grant<T: SessionFixture>(
+    fixture: T,
+) {
+    let digest = "d".repeat(64);
+    let plan = json!({
+        "grantId": "grant:plan", "planDigest": "e".repeat(64), "plan": "do it",
+        "mode": "default", "requestId": "plan", "turnId": "t", "approvedAt": wire(NOW),
+    });
+    let metadata = json!({
+        SESSION_METADATA_KEY: descriptor(),
+        "host.extra": {"kept": true},
+        agentkit_sessions::EXECUTION_METADATA_KEY:
+            agentkit_sessions::execution_state_for_grant(&plan, &wire(NOW), None)
+                .expect("a grantable plan"),
+        agentkit_sessions::STANDING_APPROVALS_METADATA_KEY: {"version": 1, "grants": [
+            grant_at("before", &digest, Some("a"), false),
+            grant_at("revoked", &digest, Some("root"), true),
+            grant_at("after", &digest, Some("b"), false),
+            grant_at("legacy", &digest, None, false),
+        ]},
+    });
+    chat_with_path(&fixture, "src", metadata).await;
+
+    let (forked, copied) = port(repo(&fixture).fork_chat("src", "a", "dst", NOW + 7).await);
+    let copy_of_a = copied[1].id.clone();
+    assert_ne!(copy_of_a, "a", "the fork owns new message ids");
+
+    let grants = agentkit_sessions::standing_grants(&forked.metadata);
+    let kept: Vec<&str> = grants
+        .iter()
+        .map(|grant| grant["grantId"].as_str().expect("id"))
+        .collect();
+    assert_eq!(
+        kept,
+        ["before", "legacy"],
+        "revoked and later grants stay behind"
+    );
+    assert_eq!(grants[0]["anchorMessageId"], json!(copy_of_a));
+    assert_eq!(
+        grants[0]["inheritedFrom"],
+        json!({"sessionId": "src", "grantId": "before"})
+    );
+    assert!(
+        grants[1].get("anchorMessageId").is_none(),
+        "legacy stays legacy"
+    );
+    assert_eq!(grants[1]["inheritedFrom"]["sessionId"], json!("src"));
+    assert_eq!(
+        activity(&fixture, "dst").await,
+        [("before".to_owned(), true), ("legacy".to_owned(), true)]
+    );
+
+    // The plan grant never travels: plan mode, ungranted, no history.
+    let state = agentkit_sessions::read_execution_state(&forked.metadata).expect("state");
+    assert_eq!(state["mode"], json!("plan"));
+    assert!(state.get("grantedPlan").is_none(), "{state}");
+    assert_eq!(state["history"], json!([]));
+    // Every other key is copied as is, and the stored chat agrees.
+    assert_eq!(forked.metadata["host.extra"], json!({"kept": true}));
+    let stored = port(repo(&fixture).get_chat("dst").await).expect("chat");
+    assert_eq!(stored.metadata, forked.metadata);
+    // The source is untouched.
+    let source = port(repo(&fixture).get_chat("src").await).expect("chat");
+    assert_eq!(
+        agentkit_sessions::standing_grants(&source.metadata).len(),
+        4
+    );
+    assert!(
+        agentkit_sessions::read_execution_state(&source.metadata).expect("state")["grantedPlan"]
+            .is_object()
+    );
+}
+
+async fn rewind_switches_off_approvals_of_the_abandoned_branch<T: SessionFixture>(fixture: T) {
+    let digest = "d".repeat(64);
+    let metadata = json!({
+        SESSION_METADATA_KEY: descriptor(),
+        agentkit_sessions::STANDING_APPROVALS_METADATA_KEY: {"version": 1, "grants": [
+            grant_at("on-root", &digest, Some("root"), false),
+            grant_at("on-b", &digest, Some("b"), false),
+            grant_at("legacy", &digest, None, false),
+            grant_at("revoked", &digest, Some("root"), true),
+        ]},
+    });
+    chat_with_path(&fixture, "c1", metadata.clone()).await;
+    let all_on = [
+        ("on-root".to_owned(), true),
+        ("on-b".to_owned(), true),
+        ("legacy".to_owned(), true),
+        ("revoked".to_owned(), false),
+    ];
+    assert_eq!(activity(&fixture, "c1").await, all_on);
+
+    // A sibling of `a` becomes the active branch: `b` is abandoned.
+    let sibling = |id: &str, parent: &str| MessageInput {
+        id: Some(id.into()),
+        parent_message_id: Some(parent.into()),
+        ..user_message(id, "c1", id)
+    };
+    port(
+        repo(&fixture)
+            .submit_turn(turn("t-sibling", "c1"), vec![sibling("a2", "root")])
+            .await,
+    );
+    assert_eq!(
+        activity(&fixture, "c1").await,
+        [
+            ("on-root".to_owned(), true),
+            ("on-b".to_owned(), false),
+            ("legacy".to_owned(), true),
+            ("revoked".to_owned(), false),
+        ]
+    );
+    // Nothing is deleted: the grants are all still listed and stored.
+    let chat = port(repo(&fixture).get_chat("c1").await).expect("chat");
+    assert_eq!(chat.metadata, metadata);
+
+    // Continuing the abandoned branch brings its grants back.
+    port(
+        repo(&fixture)
+            .submit_turn(turn("t-back", "c1"), vec![sibling("b2", "b")])
+            .await,
+    );
+    assert_eq!(activity(&fixture, "c1").await, all_on);
+}
+
+/// A turn `t1` that parked an approval request `req` (remember-eligible),
+/// over `root -> t1-user -> t1-asst` (the assistant message is run t1's).
+async fn parked_request_on_t1<T: SessionFixture>(fixture: &T, session: &str) {
+    session_chat(fixture, session).await;
+    port(
+        repo(fixture)
+            .submit_turn(
+                turn("t1", session),
+                vec![
+                    user_message("root", session, "hi"),
+                    MessageInput {
+                        parent_message_id: Some("root".into()),
+                        ..user_message("t1-user", session, "go")
+                    },
+                    assistant_message("t1-asst", session, "t1"),
+                ],
+            )
+            .await,
+    );
+    seed!(fixture.park_turn(
+        "t1",
+        human_request("req", session, "t1", approval_content(true)),
+        NOW,
+    ));
+}
+
+async fn remember_is_skipped_when_the_request_turn_left_the_active_path<T: SessionFixture>(
+    fixture: T,
+) {
+    let session = "s1";
+    parked_request_on_t1(&fixture, session).await;
+    // Rewind while the approval is pending: a sibling of `t1-user` takes over.
+    port(
+        repo(&fixture)
+            .submit_turn(
+                turn("t2", session),
+                vec![MessageInput {
+                    parent_message_id: Some("root".into()),
+                    ..user_message("t2-user", session, "elsewhere")
+                }],
+            )
+            .await,
+    );
+    let on_path = port(repo(&fixture).messages(session, false).await);
+    assert!(
+        !ids(&on_path).contains(&"t1-asst".to_owned()),
+        "t1 is off the active path: {:?}",
+        ids(&on_path)
+    );
+    // The one-time approval goes through; the remember is silently skipped.
+    port(
+        repo(&fixture)
+            .answer_human_request(answer(
+                "req",
+                "ans",
+                json!({"decision": "approve", "remember": true}),
+            ))
+            .await,
+    );
+    let request = port(repo(&fixture).get_input("req".into()).await).expect("request");
+    assert_eq!(request.status, AgentInputStatus::Answered);
+    assert!(port(repo(&fixture).list_standing_approvals(session).await).is_empty());
+    let chat = port(repo(&fixture).get_chat(session).await).expect("chat");
+    assert!(agentkit_sessions::standing_grants(&chat.metadata).is_empty());
+}
+
+async fn remember_is_skipped_when_the_run_wrote_no_message<T: SessionFixture>(fixture: T) {
+    let session = "s1";
+    session_chat(&fixture, session).await;
+    port(
+        repo(&fixture)
+            .submit_turn(
+                turn("t1", session),
+                vec![user_message("t1-user", session, "go")],
+            )
+            .await,
+    );
+    seed!(fixture.park_turn(
+        "t1",
+        human_request("req", session, "t1", approval_content(true)),
+        NOW,
+    ));
+    port(
+        repo(&fixture)
+            .answer_human_request(answer(
+                "req",
+                "ans",
+                json!({"decision": "approve", "remember": true}),
+            ))
+            .await,
+    );
+    let request = port(repo(&fixture).get_input("req".into()).await).expect("request");
+    assert_eq!(request.status, AgentInputStatus::Answered);
+    assert!(
+        port(repo(&fixture).list_standing_approvals(session).await).is_empty(),
+        "no unanchored grant is ever written"
+    );
+}
+
+async fn fork_drops_a_placeholder_anchored_grant<T: SessionFixture>(fixture: T) {
+    let digest = "d".repeat(64);
+    let metadata = json!({
+        SESSION_METADATA_KEY: descriptor(),
+        agentkit_sessions::STANDING_APPROVALS_METADATA_KEY: {"version": 1, "grants": [
+            grant_at("on-placeholder", &digest, Some("a"), false),
+            grant_at("on-b", &digest, Some("b"), false),
+            grant_at("legacy", &digest, None, false),
+        ]},
+    });
+    port(repo(&fixture).create_chat("src", None, metadata, NOW).await);
+    let message = |name: &str, parent: Option<&str>| MessageInput {
+        id: Some(name.into()),
+        parent_message_id: parent.map(str::to_owned),
+        explicit_root: parent.is_none(),
+        metadata: if name == "a" {
+            json!({"placeholder": true})
+        } else {
+            json!({})
+        },
+        ..user_message(name, "src", name)
+    };
+    port(
+        repo(&fixture)
+            .submit_turn(
+                turn("t-src", "src"),
+                vec![
+                    message("root", None),
+                    message("a", Some("root")),
+                    message("b", Some("a")),
+                ],
+            )
+            .await,
+    );
+    // A placeholder is no part of the active path, so its grant is off.
+    assert_eq!(
+        activity(&fixture, "src").await,
+        [
+            ("on-placeholder".to_owned(), false),
+            ("on-b".to_owned(), true),
+            ("legacy".to_owned(), true),
+        ]
+    );
+    let (forked, _) = port(repo(&fixture).fork_chat("src", "b", "dst", NOW + 7).await);
+    let kept: Vec<String> = agentkit_sessions::standing_grants(&forked.metadata)
+        .iter()
+        .map(|grant| grant["grantId"].as_str().expect("id").to_owned())
+        .collect();
+    assert_eq!(kept, ["on-b", "legacy"], "the dropped message maps nowhere");
+}
+
+async fn fork_of_an_unreadable_approvals_list_gets_an_empty_one<T: SessionFixture>(fixture: T) {
+    let broken = json!({
+        SESSION_METADATA_KEY: descriptor(),
+        agentkit_sessions::STANDING_APPROVALS_METADATA_KEY: {"version": 2},
+    });
+    chat_with_path(&fixture, "src", broken).await;
+    let (forked, _) = port(repo(&fixture).fork_chat("src", "b", "dst", NOW + 7).await);
+    assert_eq!(
+        forked.metadata[agentkit_sessions::STANDING_APPROVALS_METADATA_KEY],
+        json!({"version": 1, "grants": []}),
+        "never a verbatim copy of an unreadable list"
+    );
+    // A chat that never had the key forks without it.
+    port(
+        repo(&fixture)
+            .create_chat(
+                "plain",
+                None,
+                json!({SESSION_METADATA_KEY: descriptor()}),
+                NOW,
+            )
+            .await,
+    );
+    port(
+        repo(&fixture)
+            .submit_turn(
+                turn("t-plain", "plain"),
+                vec![user_message("plain-root", "plain", "x")],
+            )
+            .await,
+    );
+    let (forked, _) = port(
+        repo(&fixture)
+            .fork_chat("plain", "plain-root", "dst2", NOW + 8)
+            .await,
+    );
+    assert!(
+        forked
+            .metadata
+            .get(agentkit_sessions::STANDING_APPROVALS_METADATA_KEY)
+            .is_none()
     );
 }
 

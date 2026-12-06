@@ -352,15 +352,22 @@ fn read_standing_grant(raw: &Value) -> Option<Value> {
     {
         return None;
     }
+    // An anchor that is not a string never reads as "legacy, no anchor":
+    // that would make a damaged record apply on every branch.
+    if let Some(anchor) = grant.get("anchorMessageId")
+        && !anchor.as_str().is_some_and(|value| !value.is_empty())
+    {
+        return None;
+    }
     Some(Value::Object(grant.clone()))
 }
 
-enum StandingParse {
+pub(crate) enum StandingParse {
     Ok(Vec<Value>),
     Malformed,
 }
 
-fn parse_standing(metadata: &Value) -> StandingParse {
+pub(crate) fn parse_standing(metadata: &Value) -> StandingParse {
     let Some(raw) = metadata.get(STANDING_APPROVALS_METADATA_KEY) else {
         return StandingParse::Ok(vec![]);
     };

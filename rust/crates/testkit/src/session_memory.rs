@@ -16,14 +16,15 @@ use agentkit_sessions::{
     MessageRecord, PROVIDER_MODELS_NAMESPACE, QueueAdmission, QueueOrStage, RECEIPT_NOT_UNCERTAIN,
     RECEIPT_RUN_ACTIVE, ResolutionOutcome, ResolveExecution, SESSION_METADATA_KEY, SessionMutation,
     SessionRefusal, StageQueuedTurn, StagedCandidate, apply_session_mutation,
-    execution_state_for_grant, find_active_standing_grant, is_approval_request,
-    parse_answer_expiry, parse_iso_millis, plan_request_of, read_execution_state,
-    read_standing_key, run_profile_digest, with_execution, with_standing, writable_standing_grants,
+    execution_state_for_grant, find_applicable_standing_grant, fork_id_map, is_approval_request,
+    metadata_for_fork, parse_answer_expiry, parse_iso_millis, plan_request_of,
+    read_execution_state, read_standing_key, run_profile_digest, standing_grants_with_activity,
+    with_execution, with_standing, writable_standing_grants,
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::Arc,
 };
 use tokio::sync::Mutex;
@@ -312,6 +313,10 @@ impl Default for Skill {
     }
 }
 
+fn is_placeholder(message: &MessageRecord) -> bool {
+    message.metadata.get("placeholder") == Some(&Value::Bool(true))
+}
+
 fn live(status: TaskStatus) -> bool {
     matches!(
         status,
@@ -339,6 +344,37 @@ impl State {
             .find(|chat| chat.id == id)
             .cloned()
             .ok_or_else(|| Fault::NotFound(id.into()))
+    }
+
+    /// `conversations::active_path_ids`: active, not archived, not a
+    /// placeholder. Computed once per grant check, then tested in memory.
+    fn active_path_ids(&self, chat_id: &str) -> HashSet<String> {
+        self.messages
+            .iter()
+            .filter(|message| {
+                message.chat_id == chat_id
+                    && message.active
+                    && !message.archived
+                    && !is_placeholder(message)
+            })
+            .map(|message| message.id.clone())
+            .collect()
+    }
+
+    /// `session_ops::request_turn_anchor`: the last non-placeholder message of
+    /// the turn that raised the request, when it is on the active path.
+    fn request_turn_anchor(&self, request: &AgentInputRecord) -> Option<String> {
+        let run_id = request.target_task_id.as_deref()?;
+        let anchor = self
+            .messages
+            .iter()
+            .filter(|message| {
+                message.chat_id == request.session_id
+                    && message.run_id.as_deref() == Some(run_id)
+                    && !is_placeholder(message)
+            })
+            .max_by_key(|message| message.order_key)?;
+        (anchor.active && !anchor.archived).then(|| anchor.id.clone())
     }
 
     fn input(&self, id: &str) -> Option<AgentInputRecord> {
@@ -1184,7 +1220,7 @@ fn write_request_grant(
             request.input_id
         )));
     };
-    let grant = json!({
+    let mut grant = json!({
         "grantId": format!("grant:{}", request.input_id),
         "digest": digest,
         "label": label,
@@ -1193,6 +1229,10 @@ fn write_request_grant(
         "answerId": answer_id,
         "grantedAt": now_text,
     });
+    let Some(anchor) = state.request_turn_anchor(request) else {
+        return Ok(());
+    };
+    grant[agentkit_sessions::GRANT_ANCHOR_KEY] = anchor.into();
     let mut chat = state.chat(&request.session_id)?;
     let grants = writable_standing(&chat.metadata, &request.session_id)?;
     let grant_id = grant.get("grantId").and_then(Value::as_str);
@@ -1795,7 +1835,10 @@ fn verify_agent_and_grants(state: &State, refs: &ProfileRefs) -> Result<()> {
     }
     for (session_id, grant_id, digest) in &refs.approvals {
         let chat = state.chats.iter().find(|chat| chat.id == *session_id);
-        let active = chat.and_then(|chat| find_active_standing_grant(&chat.metadata, digest));
+        let path = state.active_path_ids(session_id);
+        let on_path = |message_id: &str| path.contains(message_id);
+        let active =
+            chat.and_then(|chat| find_applicable_standing_grant(&chat.metadata, digest, &on_path));
         match active {
             Some(grant)
                 if grant.get("grantId").and_then(Value::as_str) == Some(grant_id.as_str()) => {}
@@ -2082,6 +2125,14 @@ impl agentkit_sessions::SessionRepository for InMemorySessionRepository {
         .await
     }
 
+    async fn list_standing_approvals(&self, session_id: &str) -> Result<Vec<Value>> {
+        let state = self.state.lock().await;
+        let chat = state.chat(session_id)?;
+        let path = state.active_path_ids(session_id);
+        let on_path = |message_id: &str| path.contains(message_id);
+        Ok(standing_grants_with_activity(&chat.metadata, &on_path))
+    }
+
     async fn submit_turn(
         &self,
         input: SubmitTask,
@@ -2209,7 +2260,10 @@ impl agentkit_sessions::SessionRepository for InMemorySessionRepository {
 
 /// `conversations::history::fork_chat`: the source path up to (and
 /// including) the fork point is copied, placeholders dropped, and neither
-/// pending inputs nor a continuation travel.
+/// pending inputs nor a continuation travel. `State` here is the working
+/// copy `atomic` hands in: it replaces the shared state only when this whole
+/// function (chat, messages, metadata) succeeded, so an error leaves no
+/// partial fork.
 fn fork(
     state: &mut State,
     chat_id: &str,
@@ -2247,17 +2301,19 @@ fn fork(
     let chat = ChatRecord {
         id: new_chat_id.to_owned(),
         title: source.title.map(|title| format!("Fork of {title}")),
-        metadata: source.metadata,
+        metadata: source.metadata.clone(),
         archived: false,
         created_at: created.clone(),
         updated_at: created,
     };
     state.chats.push(chat.clone());
     let mut copied = Vec::new();
+    let mut id_pairs = Vec::new();
     for mut original in path {
         if let Some(metadata) = original.metadata.as_object_mut() {
             metadata.remove("placeholder");
         }
+        let original_id = original.id.clone();
         let message = append_message(
             state,
             MessageInput {
@@ -2273,8 +2329,19 @@ fn fork(
             },
             now,
         )?;
+        id_pairs.push((original_id, message.id.clone()));
         copied.push(message);
     }
+    // `fork_chat`: approvals follow the copied ancestry, the plan grant
+    // stays behind (ADR 0045).
+    let mut chat = state.chat(new_chat_id)?;
+    chat.metadata = metadata_for_fork(
+        &source.metadata,
+        chat_id,
+        &fork_id_map(&id_pairs),
+        &text(now)?,
+    );
+    state.save_chat(&chat);
     Ok((chat, copied))
 }
 

@@ -165,6 +165,10 @@ impl agentkit_sessions::SessionRepository for SqliteStore {
         SqliteStore::revoke_standing_approval(self, session_id, grant_id, now).await
     }
 
+    async fn list_standing_approvals(&self, session_id: &str) -> Result<Vec<Value>, StoreError> {
+        SqliteStore::list_standing_approvals(self, session_id).await
+    }
+
     async fn submit_turn(
         &self,
         input: SubmitTask,

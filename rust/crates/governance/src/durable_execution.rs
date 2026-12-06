@@ -702,19 +702,26 @@ impl DurableExecutionPort for DurableExecution {
     }
 
     async fn has_active_standing_grant(&self, digest: &str) -> Result<bool, CoreError> {
-        let chat = self
+        // The store answers per branch: a grant made on a branch the chat has
+        // since left is listed but not `active` (ADR 0045).
+        let grants = self
             .context
             .store
-            .get_chat(&self.chat_id)
+            .list_standing_approvals(&self.chat_id)
             .await
-            .map_err(|error| {
-                CoreError::new(
+            .map_err(|error| match error {
+                agentkit_store::StoreError::NotFound(_) => {
+                    CoreError::new("invalid_execution", "Approval chat vanished mid-run")
+                }
+                error => CoreError::new(
                     "recovery_history_unreadable",
                     &format!("Cannot read standing approvals; the call stays gated. ({error})"),
-                )
-            })?
-            .ok_or_else(|| CoreError::new("invalid_execution", "Approval chat vanished mid-run"))?;
-        Ok(agentkit_store::find_active_standing_grant(&chat.metadata, digest).is_some())
+                ),
+            })?;
+        Ok(grants.iter().any(|grant| {
+            grant.get("digest").and_then(Value::as_str) == Some(digest)
+                && grant.get("active").and_then(Value::as_bool) == Some(true)
+        }))
     }
 
     async fn before_guards(

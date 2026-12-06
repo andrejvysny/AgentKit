@@ -21,8 +21,8 @@
 //! - source access: the agent's OWN definition resources (project
 //!   selection never grants access to unrelated memory or files);
 //! - approvals: the existing standing-grant machinery
-//!   ([`crate::find_active_standing_grant`]) — a revoked grant fences
-//!   dispatch.
+//!   ([`agentkit_sessions::find_applicable_standing_grant`]) — a revoked
+//!   grant, or one made on a branch the session has left, fences dispatch.
 //!
 //! Profile grammar (v1, camelCase; the host resolver constructs it and
 //! the store fails closed on anything else):
@@ -50,9 +50,7 @@
 //! value digests only, provider rows are never copied, and unknown keys
 //! are refused as if `deny_unknown_fields` ran on the JSON.
 
-use crate::{
-    AgentRecord, ChatRecord, Result, StoreError, TaskRecord, find_active_standing_grant, util,
-};
+use crate::{AgentRecord, ChatRecord, Result, StoreError, TaskRecord, util};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
@@ -451,9 +449,11 @@ pub(crate) fn verify_run_profile(
     // (or vanished) grant fences dispatch; nothing caches the verdict.
     for (session_id, grant_id, digest) in &refs.approvals {
         let chat: Option<ChatRecord> = util::get(db, "chats", "id", session_id)?;
-        let active = chat
-            .as_ref()
-            .and_then(|chat| find_active_standing_grant(&chat.metadata, digest));
+        let path = crate::conversations::ActivePath::new(db, session_id);
+        let on_path = |message_id: &str| path.contains(message_id);
+        let active = chat.as_ref().and_then(|chat| {
+            agentkit_sessions::find_applicable_standing_grant(&chat.metadata, digest, &on_path)
+        });
         match active {
             Some(grant) if grant.get("grantId").and_then(Value::as_str) == Some(*grant_id) => {}
             _ => return Err(refused(format!("approval_revoked:{grant_id}"))),

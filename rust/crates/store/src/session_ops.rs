@@ -796,6 +796,26 @@ fn apply_plan_grant(
     set_metadata(db, &mut chat, metadata, now)
 }
 
+/// The last non-placeholder message of the turn that raised `request`, when
+/// it is on the chat's current active path.
+fn request_turn_anchor(db: &Connection, request: &AgentInputRecord) -> Result<Option<String>> {
+    let Some(run_id) = request.target_task_id.as_deref() else {
+        return Ok(None);
+    };
+    let anchor: Option<String> = db
+        .query_row(
+            "SELECT id FROM messages WHERE chat_id=?1 \
+             AND json_extract(record,'$.runId')=?2 \
+             AND json_type(record,'$.metadata.placeholder') IS NOT 'true' \
+             ORDER BY order_key DESC LIMIT 1",
+            params![request.session_id, run_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(anchor
+        .filter(|id| crate::conversations::message_on_active_path(db, &request.session_id, id)))
+}
+
 fn write_request_grant(
     db: &Connection,
     request: &AgentInputRecord,
@@ -809,7 +829,7 @@ fn write_request_grant(
             request.input_id
         )));
     };
-    let grant = json!({
+    let mut grant = json!({
         "grantId": format!("grant:{}", request.input_id),
         "digest": digest,
         "label": label,
@@ -818,10 +838,36 @@ fn write_request_grant(
         "answerId": answer_id,
         "grantedAt": now_text,
     });
+    // The grant covers the branch of the turn that raised the request (ADR
+    // 0045), so it is anchored on that turn's last real message. No such
+    // message, or one the chat has left, writes no grant: the one-time
+    // approval already went through and the remember is skipped. A grant is
+    // never written unanchored.
+    let Some(anchor) = request_turn_anchor(db, request)? else {
+        return Ok(());
+    };
+    grant[agentkit_sessions::GRANT_ANCHOR_KEY] = anchor.into();
     write_standing_grant(db, &request.session_id, &grant, now)
 }
 
 impl SqliteStore {
+    /// Every standing approval of the session, oldest first, each with a
+    /// computed `active` flag: not revoked, and made on (or before) the
+    /// branch the chat is on now (ADR 0045).
+    pub async fn list_standing_approvals(&self, session_id: &str) -> Result<Vec<Value>> {
+        let session_id = session_id.to_owned();
+        self.call(move |db| {
+            let chat: ChatRecord = required(db, "chats", "id", &session_id)?;
+            let path = crate::conversations::ActivePath::new(db, &session_id);
+            let on_path = |message_id: &str| path.contains(message_id);
+            Ok(agentkit_sessions::standing_grants_with_activity(
+                &chat.metadata,
+                &on_path,
+            ))
+        })
+        .await
+    }
+
     /// Revoke a standing approval. Unknown id is not found; a second revoke
     /// is the idempotent same answer.
     pub async fn revoke_standing_approval(

@@ -5,7 +5,7 @@ use crate::{
     AgentInputKind, AgentInputRecord, AgentInputStatus, AnswerActor, AnswerHumanRequest,
     AnswerReceipt, SessionBackend, SessionFault, SessionsError, SessionsResult,
     approval_answer_refusal, is_approval_request, parse_answer_expiry, plan_request_of,
-    read_standing_key, standing_grants,
+    read_standing_key,
 };
 use agentkit_engine::TaskStatus;
 use agentkit_engine::is_child_wait;
@@ -259,8 +259,8 @@ impl<R: SessionBackend> AgentSessionService<R> {
         &self,
         session_id: &str,
     ) -> SessionsResult<Vec<Value>, SessionFault<R>> {
-        let (chat, _) = self.require_session(session_id).await?;
-        let mut grants = standing_grants(&chat.metadata);
+        self.require_session(session_id).await?;
+        let mut grants = self.store().list_standing_approvals(session_id).await?;
         grants.reverse();
         Ok(grants)
     }

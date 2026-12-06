@@ -6,6 +6,7 @@
 //! records it speaks in ([`model`], [`metadata`]) per ADR 0024; it names no
 //! concrete store.
 
+mod approval_scope;
 pub mod context_window;
 mod error;
 mod failure_code;
@@ -20,6 +21,10 @@ mod run_profiles;
 mod session;
 
 pub use agentkit_engine::MessageInput;
+pub use approval_scope::{
+    GRANT_ANCHOR_KEY, find_applicable_standing_grant, fork_id_map, metadata_for_fork,
+    standing_grant_applies, standing_grants_with_activity,
+};
 pub use error::{
     AnswerStoreError, LegacySessionDebug, ReceiptStoreError, SessionStoreError, SessionsError,
     SessionsResult,
