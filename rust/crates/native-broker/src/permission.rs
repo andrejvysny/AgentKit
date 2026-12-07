@@ -135,6 +135,21 @@ fn response_for(tool_name: &str, input: &Value, decision: PermissionDecision) ->
 }
 
 impl BrokerBackend {
+    /// The deny to return when the attempt that asked is no longer the
+    /// live, uncancelled, unrevoked attempt of `generation`.
+    fn liveness_denial(&self, scope: &SessionScope, generation: u64) -> Option<Value> {
+        if self.authority.attempt_generation() != Some(generation) {
+            return Some(deny("attempt no longer live"));
+        }
+        if self.live.lock().expect("broker lock").revoked {
+            return Some(deny("broker revoked"));
+        }
+        if self.cancellation.is_cancelled() || scope.cancellation.is_cancelled() {
+            return Some(deny("attempt cancelled"));
+        }
+        None
+    }
+
     /// Answers one CLI permission prompt. Never returns an MCP error.
     pub(crate) async fn permission_prompt(
         &self,
@@ -145,11 +160,8 @@ impl BrokerBackend {
         let Some(generation) = self.authority.attempt_generation() else {
             return prompt_result(&deny("attempt no longer live"));
         };
-        if self.live.lock().expect("broker lock").revoked {
-            return prompt_result(&deny("broker revoked"));
-        }
-        if self.cancellation.is_cancelled() || scope.cancellation.is_cancelled() {
-            return prompt_result(&deny("attempt cancelled"));
+        if let Some(response) = self.liveness_denial(scope, generation) {
+            return prompt_result(&response);
         }
         let arguments = Value::Object(arguments);
         if arguments.to_string().len() > self.limits.max_args_bytes {
@@ -225,6 +237,10 @@ impl BrokerBackend {
             Ok(Err(denial)) => deny(format!("{}: {}", denial.code, denial.message)),
             Ok(Ok(decision)) => response_for(&tool_name, &input, decision),
         };
+        // The attempt may have been stopped, revoked or superseded while a
+        // human was deciding; an allow must not outlive the attempt it was
+        // asked for.
+        let response = self.liveness_denial(scope, generation).unwrap_or(response);
         ledger.entries.lock().expect("prompt ledger").insert(
             tool_use_id.clone(),
             PromptEntry::Decided {
@@ -389,6 +405,61 @@ mod tests {
         let changed = ask(&backend, "t1", json!({"command": "rm -rf /"})).await;
         assert_eq!(changed["behavior"], "deny");
         assert_eq!(auth.asked.load(Ordering::SeqCst), 3);
+    }
+
+    /// Allows, but the attempt settles while the human is deciding.
+    struct SettlesWhileDeciding {
+        live: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait]
+    impl BrokerAuthority for SettlesWhileDeciding {
+        fn attempt_generation(&self) -> Option<u64> {
+            self.live.load(Ordering::SeqCst).then_some(1)
+        }
+        async fn authorize(&self, _: &BrokerInvocation, _: &Value) -> Result<(), BrokerDenial> {
+            Ok(())
+        }
+        async fn execute(
+            &self,
+            _: &BrokerInvocation,
+            _: Value,
+        ) -> Result<BrokerExecuted, BrokerDenial> {
+            unreachable!("prompts never execute broker tools")
+        }
+        async fn decide_permission(
+            &self,
+            _: &BrokerInvocation,
+            _: &PermissionRequest,
+        ) -> Result<PermissionDecision, BrokerDenial> {
+            self.live.store(false, Ordering::SeqCst);
+            Ok(PermissionDecision::Allow { answers: None })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_allow_that_arrives_after_the_attempt_settled_is_a_deny() {
+        let auth = Arc::new(SettlesWhileDeciding {
+            live: std::sync::atomic::AtomicBool::new(true),
+        });
+        let backend = backend(auth, true, 1_000);
+        let response = ask(&backend, "t1", json!({"command": "ls"})).await;
+        assert_eq!(response["behavior"], "deny");
+        assert_eq!(response["message"], "attempt no longer live");
+    }
+
+    #[tokio::test]
+    async fn an_allow_that_arrives_after_cancellation_is_a_deny() {
+        let auth = authority(Some(PermissionDecision::Allow { answers: None }), 50);
+        let backend = backend(auth, true, 1_000);
+        let token = backend.cancellation.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            token.cancel();
+        });
+        let response = ask(&backend, "t1", json!({"command": "ls"})).await;
+        assert_eq!(response["behavior"], "deny");
+        assert_eq!(response["message"], "attempt cancelled");
     }
 
     #[tokio::test]
