@@ -11,12 +11,17 @@
 //! AGENTKIT_LIVE_CLAUDE=1 cargo test -p agentkit-native-broker \
 //!     --test live_claude_mcp -- --ignored --nocapture
 //! ```
+//!
+//! `qualify_the_chat_profiles` runs every check and, with
+//! `AGENTKIT_QUALIFICATION_LEDGER=/path/claude-qualification.json`, records
+//! `plainChat` and `ownedMcpChat` evidence for the located CLI version.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agentkit_claude::backend::default_backend;
-use agentkit_claude::discovery::ClaudeSupportMatrix;
+use agentkit_claude::discovery::{ClaudeSupportMatrix, QualificationRecord};
 use agentkit_claude::transport::OwnedProcessSupervisor;
 use agentkit_native::{
     AuthExpectation, ContentPolicy, EXECUTION_TARGET_SCHEMA_VERSION, FrameLine, InterruptPolicy,
@@ -32,7 +37,12 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+mod qualification_ledger;
+
 const SERVER_NAME: &str = "agentkit";
+/// Ledger profiles: the `camelCase` wire forms of the two Chat profiles.
+const PLAIN_CHAT_PROFILE: &str = "plainChat";
+const OWNED_MCP_CHAT_PROFILE: &str = "ownedMcpChat";
 const SECRET: &str = "7341";
 
 /// Scripted authority: `forbidden` is denied at authorize; `lookup_secret`
@@ -47,6 +57,17 @@ struct Authority {
 impl BrokerAuthority for Authority {
     fn attempt_generation(&self) -> Option<u64> {
         Some(1)
+    }
+
+    // The broker refuses to answer without a durable journal; this harness
+    // keeps none, so every lifecycle record is accepted as written.
+    async fn record_lifecycle(
+        &self,
+        _invocation: &BrokerInvocation,
+        _phase: &str,
+        _outcome: &Value,
+    ) -> Result<(), BrokerDenial> {
+        Ok(())
     }
 
     async fn authorize(
@@ -134,6 +155,23 @@ async fn run_turn(
     authorize_sleep: Duration,
     interrupt_after: Option<Duration>,
 ) -> Run {
+    run_profile_turn(
+        NativeProfile::OwnedMcpChat,
+        prompt,
+        authorize_sleep,
+        interrupt_after,
+    )
+    .await
+}
+
+/// Drive one turn of `profile` against the real CLI. The broker runs for
+/// both profiles, but only `OwnedMcpChat` hands its endpoint to the plan.
+async fn run_profile_turn(
+    profile: NativeProfile,
+    prompt: &str,
+    authorize_sleep: Duration,
+    interrupt_after: Option<Duration>,
+) -> Run {
     let run_root = tempfile::tempdir().unwrap();
     let (backend, locator) = default_backend(None, run_root.path());
     let evidence = locator.locate().await.expect("locate claude");
@@ -141,7 +179,7 @@ async fn run_turn(
         schema_version: EXECUTION_TARGET_SCHEMA_VERSION,
         backend: "claude-code".into(),
         backend_version: Some(evidence.version.clone()),
-        profile: NativeProfile::OwnedMcpChat,
+        profile,
         executable: evidence.path.display().to_string(),
         requested_model: Some("haiku".into()),
         requested_effort: None,
@@ -204,9 +242,10 @@ async fn run_turn(
         turn_deadline_ms: 180_000,
         json_schema: None,
     };
+    let endpoint = matches!(profile, NativeProfile::OwnedMcpChat).then_some(&spec);
     let plan = backend
-        .plan_turn(&target, &input, Some(&spec))
-        .expect("plan the owned-MCP turn");
+        .plan_turn(&target, &input, endpoint)
+        .expect("plan the live turn");
     let supervisor = OwnedProcessSupervisor::new();
     let cancel = CancellationToken::new();
     let mut child = supervisor
@@ -277,9 +316,12 @@ fn live_enabled() -> bool {
 #[tokio::test]
 #[ignore = "live: needs a signed-in claude CLI; run with AGENTKIT_LIVE_CLAUDE=1 cargo test -p agentkit-native-broker --test live_claude_mcp -- --ignored"]
 async fn live_tool_call_reaches_the_broker_and_returns_plain_text() {
-    if !live_enabled() {
-        return;
+    if live_enabled() {
+        check_tool_call_reaches_the_broker_and_returns_plain_text().await;
     }
+}
+
+async fn check_tool_call_reaches_the_broker_and_returns_plain_text() {
     let run = run_turn(
         "Call the lookup_secret tool exactly once with key \"alpha\", then tell me the \
          secret number it returned.",
@@ -329,9 +371,12 @@ async fn live_tool_call_reaches_the_broker_and_returns_plain_text() {
 #[tokio::test]
 #[ignore = "live: needs a signed-in claude CLI; run with AGENTKIT_LIVE_CLAUDE=1 cargo test -p agentkit-native-broker --test live_claude_mcp -- --ignored"]
 async fn live_denied_tool_never_executes() {
-    if !live_enabled() {
-        return;
+    if live_enabled() {
+        check_denied_tool_never_executes().await;
     }
+}
+
+async fn check_denied_tool_never_executes() {
     let run = run_turn(
         "Call the forbidden tool exactly once with id \"note-1\" and then report what happened.",
         Duration::ZERO,
@@ -361,9 +406,12 @@ async fn live_denied_tool_never_executes() {
 #[tokio::test]
 #[ignore = "live: needs a signed-in claude CLI; run with AGENTKIT_LIVE_CLAUDE=1 cargo test -p agentkit-native-broker --test live_claude_mcp -- --ignored"]
 async fn live_user_stop_during_approval_interrupts_the_turn() {
-    if !live_enabled() {
-        return;
+    if live_enabled() {
+        check_user_stop_during_approval_interrupts_the_turn().await;
     }
+}
+
+async fn check_user_stop_during_approval_interrupts_the_turn() {
     // `authorize` parks for 60 s (a human decision that never comes); the
     // stop request arrives 10 s after spawn.
     let run = run_turn(
@@ -384,4 +432,79 @@ async fn live_user_stop_during_approval_interrupts_the_turn() {
         "the parked call never reached execute: {:?}",
         run.executed
     );
+}
+
+/// A PlainChat turn answers without any tool: no vendor tool use is
+/// observed and the governed broker is never reached.
+async fn check_plain_chat_answers_without_tools() {
+    let run = run_profile_turn(
+        NativeProfile::PlainChat,
+        "Reply with the single word: pong",
+        Duration::ZERO,
+        None,
+    )
+    .await;
+    assert!(run.executed.is_empty(), "executed: {:?}", run.executed);
+    assert!(
+        !run.events
+            .iter()
+            .any(|event| matches!(event, NativeEvent::ToolObservation { .. })),
+        "a PlainChat turn must not use tools: {:?}",
+        run.events
+    );
+    match &run.outcome {
+        NativeTerminalOutcome::Completed { text, .. } => {
+            assert!(text.to_lowercase().contains("pong"), "final answer: {text}");
+        }
+        other => panic!("expected Completed, got {other:?}"),
+    }
+    assert!(
+        run.violations.is_empty(),
+        "violations: {:?}",
+        run.violations
+    );
+}
+
+async fn located_version() -> String {
+    let run_root = tempfile::tempdir().unwrap();
+    let (_backend, locator) = default_backend(None, run_root.path());
+    locator.locate().await.expect("locate claude").version
+}
+
+/// The Chat qualification run: PlainChat plus the three OwnedMcpChat checks
+/// against one CLI version. With `AGENTKIT_QUALIFICATION_LEDGER` set it
+/// appends one `plainChat` and one `ownedMcpChat` record to that ledger.
+#[tokio::test]
+#[ignore = "live: needs a signed-in claude CLI and AGENTKIT_LIVE_CLAUDE=1"]
+async fn qualify_the_chat_profiles() {
+    if !live_enabled() {
+        return;
+    }
+    let version = located_version().await;
+    check_plain_chat_answers_without_tools().await;
+    check_tool_call_reaches_the_broker_and_returns_plain_text().await;
+    check_denied_tool_never_executes().await;
+    check_user_stop_during_approval_interrupts_the_turn().await;
+    assert_eq!(
+        located_version().await,
+        version,
+        "the CLI changed during the qualification run"
+    );
+    let Ok(ledger) = std::env::var("AGENTKIT_QUALIFICATION_LEDGER") else {
+        println!("chat qualification passed for {version}; no ledger written");
+        return;
+    };
+    let source = std::env::var("AGENTKIT_QUALIFICATION_SOURCE")
+        .unwrap_or_else(|_| "qualification:agentkit-native-broker/live_claude_mcp".into());
+    for profile in [PLAIN_CHAT_PROFILE, OWNED_MCP_CHAT_PROFILE] {
+        let record = QualificationRecord {
+            version: version.clone(),
+            os: std::env::consts::OS.into(),
+            profile: profile.into(),
+            qualified_at: qualification_ledger::now_rfc3339(),
+            source: source.clone(),
+        };
+        qualification_ledger::append(Path::new(&ledger), record).expect("write the ledger");
+    }
+    println!("chat qualification recorded for {version} in {ledger}");
 }
