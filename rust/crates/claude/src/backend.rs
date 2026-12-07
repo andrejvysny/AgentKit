@@ -209,9 +209,17 @@ impl NativeBackend for ClaudeCodeBackend {
                 return Err(e);
             }
         };
-        // Stable cwd shared by every attempt (see `build_launch_plan`);
-        // created idempotently and NEVER removed by per-attempt cleanup.
-        if let Err(e) = ensure_private_dir(&plan.cwd, "cwd") {
+        // Coding runs in the user's own workspace: it must already exist and
+        // its permissions are the user's, never tightened here. Chat
+        // profiles get the stable AgentKit-owned cwd shared by every attempt
+        // (see `build_launch_plan`), created idempotently and NEVER removed
+        // by per-attempt cleanup.
+        let cwd_ready = if target.profile == NativeProfile::Coding {
+            ensure_existing_workspace(&plan.cwd)
+        } else {
+            ensure_private_dir(&plan.cwd, "cwd")
+        };
+        if let Err(e) = cwd_ready {
             let _ = std::fs::remove_dir_all(&per_run_dir);
             return Err(e);
         }
@@ -273,6 +281,24 @@ fn ensure_private_dir(dir: &std::path::Path, field: &'static str) -> Result<(), 
     // create …" / "cannot tighten …"); that text is the refusal detail.
     agentkit_sys::create_private_dir(dir)
         .map_err(|e| NativeRefusal::new(field, e.to_string(), true))
+}
+
+/// Check that the Coding workspace is an existing directory, without
+/// creating it or changing its mode.
+fn ensure_existing_workspace(dir: &std::path::Path) -> Result<(), NativeRefusal> {
+    match std::fs::metadata(dir) {
+        Ok(md) if md.is_dir() => Ok(()),
+        Ok(_) => Err(NativeRefusal::new(
+            "coding_workspace_invalid",
+            format!("workspace is not a directory: {}", dir.display()),
+            false,
+        )),
+        Err(e) => Err(NativeRefusal::new(
+            "coding_workspace_invalid",
+            format!("workspace is not accessible: {}: {e}", dir.display()),
+            false,
+        )),
+    }
 }
 
 /// Create the private run directory (0700) and stage its files (0600).
@@ -577,6 +603,86 @@ mod tests {
         assert_eq!(names.len(), 2, "{names:?}");
         assert_eq!(names[1], "cwd");
         assert!(names[0].starts_with(crate::launch::PRIVATE_RUN_DIR_PREFIX));
+    }
+
+    fn coding_target_in(workspace: &std::path::Path) -> NativeExecutionTarget {
+        let mut t = plain_target(&GOOD_PATH);
+        t.profile = NativeProfile::Coding;
+        for flag in ["coding", "strict-mcp-config"] {
+            t.capabilities.flags.insert(
+                flag.into(),
+                agentkit_native::CapabilityState::Supported {
+                    qualified_version: "2.1.310".into(),
+                    evidence: "test".into(),
+                },
+            );
+        }
+        t.coding = Some(agentkit_native::CodingPolicy {
+            workspace: workspace.display().to_string(),
+            permission_mode: agentkit_native::CodingPermissionMode::Ask,
+            tools: vec!["Read".into()],
+            deny: vec![],
+        });
+        t
+    }
+
+    fn coding_broker() -> McpEndpointSpec {
+        McpEndpointSpec {
+            server_name: "onemind".into(),
+            broker_tool_names: vec![],
+            stdio_command: Some(vec!["/bin/bridge".into()]),
+            http_url: None,
+            auth_token: None,
+            permission_prompt_tool: Some("mcp__onemind__permission_prompt".into()),
+        }
+    }
+
+    #[test]
+    fn plan_turn_coding_never_changes_the_workspace_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let backend = backend_in(&tmp);
+        let workspace = tmp.path().join("repo");
+        std::fs::create_dir(&workspace).unwrap();
+        std::fs::set_permissions(&workspace, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let input = turn_input(TurnResume::Fresh {
+            seed_history: vec![],
+        });
+        let plan = backend
+            .plan_turn(
+                &coding_target_in(&workspace),
+                &input,
+                Some(&coding_broker()),
+            )
+            .unwrap();
+        assert_eq!(plan.cwd, workspace);
+        assert_eq!(
+            std::fs::metadata(&workspace).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+
+    #[test]
+    fn plan_turn_coding_refuses_a_missing_workspace_without_creating_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backend = backend_in(&tmp);
+        let workspace = tmp.path().join("absent");
+        let input = turn_input(TurnResume::Fresh {
+            seed_history: vec![],
+        });
+        let err = backend
+            .plan_turn(
+                &coding_target_in(&workspace),
+                &input,
+                Some(&coding_broker()),
+            )
+            .unwrap_err();
+        assert_eq!(err.code, "coding_workspace_invalid");
+        assert!(!workspace.exists());
+        let leftover = std::fs::read_dir(tmp.path().join("runs"))
+            .map(|d| d.count())
+            .unwrap_or(0);
+        assert_eq!(leftover, 0);
     }
 
     #[test]
