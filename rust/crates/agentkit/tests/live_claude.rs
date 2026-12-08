@@ -81,6 +81,7 @@ fn target(evidence: &ExecutableEvidence) -> NativeExecutionTarget {
         content: ContentPolicy::default(),
         feature_class: None,
         coding: None,
+        advisor_model: None,
     }
 }
 

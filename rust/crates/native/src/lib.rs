@@ -49,9 +49,9 @@ pub use capability::{
 };
 pub use error::{NativeError, NativeRefusal, NativeResult};
 pub use events::{
-    BillingInclusion, FailureClass, McpServerStatus, NativeEvent, NativeNormalizedUsage,
-    NativeTerminalOutcome, NativeUsage, ProcessTerminalEvidence, TokenSet, UsageProvenance,
-    VendorToolPhase,
+    AdvisorOutcome, AdvisorUsage, BillingInclusion, FailureClass, McpServerStatus, NativeEvent,
+    NativeNormalizedUsage, NativeTerminalOutcome, NativeUsage, ProcessTerminalEvidence, TokenSet,
+    UsageProvenance, VendorToolPhase,
 };
 pub use frozen::{
     BROKER_PAYLOAD_KEY, BrokerLimitsSpec, BrokerSpec, BrokerToolSpec,
@@ -81,5 +81,6 @@ pub use repository::{
 pub use target::{
     AuthExpectation, CONTENT_POLICY_VERSION, CONTENT_SCHEMA_VERSION, CodingPermissionMode,
     CodingPolicy, ContentPolicy, EXECUTION_TARGET_SCHEMA_VERSION, ExecutionTarget, FeatureClass,
-    ModelLoopTarget, NativeExecutionTarget, NativeProfile,
+    MAX_ADVISOR_MODEL_LEN, ModelLoopTarget, NativeExecutionTarget, NativeProfile,
+    is_valid_advisor_model,
 };

@@ -162,6 +162,11 @@ fn set_flag_value(argv: &mut [String], flag: &str, value: String) {
 /// filesystem commands, spike Q-10) and `FullAuto` (shell is never
 /// preapproved).
 pub fn coding_settings_json(policy: &CodingPolicy) -> String {
+    format!("{}\n", coding_settings_value(policy))
+}
+
+/// The pinned Coding settings as a JSON object ([`coding_settings_json`]).
+pub(crate) fn coding_settings_value(policy: &CodingPolicy) -> serde_json::Value {
     let deny: Vec<&str> = BASE_DENY
         .iter()
         .copied()
@@ -174,7 +179,7 @@ pub fn coding_settings_json(policy: &CodingPolicy) -> String {
     ) {
         permissions["ask"] = json!(["Bash"]);
     }
-    format!("{}\n", json!({ "permissions": permissions }))
+    json!({ "permissions": permissions })
 }
 
 /// Reads the workspace `CLAUDE.md` as bounded, untrusted context (spec

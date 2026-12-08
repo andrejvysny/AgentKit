@@ -60,6 +60,12 @@ pub const JSON_SCHEMA_FLOOR: (u32, u32, u32) = (2, 1, 336);
 /// live qualification.
 pub const CODING_FLOOR: (u32, u32, u32) = (2, 1, 336);
 
+/// Floor for the `advisor-model` capability (ADR 0049): the oldest
+/// installed CLI (2.1.335) whose bundle carries the `advisorModel` settings
+/// key and the `advisor_tool_result` block type. A read-only string
+/// observation, never a live run, so the flag is never `Supported`.
+pub const ADVISOR_FLOOR: (u32, u32, u32) = (2, 1, 335);
+
 /// Honest qualification ledger (review §3: minimum feature compatibility is
 /// not tested readiness). A capability flag reaches
 /// [`agentkit_native::CapabilityState::Supported`] only once a live
@@ -952,6 +958,24 @@ impl ClaudeSupportMatrix {
                     },
                 );
                 flags.insert(
+                    "advisor-model".to_owned(),
+                    if version_at_least(triple, ADVISOR_FLOOR) {
+                        CapabilityState::Capable {
+                            reason: format!(
+                                "advisor floor {}.{}.{} met; settings key observed in the CLI bundle, no recorded live qualification",
+                                ADVISOR_FLOOR.0, ADVISOR_FLOOR.1, ADVISOR_FLOOR.2
+                            ),
+                        }
+                    } else {
+                        CapabilityState::Unsupported {
+                            reason: format!(
+                                "version below advisor floor {}.{}.{}",
+                                ADVISOR_FLOOR.0, ADVISOR_FLOOR.1, ADVISOR_FLOOR.2
+                            ),
+                        }
+                    },
+                );
+                flags.insert(
                     "coding".to_owned(),
                     if version_at_least(triple, CODING_FLOOR) {
                         CapabilityState::Capable {
@@ -1712,6 +1736,24 @@ mod tests {
     }
 
     #[test]
+    fn advisor_model_follows_its_floor_and_is_never_supported() {
+        let below = ClaudeSupportMatrix::snapshot(Some("2.1.334"));
+        assert!(
+            matches!(below.state("advisor-model"), CapabilityState::Unsupported { reason } if reason.contains("2.1.335")),
+            "advisor-model must be unsupported below its floor"
+        );
+        let unqualified = ClaudeSupportMatrix::snapshot(Some("2.1.258"));
+        assert!(!unqualified.supports("advisor-model"));
+        for version in ["2.1.335", "2.1.339"] {
+            let at = ClaudeSupportMatrix::snapshot(Some(version));
+            assert!(at.state("advisor-model").is_capable(), "{version}");
+            assert!(!at.state("advisor-model").is_supported(), "{version}");
+        }
+        let unknown = ClaudeSupportMatrix::snapshot(None);
+        assert_eq!(unknown.state("advisor-model"), CapabilityState::Unknown);
+    }
+
+    #[test]
     fn matrix_compatible_version_admits_required_flags() {
         let snap = ClaudeSupportMatrix::snapshot(Some("2.1.310"));
         assert_eq!(snap.backend, "claude-code");
@@ -1945,6 +1987,7 @@ mod tests {
             content: ContentPolicy::default(),
             feature_class: None,
             coding: None,
+            advisor_model: None,
         })
     }
 

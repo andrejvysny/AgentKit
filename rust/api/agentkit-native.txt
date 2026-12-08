@@ -28,6 +28,11 @@ pub enum agentkit_native::AdmissionVerdict
 pub agentkit_native::AdmissionVerdict::Admit
 pub agentkit_native::AdmissionVerdict::Defer(agentkit_native::AdmissionDeferral)
 pub agentkit_native::AdmissionVerdict::Refuse(agentkit_native::AdmissionRefusal)
+pub enum agentkit_native::AdvisorOutcome
+pub agentkit_native::AdvisorOutcome::Advice
+pub agentkit_native::AdvisorOutcome::Error
+pub agentkit_native::AdvisorOutcome::Redacted
+pub agentkit_native::AdvisorOutcome::Unknown
 pub enum agentkit_native::AnswerDisposition
 pub agentkit_native::AnswerDisposition::Accepted
 pub agentkit_native::AnswerDisposition::Accepted::answered_at_ms: i64
@@ -152,6 +157,13 @@ pub agentkit_native::NativeError::Transport
 pub agentkit_native::NativeError::Transport::code: alloc::string::String
 pub agentkit_native::NativeError::Transport::message: alloc::string::String
 pub enum agentkit_native::NativeEvent
+pub agentkit_native::NativeEvent::AdvisorConsulted
+pub agentkit_native::NativeEvent::AdvisorConsulted::error_code: core::option::Option<alloc::string::String>
+pub agentkit_native::NativeEvent::AdvisorConsulted::outcome: agentkit_native::AdvisorOutcome
+pub agentkit_native::NativeEvent::AdvisorConsulted::parent_tool_use_id: core::option::Option<alloc::string::String>
+pub agentkit_native::NativeEvent::AdvisorConsulted::stop_reason: core::option::Option<alloc::string::String>
+pub agentkit_native::NativeEvent::AdvisorConsulted::text: core::option::Option<alloc::string::String>
+pub agentkit_native::NativeEvent::AdvisorConsulted::vendor_tool_use_id: alloc::string::String
 pub agentkit_native::NativeEvent::CompactBoundary
 pub agentkit_native::NativeEvent::CompactBoundary::trigger: core::option::Option<alloc::string::String>
 pub agentkit_native::NativeEvent::Init
@@ -280,6 +292,10 @@ pub agentkit_native::AdmissionSnapshot::live_background: u32
 pub agentkit_native::AdmissionSnapshot::live_interactive: u32
 pub agentkit_native::AdmissionSnapshot::oldest_background_in_window: core::option::Option<i64>
 pub agentkit_native::AdmissionSnapshot::paused_until: core::option::Option<i64>
+pub struct agentkit_native::AdvisorUsage
+pub agentkit_native::AdvisorUsage::iterations: u32
+pub agentkit_native::AdvisorUsage::model: core::option::Option<alloc::string::String>
+pub agentkit_native::AdvisorUsage::tokens: agentkit_native::TokenSet
 pub struct agentkit_native::AnswerSubmission
 pub agentkit_native::AnswerSubmission::answer_id: alloc::string::String
 pub agentkit_native::AnswerSubmission::decision: agentkit_native::Decision
@@ -441,6 +457,7 @@ pub agentkit_native::NativeContinuationBinding::state: alloc::string::String
 pub agentkit_native::NativeContinuationBinding::system_prompt_revision: core::option::Option<alloc::string::String>
 pub agentkit_native::NativeContinuationBinding::vendor_session_id: alloc::string::String
 pub struct agentkit_native::NativeExecutionTarget
+pub agentkit_native::NativeExecutionTarget::advisor_model: core::option::Option<alloc::string::String>
 pub agentkit_native::NativeExecutionTarget::auth_expectation: agentkit_native::AuthExpectation
 pub agentkit_native::NativeExecutionTarget::backend: alloc::string::String
 pub agentkit_native::NativeExecutionTarget::backend_version: core::option::Option<alloc::string::String>
@@ -483,6 +500,7 @@ pub agentkit_native::NativeSessionBinding::state: alloc::string::String
 pub agentkit_native::NativeSessionBinding::task_id: alloc::string::String
 pub agentkit_native::NativeSessionBinding::vendor_session_id: alloc::string::String
 pub struct agentkit_native::NativeUsage
+pub agentkit_native::NativeUsage::advisor: core::option::Option<alloc::boxed::Box<agentkit_native::AdvisorUsage>>
 pub agentkit_native::NativeUsage::api_equivalent_estimate_usd: core::option::Option<f64>
 pub agentkit_native::NativeUsage::billing_inclusion: agentkit_native::BillingInclusion
 pub agentkit_native::NativeUsage::cumulative: core::option::Option<agentkit_native::TokenSet>
@@ -569,6 +587,7 @@ pub const agentkit_native::CONTENT_SCHEMA_VERSION: &str
 pub const agentkit_native::CONTINUATION_SCOPE_PAYLOAD_KEY: &str
 pub const agentkit_native::EXECUTION_TARGET_PAYLOAD_KEY: &str
 pub const agentkit_native::EXECUTION_TARGET_SCHEMA_VERSION: u32
+pub const agentkit_native::MAX_ADVISOR_MODEL_LEN: usize
 pub const agentkit_native::MAX_IMAGE_BYTES: usize
 pub const agentkit_native::MAX_TURN_IMAGES: usize
 pub const agentkit_native::STDERR_TAIL_MAX_BYTES: usize
@@ -634,6 +653,7 @@ pub fn agentkit_native::canonical_digest(&serde_json::value::Value) -> alloc::st
 pub async fn agentkit_native::collect_frames(&mut dyn agentkit_native::OwnedChildHandle, &mut dyn agentkit_native::StreamFrameAdapter) -> core::result::Result<(alloc::vec::Vec<agentkit_native::NativeEvent>, core::option::Option<agentkit_native::TransportFault>), agentkit_native::NativeError>
 pub fn agentkit_native::decide(&agentkit_native::AdmissionSnapshot, agentkit_native::AdmissionClass, &agentkit_native::AdmissionPolicy, i64) -> agentkit_native::AdmissionVerdict
 pub fn agentkit_native::fingerprint(&serde_json::value::Value) -> alloc::string::String
+pub fn agentkit_native::is_valid_advisor_model(&str) -> bool
 pub fn agentkit_native::parse_target(&serde_json::value::Value) -> core::result::Result<agentkit_native::ExecutionTarget, alloc::string::String>
 pub fn agentkit_native::pause_until(core::option::Option<f64>, i64, i64) -> i64
 pub fn agentkit_native::sha256_hex(&[u8]) -> alloc::string::String

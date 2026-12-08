@@ -190,6 +190,7 @@ async fn run_profile_turn(
         content: ContentPolicy::default(),
         feature_class: None,
         coding: None,
+        advisor_model: None,
     };
     let authority = Arc::new(Authority {
         executed: Mutex::new(Vec::new()),

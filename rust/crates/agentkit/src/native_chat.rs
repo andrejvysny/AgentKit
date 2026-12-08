@@ -232,6 +232,7 @@ impl NativeChat {
             content: ContentPolicy::default(),
             feature_class: Some(FeatureClass::Chat),
             coding: None,
+            advisor_model: None,
         }
     }
 

@@ -37,6 +37,7 @@ pub fn well_known_flags() -> &'static [&'static str] {
         "generation",
         "json-schema-output",
         "coding",
+        "advisor-model",
     ]
 }
 
@@ -221,6 +222,9 @@ fn validate_native_target(native: &NativeExecutionTarget) -> Result<(), Vec<Capa
     require(native, profile_flag, &mut violations);
     require(native, "text-input", &mut violations);
     require(native, "extracted-text-input", &mut violations);
+    if let Some(model) = native.advisor_model.as_deref() {
+        validate_advisor(native, model, &mut violations);
+    }
 
     // Content modalities must be backed by capability evidence both ways:
     // policy enabling a modality requires support, and unsupported
@@ -276,6 +280,28 @@ fn validate_native_target(native: &NativeExecutionTarget) -> Result<(), Vec<Capa
     } else {
         Err(violations)
     }
+}
+
+/// The vendor advisor (ADR 0049): a valid model id, a profile that runs
+/// an agentic turn, and the `advisor-model` capability.
+fn validate_advisor(
+    native: &NativeExecutionTarget,
+    model: &str,
+    violations: &mut Vec<CapabilityViolation>,
+) {
+    if native.profile == NativeProfile::Generation {
+        violations.push(CapabilityViolation {
+            code: "advisor_profile_unsupported",
+            detail: "the Generation profile cannot use the vendor advisor".into(),
+        });
+    }
+    if !crate::target::is_valid_advisor_model(model) {
+        violations.push(CapabilityViolation {
+            code: "advisor_model_invalid",
+            detail: format!("advisor model {model:?} is not an accepted model id"),
+        });
+    }
+    require(native, "advisor-model", violations);
 }
 
 fn require(native: &NativeExecutionTarget, flag: &str, violations: &mut Vec<CapabilityViolation>) {
@@ -347,7 +373,53 @@ mod tests {
             content: ContentPolicy::default(),
             feature_class: None,
             coding: None,
+            advisor_model: None,
         }
+    }
+
+    fn codes(t: NativeExecutionTarget) -> Vec<&'static str> {
+        validate_execution_target(&ExecutionTarget::Native(t))
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|v| v.code)
+            .collect()
+    }
+
+    #[test]
+    fn advisor_model_requires_capability_valid_id_and_agentic_profile() {
+        let capable = CapabilityState::Capable {
+            reason: "floor met".into(),
+        };
+        let mut snap = matrix(unsupported(), supported());
+        snap.flags.insert("generation".into(), supported());
+        snap.flags.insert("advisor-model".into(), capable);
+        let mut t = target(NativeProfile::PlainChat, snap.clone());
+        t.advisor_model = Some("fable".into());
+        assert_eq!(codes(t.clone()), Vec::<&str>::new());
+        t.profile = NativeProfile::OwnedMcpChat;
+        assert_eq!(codes(t.clone()), Vec::<&str>::new());
+
+        t.profile = NativeProfile::Generation;
+        assert_eq!(codes(t.clone()), vec!["advisor_profile_unsupported"]);
+
+        t.profile = NativeProfile::PlainChat;
+        t.advisor_model = Some("Fable; rm".into());
+        assert_eq!(codes(t.clone()), vec!["advisor_model_invalid"]);
+        t.advisor_model = Some(String::new());
+        assert_eq!(codes(t.clone()), vec!["advisor_model_invalid"]);
+
+        t.advisor_model = Some("fable".into());
+        t.capabilities.flags.remove("advisor-model");
+        assert_eq!(codes(t.clone()), vec!["capability_unknown"]);
+        t.capabilities
+            .flags
+            .insert("advisor-model".into(), unsupported());
+        assert_eq!(codes(t.clone()), vec!["capability_unsupported"]);
+
+        // No advisor: the flag is never consulted.
+        t.advisor_model = None;
+        assert_eq!(codes(t), Vec::<&str>::new());
     }
 
     #[test]

@@ -55,6 +55,9 @@ pub(crate) fn remember(pending: &mut Option<NativeUsage>, usage: &NativeUsage) {
     if usage.provider_raw.is_some() {
         current.provider_raw = usage.provider_raw.clone();
     }
+    if usage.advisor.is_some() {
+        current.advisor = usage.advisor.clone();
+    }
 }
 
 fn add(left: Option<u64>, right: Option<u64>) -> Option<u64> {
@@ -145,6 +148,28 @@ mod tests {
         assert_eq!(normalized.input_uncached, Some(4));
         assert_eq!(normalized.output, Some(117));
         assert_eq!(pending.provider_raw, Some(json!({"input_tokens": 4})));
+    }
+
+    #[test]
+    fn a_later_update_keeps_advisor_usage() {
+        let advisor = agentkit_native::AdvisorUsage {
+            iterations: 1,
+            model: Some("fable".into()),
+            ..Default::default()
+        };
+        let counters = |advisor| NativeUsage {
+            normalized: Some(NativeNormalizedUsage {
+                output: Some(1),
+                ..Default::default()
+            }),
+            advisor,
+            ..Default::default()
+        };
+        let mut pending = None;
+        remember(&mut pending, &counters(None));
+        remember(&mut pending, &counters(Some(Box::new(advisor.clone()))));
+        remember(&mut pending, &counters(None));
+        assert_eq!(pending.unwrap().advisor, Some(Box::new(advisor)));
     }
 
     #[test]

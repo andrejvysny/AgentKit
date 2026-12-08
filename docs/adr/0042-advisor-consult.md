@@ -151,3 +151,12 @@ same pattern for every provider, local models included.
 - The host decides which advisor may pair with which executor, who may
   consent to sending a local transcript to a cloud advisor, and which models
   get the strict profile and the triggers.
+- Amendment (2026-12-08): a host may resolve the advisor's provider to the
+  local Claude Code CLI through the advisor-only exception recorded in ADR
+  0043. Nothing in the consult changes: it is still one tool-less inference
+  on the advisor's `ChatProvider`.
+- Amendment (2026-12-08) to §13: the Claude native lane's own advisor
+  (`advisorModel` in the per-run settings) is now decided in
+  [ADR 0049](0049-claude-cli-advisor-on-native-turns.md). It is the CLI's
+  server-side advisor, not this consult: no `Consultant` and no
+  `maxUsesPerTurn`. AgentKit only pins the model and reports each consult.

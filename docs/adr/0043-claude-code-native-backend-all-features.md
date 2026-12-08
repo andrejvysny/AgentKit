@@ -108,6 +108,21 @@ Facts that shape the decision (verified 2026-12-03, CLI 2.1.335):
 - OneMind routes `Generation` features at its service layer. No `ChatProvider`
   wraps the CLI, so the Claude subscription never appears as a raw model to
   AgentKit's own loop. OneMind Agent cannot use it as its model.
+  **Amendment (2026-12-08, owner decision):** one exception, the advisor
+  consult (ADR 0042). OneMind may resolve a host-built advisor snapshot
+  (`kind: claude-code`, `metadata.role: "advisor"`) to a `ChatProvider` that
+  runs one `Generation` turn per consult: advisor system text by file, the
+  quoted transcript on stdin, no tools, no session persistence. The
+  provider is refused for any snapshot without the advisor mark, so it is
+  never an executor model. It runs only where the native lane is built
+  (desktop) and only once the `Generation` profile is qualified; until then
+  every consult reports the advisor unavailable. The adapter lives in the
+  consumer; AgentKit is unchanged.
+- Amendment (2026-12-08): decision 3's pinned settings file may also carry
+  `advisorModel` when the frozen target names a vendor advisor
+  ([ADR 0049](0049-claude-cli-advisor-on-native-turns.md)). The key enters
+  `config_identity` only when present, so advisor-less identities are
+  unchanged. `Generation` refuses it.
 - Coding sessions live in the user's own vendor session store unless a later
   decision isolates it. Users see them in `claude --resume`.
 - Interactive coding remains unavailable if both the CLI host and the SDK

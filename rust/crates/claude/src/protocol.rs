@@ -34,6 +34,14 @@
 //!   marker ([`ClaudeStreamAdapter::redacted_thinking_markers`]), never to
 //!   reasoning or visible text, and never stops its sibling blocks
 //!   (review round-4 F9)
+//! * assistant `{"type":"server_tool_use","name":"advisor","id":S}` and
+//!   `{"type":"advisor_tool_result","tool_use_id":S,"content":{..}}` blocks
+//!   — the vendor's built-in advisor (ADR 0049, shape from the public
+//!   Messages API types, not yet seen live): one
+//!   [`NativeEvent::AdvisorConsulted`] per result block, never a protocol
+//!   violation and never root text; the same blocks inside `stream_event`
+//!   `content_block_start` are framing and ignored, so a consult is
+//!   reported once, from the complete message
 //! * `{"type":"user","message":{"content":[{"type":"tool_result",
 //!    "tool_use_id":S,..}]},"session_id":S,"parent_tool_use_id":S?}`
 //! * `{"type":"stream_event","event":{"type":"content_block_delta",
@@ -68,9 +76,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use agentkit_native::{
-    AuthMode, BillingInclusion, FailureClass, FinishDisposition, McpServerStatus, NativeEvent,
-    NativeRefusal, NativeTerminalOutcome, NativeUsage, ProcessExit, ProtocolViolation,
-    ResolvedImage, StreamFrameAdapter, TokenSet, UsageProvenance, VendorToolPhase,
+    AdvisorOutcome, AdvisorUsage, AuthMode, BillingInclusion, FailureClass, FinishDisposition,
+    McpServerStatus, NativeEvent, NativeRefusal, NativeTerminalOutcome, NativeUsage, ProcessExit,
+    ProtocolViolation, ResolvedImage, StreamFrameAdapter, TokenSet, UsageProvenance,
+    VendorToolPhase,
 };
 
 /// Minimum official CLI version this adapter's protocol handling is
@@ -639,6 +648,22 @@ impl ClaudeStreamAdapter {
                         self.record_redacted_thinking(block);
                     }
                 }
+                // The vendor's server-side advisor call (ADR 0049). Its
+                // result block in the same message carries the outcome;
+                // the call itself only names the id. Other server tools
+                // stay tolerated-and-counted.
+                "server_tool_use"
+                    if block.get("name").and_then(Value::as_str) == Some("advisor") =>
+                {
+                    if let Some(id) = block.get("id").and_then(Value::as_str) {
+                        self.remember_tool_name(id, "advisor");
+                    }
+                }
+                // Never a protocol violation: an unusable block is counted.
+                "advisor_tool_result" => match advisor_consulted(block, parent.clone()) {
+                    Some(event) => events.push(event),
+                    None => self.note_ignored("block:advisor_tool_result".to_owned()),
+                },
                 // Unknown block types are skipped (counted); siblings still
                 // process.
                 other => {
@@ -1043,7 +1068,46 @@ fn result_usage(frame: &Value) -> Option<NativeUsage> {
             UsageProvenance::Unknown
         },
         billing_inclusion: BillingInclusion::Unknown,
+        advisor: advisor_usage(usage),
     })
+}
+
+/// Advisor sub-inference usage from `usage.iterations` entries of type
+/// `advisor_message` (ADR 0049; Messages API shape, not yet seen in a live
+/// CLI result frame). `None` when there is no such entry. A counter is
+/// summed only when every entry reports it; otherwise it stays unknown.
+fn advisor_usage(usage: &Value) -> Option<Box<AdvisorUsage>> {
+    let entries: Vec<&Value> = usage
+        .get("iterations")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|e| e.get("type").and_then(Value::as_str) == Some("advisor_message"))
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    let sum = |key: &str| {
+        entries.iter().try_fold(0u64, |total, entry| {
+            total.checked_add(entry.get(key).and_then(Value::as_u64)?)
+        })
+    };
+    let mut models = entries
+        .iter()
+        .map(|e| e.get("model").and_then(Value::as_str));
+    let first = models.next().flatten();
+    let model = first
+        .filter(|m| models.all(|other| other == Some(*m)))
+        .map(str::to_owned);
+    Some(Box::new(AdvisorUsage {
+        iterations: u32::try_from(entries.len()).unwrap_or(u32::MAX),
+        model,
+        tokens: TokenSet {
+            input_tokens: sum("input_tokens"),
+            output_tokens: sum("output_tokens"),
+            cache_read_tokens: sum("cache_read_input_tokens"),
+            cache_write_tokens: sum("cache_creation_input_tokens"),
+        },
+    }))
 }
 
 /// Reserved for a future vendor cumulative counter field
@@ -1117,14 +1181,60 @@ fn tool_result_text(block: &Value) -> Option<String> {
         }
         _ => return None,
     };
+    Some(clip_tool_text(text))
+}
+
+/// Clip tool text to 16 KiB on a char boundary with a visible marker.
+fn clip_tool_text(text: String) -> String {
     if text.len() <= MAX_TOOL_RESULT_BYTES {
-        return Some(text);
+        return text;
     }
     let mut end = MAX_TOOL_RESULT_BYTES;
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    Some(format!("{}{TOOL_RESULT_TRUNCATION_MARKER}", &text[..end]))
+    format!("{}{TOOL_RESULT_TRUNCATION_MARKER}", &text[..end])
+}
+
+/// Normalize an `advisor_tool_result` block (ADR 0049; shape from the
+/// public Messages API types, not yet seen in a live CLI stream):
+/// `{"tool_use_id":S,"content":{"type":"advisor_result","text":S,
+/// "stop_reason":S|null} | {"type":"advisor_redacted_result",
+/// "encrypted_content":S,..} | {"type":"advisor_tool_result_error",
+/// "error_code":S}}`. Every field is optional except the id; an unknown
+/// content shape is [`AdvisorOutcome::Unknown`]. The encrypted advice is
+/// never retained.
+fn advisor_consulted(block: &Value, parent: Option<String>) -> Option<NativeEvent> {
+    let id = block.get("tool_use_id").and_then(Value::as_str)?;
+    let content = block.get("content");
+    let field = |key: &str| {
+        content
+            .and_then(|c| c.get(key))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let outcome = match content.and_then(|c| c.get("type")).and_then(Value::as_str) {
+        Some("advisor_result") => AdvisorOutcome::Advice,
+        Some("advisor_redacted_result") => AdvisorOutcome::Redacted,
+        Some("advisor_tool_result_error") => AdvisorOutcome::Error,
+        _ => AdvisorOutcome::Unknown,
+    };
+    let text = match outcome {
+        AdvisorOutcome::Advice => field("text").map(clip_tool_text),
+        _ => None,
+    };
+    let error_code = match outcome {
+        AdvisorOutcome::Error => field("error_code"),
+        _ => None,
+    };
+    Some(NativeEvent::AdvisorConsulted {
+        vendor_tool_use_id: id.to_owned(),
+        outcome,
+        text,
+        error_code,
+        stop_reason: field("stop_reason"),
+        parent_tool_use_id: parent,
+    })
 }
 
 /// Cap on retained redacted-thinking opaque markers per turn (review
@@ -1602,6 +1712,9 @@ fn classify_result(ev: &ResultEvidence) -> FailureClass {
         FailureClass::Internal
     }
 }
+
+#[cfg(test)]
+mod advisor_tests;
 
 #[cfg(test)]
 mod tests {

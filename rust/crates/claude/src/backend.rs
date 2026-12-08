@@ -19,7 +19,7 @@ use agentkit_native::{
 
 use crate::discovery::{ClaudeSupportMatrix, recheck_replaced};
 use crate::launch::{
-    BACKEND_ID, build_launch_plan, coding_settings_json, new_per_run_dir,
+    BACKEND_ID, build_launch_plan, new_per_run_dir, pinned_settings_json,
     write_per_run_files_with_settings,
 };
 use crate::protocol::{
@@ -226,10 +226,7 @@ impl NativeBackend for ClaudeCodeBackend {
             let _ = std::fs::remove_dir_all(&per_run_dir);
             return Err(e);
         }
-        let settings = match &target.coding {
-            Some(policy) if target.profile == NativeProfile::Coding => coding_settings_json(policy),
-            _ => "{}\n".to_owned(),
-        };
+        let settings = pinned_settings_json(target);
         if let Err(e) = stage_run_dir(&per_run_dir, &settings, input.system_prompt.as_deref(), mcp)
         {
             let _ = std::fs::remove_dir_all(&per_run_dir);
@@ -691,6 +688,31 @@ mod tests {
             std::fs::metadata(&workspace).unwrap().permissions().mode() & 0o777,
             0o755
         );
+    }
+
+    /// ADR 0049: the staged settings file carries `advisorModel` only when
+    /// the target freezes an advisor; without one it stays `{}`.
+    #[test]
+    fn plan_turn_pins_the_advisor_into_the_staged_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backend = backend_in(&tmp);
+        let input = turn_input(TurnResume::Fresh {
+            seed_history: vec![],
+        });
+        let staged = |t: &NativeExecutionTarget| {
+            let plan = backend.plan_turn(t, &input, None).unwrap();
+            std::fs::read_to_string(plan.per_run_dir.join("settings.json")).unwrap()
+        };
+        let mut t = plain_target(&GOOD_PATH);
+        assert_eq!(staged(&t), "{}\n");
+        t.advisor_model = Some("fable".into());
+        t.capabilities.flags.insert(
+            "advisor-model".into(),
+            agentkit_native::CapabilityState::Capable {
+                reason: "test".into(),
+            },
+        );
+        assert_eq!(staged(&t), "{\"advisorModel\":\"fable\"}\n");
     }
 
     #[test]

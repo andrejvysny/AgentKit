@@ -86,6 +86,7 @@ pub fn plain_chat_target(config_identity: &str) -> NativeExecutionTarget {
         content: agentkit_native::ContentPolicy::default(),
         feature_class: None,
         coding: None,
+        advisor_model: None,
     }
 }
 
@@ -296,6 +297,7 @@ impl StreamFrameAdapter for ScriptedAdapter {
                     api_equivalent_estimate_usd: None,
                     estimate_provenance: UsageProvenance::VendorReported,
                     billing_inclusion: BillingInclusion::Unknown,
+                    advisor: None,
                 }),
                 permission_denials: vec![],
                 observed_model: Some(SCRIPTED_OBSERVED_MODEL.into()),

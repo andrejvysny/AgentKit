@@ -168,6 +168,7 @@ async fn run_coding(
             tools: vec!["Read".into(), "Write".into(), "Bash".into()],
             deny: vec![],
         }),
+        advisor_model: None,
     };
     let authority = Arc::new(Authority {
         allow,

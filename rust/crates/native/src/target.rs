@@ -183,6 +183,32 @@ pub struct NativeExecutionTarget {
     /// Coding policy; present exactly when `profile` is `Coding`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coding: Option<CodingPolicy>,
+    /// Model of the vendor's built-in advisor for this turn (ADR 0049),
+    /// e.g. `"fable"`. Pinned into the per-run settings, never into argv.
+    /// Refused on `Generation`; requires the `advisor-model` capability.
+    /// Absent on targets admitted before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advisor_model: Option<String>,
+}
+
+/// Longest accepted advisor model id (ADR 0049).
+pub const MAX_ADVISOR_MODEL_LEN: usize = 64;
+
+/// Whether `id` is an acceptable advisor model id: lowercase ASCII letters,
+/// digits, `.` and `-`, starting with a letter or digit, at most
+/// [`MAX_ADVISOR_MODEL_LEN`] bytes (`^[a-z0-9][a-z0-9.-]{0,63}$`). The id is
+/// written into a settings file, so nothing else is accepted.
+pub fn is_valid_advisor_model(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    let Some(first) = bytes.first() else {
+        return false;
+    };
+    let allowed = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    bytes.len() <= MAX_ADVISOR_MODEL_LEN
+        && allowed(first)
+        && bytes[1..]
+            .iter()
+            .all(|b| allowed(b) || matches!(b, b'.' | b'-'))
 }
 
 /// Product feature class of a native turn (ADR 0043 decision 7). Variants
@@ -331,7 +357,54 @@ mod tests {
             content: ContentPolicy::default(),
             feature_class: None,
             coding: None,
+            advisor_model: None,
         }
+    }
+
+    #[test]
+    fn advisor_model_is_additive_on_the_wire() {
+        let plain = native_target(NativeProfile::PlainChat);
+        let wire = serde_json::to_value(&plain).unwrap();
+        assert!(wire.get("advisorModel").is_none(), "absent stays absent");
+        // A payload persisted before the field existed still parses.
+        let back: NativeExecutionTarget = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(back.advisor_model, None);
+        let mut advised = plain.clone();
+        advised.advisor_model = Some("fable".into());
+        let wire = serde_json::to_value(&advised).unwrap();
+        assert_eq!(wire["advisorModel"], "fable");
+        let back: NativeExecutionTarget = serde_json::from_value(wire).unwrap();
+        assert_eq!(back, advised);
+        assert_ne!(advised.digest(), plain.digest());
+    }
+
+    #[test]
+    fn advisor_model_ids_follow_the_allow_list_shape() {
+        for ok in [
+            "fable",
+            "opus",
+            "claude-opus-4-5",
+            "claude-3.7-sonnet",
+            "a",
+            "9x",
+        ] {
+            assert!(is_valid_advisor_model(ok), "{ok}");
+        }
+        let long = "a".repeat(MAX_ADVISOR_MODEL_LEN + 1);
+        for bad in [
+            "",
+            "Fable",
+            "-opus",
+            ".opus",
+            "opus 4",
+            "opus\"}",
+            "claude-opus-4-5[1m]",
+            "opus/x",
+            long.as_str(),
+        ] {
+            assert!(!is_valid_advisor_model(bad), "{bad:?}");
+        }
+        assert!(is_valid_advisor_model(&"a".repeat(MAX_ADVISOR_MODEL_LEN)));
     }
 
     #[test]

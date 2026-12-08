@@ -93,6 +93,7 @@ fn native_target(profile: NativeProfile, plain_unknown: bool) -> NativeExecution
         content: agentkit_native::ContentPolicy::default(),
         feature_class: None,
         coding: None,
+        advisor_model: None,
     }
 }
 

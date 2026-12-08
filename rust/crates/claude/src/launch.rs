@@ -376,13 +376,42 @@ pub fn config_identity(
 ) -> String {
     let mut keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
     keys.sort_unstable();
-    canonical_digest(&json!({
+    let mut identity = json!({
         "backend": BACKEND_ID,
         "profile": target.profile,
         "argvTemplate": argv,
         "envKeys": keys,
         "systemPromptRevision": target.system_prompt_revision,
-    }))
+    });
+    // Present only with an advisor, so every advisor-less identity stays
+    // byte-identical to the one persisted before the field existed.
+    if let Some(model) = &target.advisor_model {
+        identity["advisorModel"] = json!(model);
+    }
+    canonical_digest(&identity)
+}
+
+/// The pinned `settings.json` body for a target: `{}` (Chat profiles) or
+/// the Coding rules ([`coding_settings_json`]), plus `advisorModel` when the
+/// target freezes a vendor advisor (ADR 0049). Without an advisor the body
+/// is byte-identical to the one pinned before advisors existed.
+pub fn pinned_settings_json(target: &NativeExecutionTarget) -> String {
+    let coding = target
+        .coding
+        .as_ref()
+        .filter(|_| target.profile == NativeProfile::Coding);
+    let Some(model) = target.advisor_model.as_deref() else {
+        return match coding {
+            Some(policy) => coding_settings_json(policy),
+            None => "{}\n".to_owned(),
+        };
+    };
+    let mut settings = match coding {
+        Some(policy) => coding::coding_settings_value(policy),
+        None => json!({}),
+    };
+    settings["advisorModel"] = json!(model);
+    format!("{settings}\n")
 }
 
 /// Stable per-attempt private run directory path under `run_root`
@@ -487,6 +516,7 @@ fn validate_shape(
             require_supported(target, "strict-mcp-config")?;
         }
     }
+    validate_advisor(target)?;
     if input.json_schema.is_some() && target.profile != NativeProfile::Generation {
         return Err(NativeRefusal::new(
             "json_schema_profile_unsupported",
@@ -563,6 +593,29 @@ fn validate_generation(
         require_supported(target, "json-schema-output")?;
     }
     Ok(())
+}
+
+/// The vendor advisor (ADR 0049): only on profiles that run an agentic
+/// turn, with an allow-listed model id and the `advisor-model` capability.
+fn validate_advisor(target: &NativeExecutionTarget) -> Result<(), NativeRefusal> {
+    let Some(model) = target.advisor_model.as_deref() else {
+        return Ok(());
+    };
+    if target.profile == NativeProfile::Generation {
+        return Err(NativeRefusal::new(
+            "advisor_profile_unsupported",
+            "the Generation profile cannot use the vendor advisor",
+            false,
+        ));
+    }
+    if !agentkit_native::is_valid_advisor_model(model) {
+        return Err(NativeRefusal::new(
+            "advisor_model_invalid",
+            format!("advisor model {model:?} is not an accepted model id"),
+            false,
+        ));
+    }
+    require_supported(target, "advisor-model")
 }
 
 fn require_supported(target: &NativeExecutionTarget, flag: &str) -> Result<(), NativeRefusal> {
@@ -684,6 +737,7 @@ pub(crate) mod tests_exports {
             content: ContentPolicy::default(),
             feature_class: None,
             coding: None,
+            advisor_model: None,
         }
     }
 
@@ -708,6 +762,8 @@ pub use coding::{
     CLAUDE_MD_MAX_BYTES, CODING_MAX_TURNS, coding_settings_json, read_workspace_claude_md,
 };
 
+#[cfg(test)]
+mod advisor_tests;
 #[cfg(test)]
 mod coding_tests;
 #[cfg(test)]
@@ -742,6 +798,7 @@ mod tests {
             content: ContentPolicy::default(),
             feature_class: None,
             coding: None,
+            advisor_model: None,
         }
     }
 

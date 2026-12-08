@@ -140,6 +140,57 @@ pub enum NativeEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trigger: Option<String>,
     },
+    /// The vendor's built-in advisor answered one consult (ADR 0049): a
+    /// server-side `advisor` call whose result the vendor model already
+    /// read. Progress data only; never terminal and never root text.
+    AdvisorConsulted {
+        /// Vendor id of the advisor call.
+        vendor_tool_use_id: String,
+        outcome: AdvisorOutcome,
+        /// `Advice` only: the advice text, clipped with a visible marker.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        /// `Error` only: the vendor error code (e.g. `max_uses_exceeded`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error_code: Option<String>,
+        /// The advisor's own stop reason (`max_tokens` = advice cut).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop_reason: Option<String>,
+        /// Vendor conversation the consult belongs to, as on
+        /// [`NativeEvent::ToolObservation`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_tool_use_id: Option<String>,
+    },
+}
+
+/// How one vendor advisor consult ended (ADR 0049). Additive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AdvisorOutcome {
+    /// Plain advice text came back.
+    Advice,
+    /// The advice came back encrypted; the executor model read it, the
+    /// host cannot.
+    Redacted,
+    /// The consult failed; the turn continues without advice.
+    Error,
+    /// A result shape this adapter does not know.
+    Unknown,
+}
+
+/// Advisor sub-inference usage the vendor reported alongside the turn's
+/// usage (ADR 0049). Kept apart from the executor counters: never added
+/// into `per_turn` or `normalized`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisorUsage {
+    /// Advisor iterations reported.
+    pub iterations: u32,
+    /// Advisor model, when every iteration names the same one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Summed counters; a counter missing from any iteration is unknown.
+    pub tokens: TokenSet,
 }
 
 /// Token counts as reported by the vendor; absent means unknown, never zero.
@@ -221,6 +272,9 @@ pub struct NativeUsage {
     pub estimate_provenance: UsageProvenance,
     #[serde(default)]
     pub billing_inclusion: BillingInclusion,
+    /// Vendor advisor usage, when the vendor reported any (ADR 0049).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advisor: Option<Box<AdvisorUsage>>,
 }
 
 /// Classified failure families. The set is closed so callers can map every
@@ -510,6 +564,53 @@ mod tests {
             }),
             sorted(&["type", "trigger"])
         );
+        let advisor = NativeEvent::AdvisorConsulted {
+            vendor_tool_use_id: "srvtoolu_1".into(),
+            outcome: AdvisorOutcome::Advice,
+            text: Some("t".into()),
+            error_code: Some("e".into()),
+            stop_reason: Some("end_turn".into()),
+            parent_tool_use_id: Some("p".into()),
+        };
+        assert_eq!(
+            keys(&advisor),
+            sorted(&[
+                "type",
+                "vendorToolUseId",
+                "outcome",
+                "text",
+                "errorCode",
+                "stopReason",
+                "parentToolUseId"
+            ])
+        );
+        let value = serde_json::to_value(&advisor).unwrap();
+        assert_eq!(value["type"], "advisorConsulted");
+        assert_eq!(value["outcome"], "advice");
+        assert_eq!(
+            serde_json::from_value::<NativeEvent>(value).unwrap(),
+            advisor
+        );
+    }
+
+    #[test]
+    fn advisor_usage_is_additive_on_the_wire() {
+        let plain = serde_json::to_value(NativeUsage::default()).unwrap();
+        assert!(plain.get("advisor").is_none(), "{plain}");
+        let usage = NativeUsage {
+            advisor: Some(Box::new(AdvisorUsage {
+                iterations: 1,
+                model: Some("fable".into()),
+                tokens: TokenSet {
+                    input_tokens: Some(10),
+                    ..TokenSet::default()
+                },
+            })),
+            ..NativeUsage::default()
+        };
+        let value = serde_json::to_value(&usage).unwrap();
+        assert_eq!(value["advisor"]["tokens"]["inputTokens"], 10);
+        assert_eq!(serde_json::from_value::<NativeUsage>(value).unwrap(), usage);
     }
 
     #[test]

@@ -47,6 +47,7 @@ pub agentkit_claude::discovery::QualificationRecord::profile: alloc::string::Str
 pub agentkit_claude::discovery::QualificationRecord::qualified_at: alloc::string::String
 pub agentkit_claude::discovery::QualificationRecord::source: alloc::string::String
 pub agentkit_claude::discovery::QualificationRecord::version: alloc::string::String
+pub const agentkit_claude::discovery::ADVISOR_FLOOR: (u32, u32, u32)
 pub const agentkit_claude::discovery::CODING_FLOOR: (u32, u32, u32)
 pub const agentkit_claude::discovery::DEFAULT_PROBE_TIMEOUT_MS: u64
 pub const agentkit_claude::discovery::GENERATION_FLOOR: (u32, u32, u32)
@@ -74,6 +75,7 @@ pub fn agentkit_claude::launch::config_identity(&agentkit_native::target::Native
 pub fn agentkit_claude::launch::flag_set(&[alloc::string::String]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, core::option::Option<alloc::string::String>>
 pub fn agentkit_claude::launch::mcp_config_json(core::option::Option<&agentkit_native::ports::McpEndpointSpec>) -> core::result::Result<alloc::string::String, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::launch::new_per_run_dir(&std::path::Path) -> std::path::PathBuf
+pub fn agentkit_claude::launch::pinned_settings_json(&agentkit_native::target::NativeExecutionTarget) -> alloc::string::String
 pub fn agentkit_claude::launch::read_workspace_claude_md(&std::path::Path) -> core::result::Result<core::option::Option<alloc::string::String>, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::launch::write_per_run_files(&std::path::Path, core::option::Option<&str>, core::option::Option<&agentkit_native::ports::McpEndpointSpec>) -> core::result::Result<(), agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::launch::write_per_run_files_with_settings(&std::path::Path, &str, core::option::Option<&str>, core::option::Option<&agentkit_native::ports::McpEndpointSpec>) -> core::result::Result<(), agentkit_native::error::NativeRefusal>
@@ -199,6 +201,7 @@ pub fn agentkit_claude::build_launch_plan(&agentkit_native::target::NativeExecut
 pub fn agentkit_claude::claude_input_frame(&str) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::claude_terminal_outcome(&agentkit_native::ports::ProcessExit, &[agentkit_native::events::NativeEvent], core::option::Option<&str>) -> agentkit_native::events::NativeTerminalOutcome
 pub fn agentkit_claude::coding_settings_json(&agentkit_native::target::CodingPolicy) -> alloc::string::String
+pub fn agentkit_claude::pinned_settings_json(&agentkit_native::target::NativeExecutionTarget) -> alloc::string::String
 pub fn agentkit_claude::read_workspace_claude_md(&std::path::Path) -> core::result::Result<core::option::Option<alloc::string::String>, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::recheck_replaced(&agentkit_native::ports::ExecutableEvidence) -> core::result::Result<(), agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::write_per_run_files(&std::path::Path, core::option::Option<&str>, core::option::Option<&agentkit_native::ports::McpEndpointSpec>) -> core::result::Result<(), agentkit_native::error::NativeRefusal>
