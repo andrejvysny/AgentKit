@@ -85,7 +85,9 @@ for its kind; that executor alone decides the terminal outcome.
   tool execution, budgets, compaction, correction passes and proposals.
 - **The vendor runtime lane.** `agentkit-native` declares the contracts and
   ports (`NativeBackend`, `ProcessSupervisor`, `ExecutableLocator`,
-  `AttemptBrokerHandle`, `NativeRunRepository`, `NativeAdmissionRepository`);
+  `AttemptBrokerHandle`, `NativeRunRepository`, `NativeAdmissionRepository`,
+  and `NativeImageResolver`, which resolves image attachments at attempt
+  time, [ADR 0048](adr/0048-native-turn-image-attachments.md));
   `agentkit-native-exec` runs the durable executor with one owned process per
   attempt and, when the consumer injects an `AdmissionScheduler`, admits runs
   per connection (interactive first, background budgeted and paused on

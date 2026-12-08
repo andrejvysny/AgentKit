@@ -27,6 +27,7 @@ mod capability;
 mod error;
 mod events;
 mod frozen;
+mod images;
 mod interaction;
 mod ports;
 mod repository;
@@ -56,6 +57,10 @@ pub use frozen::{
     BROKER_PAYLOAD_KEY, BrokerLimitsSpec, BrokerSpec, BrokerToolSpec,
     CONTINUATION_SCOPE_PAYLOAD_KEY, ContinuationScope, EXECUTION_TARGET_PAYLOAD_KEY,
     TURN_INPUT_PAYLOAD_KEY, parse_target, validate_frozen_semantics, validate_frozen_stanza,
+};
+pub use images::{
+    ALLOWED_IMAGE_MEDIA_TYPES, ImageInput, MAX_IMAGE_BYTES, MAX_TURN_IMAGES, NativeImageResolver,
+    ResolvedImage, base64_encoded_len, sha256_hex, validate_turn_images, verify_resolved_image,
 };
 pub use interaction::{
     AnswerDisposition, AnswerSubmission, Decision, InteractionKind, InteractionRejection,

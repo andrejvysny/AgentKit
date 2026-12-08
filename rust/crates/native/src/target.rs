@@ -234,8 +234,9 @@ pub struct ContentPolicy {
     pub schema_version: String,
     pub text: bool,
     pub extracted_text: bool,
-    /// Enabled only with qualified CLI-encoding evidence; otherwise false
-    /// and image inputs are refused before admission with the draft kept.
+    /// Admits `TurnInput.images` (ADR 0048). Valid only while the target's
+    /// `image-input` capability is `Capable` or `Supported`; false refuses
+    /// image inputs before admission.
     pub images: bool,
     /// Structured attachments beyond extracted text (files/audio/…) are out
     /// of scope for this delivery; the flag exists so the absence is

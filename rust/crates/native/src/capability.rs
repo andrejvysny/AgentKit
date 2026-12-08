@@ -57,7 +57,7 @@ pub enum CapabilityState {
     /// must be "compatible, not yet qualified" — never "tested".
     Capable { reason: String },
     /// Explicitly not supported for this delivery (out of scope or proven
-    /// unsuitable), e.g. native subagents, bare mode, image input.
+    /// unsuitable), e.g. native subagents, bare mode, file input.
     Unsupported { reason: String },
     /// Not observed on this version. Behaves like `Unsupported` at admission
     /// but is reported separately so UI can say "unknown" instead of "no".

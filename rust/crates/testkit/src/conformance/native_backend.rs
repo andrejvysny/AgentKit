@@ -139,6 +139,7 @@ fn probe_input() -> TurnInput {
         max_vendor_turns: None,
         turn_deadline_ms: 60_000,
         json_schema: None,
+        images: Vec::new(),
     }
 }
 

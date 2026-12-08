@@ -95,6 +95,7 @@ fn input(id: &str, text: &str, resume: TurnResume) -> TurnInput {
         max_vendor_turns: None,
         turn_deadline_ms: 120_000,
         json_schema: None,
+        images: Vec::new(),
     }
 }
 

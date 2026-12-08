@@ -257,9 +257,36 @@ pub fn validate_frozen_stanza(stanza: &serde_json::Map<String, Value>) -> Result
     if let Err(detail) = validate_frozen_semantics(stanza) {
         errors.push(detail);
     }
+    if let Err(detail) = validate_frozen_images(stanza) {
+        errors.push(detail);
+    }
     if errors.is_empty() {
         Ok(())
     } else {
         Err(errors.join("; "))
     }
+}
+
+/// Image references on the frozen input must fit the frozen target (ADR
+/// 0048). Shapes that fail to parse are reported by the per-key pass.
+fn validate_frozen_images(stanza: &serde_json::Map<String, Value>) -> Result<(), String> {
+    let Some(input) = stanza
+        .get(TURN_INPUT_PAYLOAD_KEY)
+        .and_then(|raw| serde_json::from_value::<TurnInput>(raw.clone()).ok())
+    else {
+        return Ok(());
+    };
+    if input.images.is_empty() {
+        return Ok(());
+    }
+    let target = stanza
+        .get(EXECUTION_TARGET_PAYLOAD_KEY)
+        .and_then(|raw| parse_target(&json!({ EXECUTION_TARGET_PAYLOAD_KEY: raw.clone() })).ok());
+    let Some(ExecutionTarget::Native(target)) = target else {
+        return Err(format!(
+            "'{TURN_INPUT_PAYLOAD_KEY}' images require a native '{EXECUTION_TARGET_PAYLOAD_KEY}'"
+        ));
+    };
+    crate::images::validate_turn_images(&target, &input)
+        .map_err(|refusal| format!("'{TURN_INPUT_PAYLOAD_KEY}' images: {refusal}"))
 }

@@ -84,6 +84,7 @@ fn turn_input(resume: TurnResume, text: &str) -> TurnInput {
         max_vendor_turns: None,
         turn_deadline_ms: 10_000,
         json_schema: None,
+        images: Vec::new(),
     }
 }
 
@@ -397,6 +398,33 @@ async fn chat_turn_refuses_owned_mcp_profile_without_touching_ports() {
     assert_eq!(err.code(), "facade_profile_unsupported");
     assert!(!err.retryable());
     assert!(matches!(err, FacadeError::Refusal { .. }));
+    assert_eq!(shared.spawn_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn chat_turn_refuses_images_it_cannot_resolve() {
+    ensure_fixture();
+    let tmp = tempfile::tempdir().unwrap();
+    let supervisor = FakeSupervisor::new(vec![], false);
+    let shared = Arc::clone(&supervisor.shared);
+    let subject = chat(tmp.path(), supervisor);
+    let mut input = turn_input(
+        TurnResume::Fresh {
+            seed_history: Vec::new(),
+        },
+        "what is this?",
+    );
+    input.images.push(agentkit_native::ImageInput {
+        reference: "file-1".into(),
+        media_type: "image/png".into(),
+        content_identity: "ab".repeat(32),
+    });
+
+    let err = subject
+        .chat_turn(&plain_target(NativeProfile::PlainChat), &input)
+        .await
+        .expect_err("images without a resolver must be refused");
+    assert_eq!(err.code(), "image_resolver_missing");
     assert_eq!(shared.spawn_calls.load(Ordering::SeqCst), 0);
 }
 

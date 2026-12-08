@@ -70,7 +70,7 @@ use serde_json::Value;
 use agentkit_native::{
     AuthMode, BillingInclusion, FailureClass, FinishDisposition, McpServerStatus, NativeEvent,
     NativeRefusal, NativeTerminalOutcome, NativeUsage, ProcessExit, ProtocolViolation,
-    StreamFrameAdapter, TokenSet, UsageProvenance, VendorToolPhase,
+    ResolvedImage, StreamFrameAdapter, TokenSet, UsageProvenance, VendorToolPhase,
 };
 
 /// Minimum official CLI version this adapter's protocol handling is
@@ -1354,6 +1354,71 @@ pub fn claude_input_frame(text: &str) -> Result<Vec<u8>, NativeRefusal> {
     })?;
     bytes.push(b'\n');
     Ok(bytes)
+}
+
+/// [`claude_input_frame`] with image attachments (ADR 0048): with images,
+/// `message.content` is an array of Anthropic content blocks, one base64
+/// `image` block per image in order, then one `text` block (images first,
+/// as Anthropic recommends). Without images this IS [`claude_input_frame`],
+/// byte for byte. Images arrive verified by the host.
+pub fn claude_input_frame_with_images(
+    text: &str,
+    images: &[ResolvedImage],
+) -> Result<Vec<u8>, NativeRefusal> {
+    if images.is_empty() {
+        return claude_input_frame(text);
+    }
+    let mut content: Vec<Value> = images
+        .iter()
+        .map(|image| {
+            serde_json::json!({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": image.media_type,
+                    "data": base64_padded(&image.bytes),
+                },
+            })
+        })
+        .collect();
+    // An image-only turn sends no empty text block.
+    if !text.trim().is_empty() {
+        content.push(serde_json::json!({ "type": "text", "text": text }));
+    }
+    let frame = serde_json::json!({
+        "type": "user",
+        "client_composed": true,
+        "message": { "role": "user", "content": content },
+    });
+    let mut bytes = serde_json::to_vec(&frame).map_err(|e| {
+        NativeRefusal::new(
+            "input_encoding",
+            format!("input frame not serializable: {e}"),
+            false,
+        )
+    })?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+/// Standard base64 (RFC 4648 section 4) with `=` padding.
+fn base64_padded(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(agentkit_native::base64_encoded_len(bytes.len()));
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// Stateless terminal mapping for the **no-result** exit rows only (used by
@@ -2715,6 +2780,84 @@ mod tests {
             assert_eq!(refusal.code, "empty_input");
             assert!(!refusal.retryable);
         }
+    }
+
+    #[test]
+    fn base64_matches_rfc4648_vectors() {
+        for (raw, encoded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64_padded(raw.as_bytes()), encoded, "{raw:?}");
+        }
+        assert_eq!(base64_padded(&[0xfb, 0xff, 0xbf]), "+/+/");
+    }
+
+    #[test]
+    fn echoed_user_image_blocks_are_ignored() {
+        let mut adapter = ClaudeStreamAdapter::new();
+        let events = push(
+            &mut adapter,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"Zm9v"}},{"type":"text","text":"hi"}]},"session_id":"sess-1","parent_tool_use_id":null}"#,
+        );
+        assert!(events.is_empty(), "{events:?}");
+    }
+
+    #[test]
+    fn image_frame_is_text_only_frame_without_images() {
+        for text in ["hello world", "line one\nline two"] {
+            assert_eq!(
+                claude_input_frame_with_images(text, &[]).expect("frame"),
+                claude_input_frame(text).expect("frame")
+            );
+        }
+        assert_eq!(
+            claude_input_frame_with_images(" ", &[])
+                .expect_err("must refuse")
+                .code,
+            "empty_input"
+        );
+    }
+
+    #[test]
+    fn image_frame_carries_base64_blocks_then_text() {
+        let images = [
+            ResolvedImage {
+                media_type: "image/png".into(),
+                bytes: b"foobar".to_vec(),
+            },
+            ResolvedImage {
+                media_type: "image/webp".into(),
+                bytes: b"fo".to_vec(),
+            },
+        ];
+        let bytes = claude_input_frame_with_images("what is this?", &images).expect("frame");
+        assert_eq!(
+            bytes,
+            concat!(
+                r#"{"type":"user","client_composed":true,"message":{"role":"user","content":["#,
+                r#"{"type":"image","source":{"type":"base64","media_type":"image/png","data":"Zm9vYmFy"}},"#,
+                r#"{"type":"image","source":{"type":"base64","media_type":"image/webp","data":"Zm8="}},"#,
+                r#"{"type":"text","text":"what is this?"}]}}"#,
+                "\n"
+            )
+            .as_bytes()
+        );
+        assert!(!bytes[..bytes.len() - 1].contains(&b'\n'));
+        // Image-only turn: the images alone, no empty text block.
+        let only = claude_input_frame_with_images("  ", &images).expect("image-only admitted");
+        let only: Value = serde_json::from_slice(&only).unwrap();
+        let blocks = only["message"]["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks.iter().all(|block| block["type"] == "image"));
+        // Without images, empty text still refuses.
+        let refusal = claude_input_frame_with_images("  ", &[]).expect_err("must refuse");
+        assert_eq!(refusal.code, "empty_input");
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub fn agentkit_claude::backend::ClaudeCodeBackend::with_temp_run_root() -> Self
 impl agentkit_native::ports::NativeBackend for agentkit_claude::backend::ClaudeCodeBackend
 pub fn agentkit_claude::backend::ClaudeCodeBackend::backend_id(&self) -> &str
 pub fn agentkit_claude::backend::ClaudeCodeBackend::encode_input(&self, &agentkit_native::ports::TurnInput) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::error::NativeRefusal>
+pub fn agentkit_claude::backend::ClaudeCodeBackend::encode_input_with_images(&self, &agentkit_native::ports::TurnInput, &[agentkit_native::images::ResolvedImage]) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::new_frame_adapter(&self) -> alloc::boxed::Box<dyn agentkit_native::ports::StreamFrameAdapter>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::plan_turn(&self, &agentkit_native::target::NativeExecutionTarget, &agentkit_native::ports::TurnInput, core::option::Option<&agentkit_native::ports::McpEndpointSpec>) -> core::result::Result<agentkit_native::ports::LaunchPlan, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::preflight<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_native::target::NativeExecutionTarget, &'life2 dyn agentkit_native::ports::ExecutableLocator, &'life3 tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::ports::PreflightReport, agentkit_native::error::NativeRefusal>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
@@ -102,6 +103,7 @@ pub agentkit_claude::protocol::ResultEvidence::subtype: alloc::string::String
 pub agentkit_claude::protocol::ResultEvidence::usage: core::option::Option<agentkit_native::events::NativeUsage>
 pub const agentkit_claude::protocol::QUALIFIED_MIN_VERSION: (u32, u32, u32)
 pub fn agentkit_claude::protocol::claude_input_frame(&str) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::error::NativeRefusal>
+pub fn agentkit_claude::protocol::claude_input_frame_with_images(&str, &[agentkit_native::images::ResolvedImage]) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::protocol::claude_terminal_outcome(&agentkit_native::ports::ProcessExit, &[agentkit_native::events::NativeEvent], core::option::Option<&str>) -> agentkit_native::events::NativeTerminalOutcome
 pub fn agentkit_claude::protocol::claude_terminal_outcome_with_result(&agentkit_native::ports::ProcessExit, core::option::Option<&agentkit_claude::protocol::ResultEvidence>, &[agentkit_native::events::NativeEvent], core::option::Option<&str>) -> agentkit_native::events::NativeTerminalOutcome
 pub mod agentkit_claude::transport
@@ -130,6 +132,7 @@ pub fn agentkit_claude::backend::ClaudeCodeBackend::with_temp_run_root() -> Self
 impl agentkit_native::ports::NativeBackend for agentkit_claude::backend::ClaudeCodeBackend
 pub fn agentkit_claude::backend::ClaudeCodeBackend::backend_id(&self) -> &str
 pub fn agentkit_claude::backend::ClaudeCodeBackend::encode_input(&self, &agentkit_native::ports::TurnInput) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::error::NativeRefusal>
+pub fn agentkit_claude::backend::ClaudeCodeBackend::encode_input_with_images(&self, &agentkit_native::ports::TurnInput, &[agentkit_native::images::ResolvedImage]) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::new_frame_adapter(&self) -> alloc::boxed::Box<dyn agentkit_native::ports::StreamFrameAdapter>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::plan_turn(&self, &agentkit_native::target::NativeExecutionTarget, &agentkit_native::ports::TurnInput, core::option::Option<&agentkit_native::ports::McpEndpointSpec>) -> core::result::Result<agentkit_native::ports::LaunchPlan, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::preflight<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_native::target::NativeExecutionTarget, &'life2 dyn agentkit_native::ports::ExecutableLocator, &'life3 tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::ports::PreflightReport, agentkit_native::error::NativeRefusal>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait

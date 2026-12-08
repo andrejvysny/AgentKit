@@ -63,6 +63,7 @@ pub fn agentkit_native_exec::NativeDispatchExecutor<R>::resolves_provider_snapsh
 pub struct agentkit_native_exec::NativeExecutorOptions
 pub agentkit_native_exec::NativeExecutorOptions::admission: core::option::Option<alloc::rcs::arc::Arc<dyn agentkit_native_exec::AdmissionGate>>
 pub agentkit_native_exec::NativeExecutorOptions::broker_limits: agentkit_native::broker::BrokerLimits
+pub agentkit_native_exec::NativeExecutorOptions::image_resolver: core::option::Option<alloc::rcs::arc::Arc<dyn agentkit_native::images::NativeImageResolver>>
 pub agentkit_native_exec::NativeExecutorOptions::kinds: alloc::vec::Vec<alloc::string::String>
 pub agentkit_native_exec::NativeExecutorOptions::limits: agentkit_native::ports::ResourceLimits
 impl core::default::Default for agentkit_native_exec::NativeExecutorOptions

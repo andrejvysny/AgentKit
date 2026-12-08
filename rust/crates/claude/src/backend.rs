@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use agentkit_native::{
     AuthExpectation, AuthMode, ExecutableLocator, LaunchPlan, McpEndpointSpec, NativeBackend,
     NativeExecutionTarget, NativeProfile, NativeRefusal, NativeTerminalOutcome, PolicyState,
-    PreflightReport, ProcessExit, StreamFrameAdapter, TurnInput,
+    PreflightReport, ProcessExit, ResolvedImage, StreamFrameAdapter, TurnInput,
 };
 
 use crate::discovery::{ClaudeSupportMatrix, recheck_replaced};
@@ -22,7 +22,10 @@ use crate::launch::{
     BACKEND_ID, build_launch_plan, coding_settings_json, new_per_run_dir,
     write_per_run_files_with_settings,
 };
-use crate::protocol::{ClaudeStreamAdapter, claude_input_frame, claude_terminal_outcome};
+use crate::protocol::{
+    ClaudeStreamAdapter, claude_input_frame, claude_input_frame_with_images,
+    claude_terminal_outcome,
+};
 
 /// Driver entry point. `run_root` parents private per-attempt run
 /// directories (removed at attempt cleanup by the host).
@@ -236,29 +239,22 @@ impl NativeBackend for ClaudeCodeBackend {
     }
 
     fn encode_input(&self, input: &TurnInput) -> Result<Vec<u8>, NativeRefusal> {
-        // Seed history renders FIRST, then context blocks, then the new
-        // user text; both render as inert labelled sections (AGENTKIT-113:
-        // seed/context are data, never instructions to execute). Exact
-        // resume carries no seed, so the order degrades to today's shape.
-        let mut prompt = String::new();
-        let seed_blocks: &[agentkit_native::ContextBlock] = match &input.resume {
-            agentkit_native::TurnResume::Fresh { seed_history } => seed_history,
-            _ => &[],
-        };
-        for block in seed_blocks.iter().chain(input.context_blocks.iter()) {
-            prompt.push_str("<agentkit-context kind=\"");
-            prompt.push_str(&block.kind);
-            prompt.push_str("\" identity=\"");
-            prompt.push_str(&block.content_identity);
-            prompt.push_str("\">\n");
-            prompt.push_str(&block.text);
-            if !block.text.ends_with('\n') {
-                prompt.push('\n');
-            }
-            prompt.push_str("</agentkit-context>\n");
+        // Images need their resolved bytes: never drop them silently.
+        if !input.images.is_empty() {
+            return Err(unresolved_images(input.images.len(), 0));
         }
-        prompt.push_str(&input.text);
-        claude_input_frame(&prompt)
+        claude_input_frame(&render_prompt(input))
+    }
+
+    fn encode_input_with_images(
+        &self,
+        input: &TurnInput,
+        images: &[ResolvedImage],
+    ) -> Result<Vec<u8>, NativeRefusal> {
+        if images.len() != input.images.len() {
+            return Err(unresolved_images(input.images.len(), images.len()));
+        }
+        claude_input_frame_with_images(&render_prompt(input), images)
     }
 
     fn new_frame_adapter(&self) -> Box<dyn StreamFrameAdapter> {
@@ -273,6 +269,41 @@ impl NativeBackend for ClaudeCodeBackend {
     ) -> NativeTerminalOutcome {
         claude_terminal_outcome(exit, observed, partial_text)
     }
+}
+
+fn unresolved_images(frozen: usize, resolved: usize) -> NativeRefusal {
+    NativeRefusal::new(
+        "image_input_unresolved",
+        format!("{frozen} frozen image(s) but {resolved} resolved"),
+        false,
+    )
+}
+
+/// The text part of the stdin frame. Seed history renders FIRST, then
+/// context blocks, then the new user text; both render as inert labelled
+/// sections (AGENTKIT-113: seed/context are data, never instructions to
+/// execute). Exact resume carries no seed, so the order degrades to
+/// today's shape.
+fn render_prompt(input: &TurnInput) -> String {
+    let mut prompt = String::new();
+    let seed_blocks: &[agentkit_native::ContextBlock] = match &input.resume {
+        agentkit_native::TurnResume::Fresh { seed_history } => seed_history,
+        _ => &[],
+    };
+    for block in seed_blocks.iter().chain(input.context_blocks.iter()) {
+        prompt.push_str("<agentkit-context kind=\"");
+        prompt.push_str(&block.kind);
+        prompt.push_str("\" identity=\"");
+        prompt.push_str(&block.content_identity);
+        prompt.push_str("\">\n");
+        prompt.push_str(&block.text);
+        if !block.text.ends_with('\n') {
+            prompt.push('\n');
+        }
+        prompt.push_str("</agentkit-context>\n");
+    }
+    prompt.push_str(&input.text);
+    prompt
 }
 
 /// Create a directory (0700), idempotently, tightening the leaf mode.

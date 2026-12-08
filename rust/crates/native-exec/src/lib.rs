@@ -22,6 +22,7 @@
 
 mod admission;
 mod coding;
+mod images;
 use admission::parse_admission_scope;
 mod usage;
 
@@ -108,6 +109,9 @@ pub struct NativeExecutorOptions {
     /// interactive admission scope run unscheduled and background ones are
     /// refused.
     pub admission: Option<Arc<dyn AdmissionGate>>,
+    /// Resolves image references at attempt time (ADR 0048). Without it,
+    /// a turn that carries images is refused before any spawn.
+    pub image_resolver: Option<Arc<dyn agentkit_native::NativeImageResolver>>,
 }
 
 impl Default for NativeExecutorOptions {
@@ -117,6 +121,7 @@ impl Default for NativeExecutorOptions {
             limits: ResourceLimits::default(),
             broker_limits: BrokerLimits::default(),
             admission: None,
+            image_resolver: None,
         }
     }
 }
@@ -402,6 +407,14 @@ where
         })
     }
 
+    fn refusal(&self, refusal: agentkit_native::NativeRefusal) -> HostError<R> {
+        if refusal.retryable {
+            self.transient(&refusal.code, refusal.message)
+        } else {
+            self.terminal(&refusal.code, refusal.message)
+        }
+    }
+
     /// Bind (or idempotently re-bind) the attempt's frozen vendor session,
     /// then promote it to `observed` — the only identity later exact
     /// resumes may use.
@@ -545,6 +558,10 @@ where
                 })?,
         )
         .map_err(|e| self.terminal("turn_input_invalid", e.to_string()))?;
+        // 3a. Image references (ADR 0048): refused here, before any probe.
+        let image_resolver = self.options.image_resolver.as_deref();
+        images::check_turn_images(image_resolver, &target, &input)
+            .map_err(|refusal| self.refusal(refusal))?;
 
         // 3b. Frozen continuation scope (consumer-defined, opaque to the
         // host). Present ⇒ exact resume is scoped-validated against the
@@ -718,6 +735,19 @@ where
             Err(refusal) => return Err(self.terminal(&refusal.code, refusal.message)),
         };
         let _ = &preflight;
+
+        // 5b. Image turns: resolve, verify and encode the whole stdin frame
+        // before any broker or process exists, so the real frame size is
+        // refused here, never as a transport fault after spawn.
+        let image_frame = images::encode_image_turn(
+            self.backend.as_ref(),
+            image_resolver,
+            &input,
+            self.options.limits.max_stdin_bytes,
+            &context.cancellation,
+        )
+        .await
+        .map_err(|refusal| self.refusal(refusal))?;
 
         // 6. Broker for the governed profile: started BEFORE the vendor
         // process, so a bridge failure never spawns a tool-less orphan.
@@ -1013,7 +1043,11 @@ where
         // 10. Deliver the admitted input. A transport fault here (early exit
         // before stdin drained) is recorded, not fatal: the stream loop and
         // the adapter decide the terminal outcome honestly.
-        let input_bytes = match self.backend.encode_input(&input) {
+        let encoded = match image_frame {
+            Some(bytes) => Ok(bytes),
+            None => self.backend.encode_input_with_images(&input, &[]),
+        };
+        let input_bytes = match encoded {
             Ok(bytes) => bytes,
             Err(refusal) => {
                 // Encoding died before any byte left: provable

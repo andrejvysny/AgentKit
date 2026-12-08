@@ -439,13 +439,16 @@ fn validate_shape(
             false,
         ));
     }
-    if input.text.trim().is_empty() && input.context_blocks.is_empty() {
+    // An image-only turn (a screenshot sent without text) is admissible.
+    if input.text.trim().is_empty() && input.context_blocks.is_empty() && input.images.is_empty() {
         return Err(NativeRefusal::new(
             "empty_input",
-            "admitted input carries neither text nor context",
+            "admitted input carries neither text, context nor images",
             false,
         ));
     }
+    // Images ride stdin, never argv: only admissibility is checked here.
+    agentkit_native::validate_turn_images(target, input)?;
     match target.profile {
         NativeProfile::PlainChat => {
             if mcp.is_some() {
@@ -695,6 +698,7 @@ pub(crate) mod tests_exports {
             max_vendor_turns: None,
             turn_deadline_ms: 60_000,
             json_schema: None,
+            images: Vec::new(),
         }
     }
 }
@@ -708,6 +712,8 @@ pub use coding::{
 mod coding_tests;
 #[cfg(test)]
 mod generation_tests;
+#[cfg(test)]
+mod image_tests;
 
 #[cfg(test)]
 mod tests {
@@ -750,6 +756,7 @@ mod tests {
             max_vendor_turns: None,
             turn_deadline_ms: 60_000,
             json_schema: None,
+            images: Vec::new(),
         }
     }
 

@@ -203,6 +203,7 @@ async fn run_coding(
         max_vendor_turns: Some(6),
         turn_deadline_ms: 180_000,
         json_schema: None,
+        images: Vec::new(),
     };
     let mut plan = backend
         .plan_turn(&target, &input, Some(&spec))

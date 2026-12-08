@@ -107,6 +107,7 @@ pub fn scripted_turn_input() -> TurnInput {
         max_vendor_turns: Some(1),
         turn_deadline_ms: 30_000,
         json_schema: None,
+        images: Vec::new(),
     }
 }
 

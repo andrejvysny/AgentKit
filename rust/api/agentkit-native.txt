@@ -386,6 +386,10 @@ pub struct agentkit_native::ExecutableEvidence
 pub agentkit_native::ExecutableEvidence::digest: core::option::Option<alloc::string::String>
 pub agentkit_native::ExecutableEvidence::path: std::path::PathBuf
 pub agentkit_native::ExecutableEvidence::version: alloc::string::String
+pub struct agentkit_native::ImageInput
+pub agentkit_native::ImageInput::content_identity: alloc::string::String
+pub agentkit_native::ImageInput::media_type: alloc::string::String
+pub agentkit_native::ImageInput::reference: alloc::string::String
 pub struct agentkit_native::InterruptReceipt
 pub agentkit_native::InterruptReceipt::cleanup_uncertain: bool
 pub agentkit_native::InterruptReceipt::detail: core::option::Option<alloc::string::String>
@@ -519,6 +523,11 @@ pub agentkit_native::ProcessTerminalEvidence::signal: core::option::Option<i32>
 pub struct agentkit_native::ProtocolViolation
 pub agentkit_native::ProtocolViolation::code: alloc::string::String
 pub agentkit_native::ProtocolViolation::message: alloc::string::String
+pub struct agentkit_native::ResolvedImage
+pub agentkit_native::ResolvedImage::bytes: alloc::vec::Vec<u8>
+pub agentkit_native::ResolvedImage::media_type: alloc::string::String
+impl core::fmt::Debug for agentkit_native::ResolvedImage
+pub fn agentkit_native::ResolvedImage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct agentkit_native::ResourceLimits
 pub agentkit_native::ResourceLimits::cleanup_timeout_ms: i64
 pub agentkit_native::ResourceLimits::idle_timeout_ms: i64
@@ -541,6 +550,7 @@ pub agentkit_native::TransportFault::code: alloc::string::String
 pub agentkit_native::TransportFault::message: alloc::string::String
 pub struct agentkit_native::TurnInput
 pub agentkit_native::TurnInput::context_blocks: alloc::vec::Vec<agentkit_native::ContextBlock>
+pub agentkit_native::TurnInput::images: alloc::vec::Vec<agentkit_native::ImageInput>
 pub agentkit_native::TurnInput::input_id: alloc::string::String
 pub agentkit_native::TurnInput::json_schema: core::option::Option<alloc::string::String>
 pub agentkit_native::TurnInput::max_vendor_turns: core::option::Option<u32>
@@ -551,6 +561,7 @@ pub agentkit_native::TurnInput::text: alloc::string::String
 pub agentkit_native::TurnInput::turn_deadline_ms: i64
 pub const agentkit_native::ADMISSION_CONNECTION_MAX_BYTES: usize
 pub const agentkit_native::ADMISSION_PAYLOAD_KEY: &str
+pub const agentkit_native::ALLOWED_IMAGE_MEDIA_TYPES: [&str; 4]
 pub const agentkit_native::BROKER_AUTHORIZE_BUDGET_MS: i64
 pub const agentkit_native::BROKER_PAYLOAD_KEY: &str
 pub const agentkit_native::CONTENT_POLICY_VERSION: u32
@@ -558,6 +569,8 @@ pub const agentkit_native::CONTENT_SCHEMA_VERSION: &str
 pub const agentkit_native::CONTINUATION_SCOPE_PAYLOAD_KEY: &str
 pub const agentkit_native::EXECUTION_TARGET_PAYLOAD_KEY: &str
 pub const agentkit_native::EXECUTION_TARGET_SCHEMA_VERSION: u32
+pub const agentkit_native::MAX_IMAGE_BYTES: usize
+pub const agentkit_native::MAX_TURN_IMAGES: usize
 pub const agentkit_native::STDERR_TAIL_MAX_BYTES: usize
 pub const agentkit_native::TURN_INPUT_PAYLOAD_KEY: &str
 pub trait agentkit_native::AttemptBrokerHandle: core::marker::Send + core::marker::Sync
@@ -579,10 +592,13 @@ pub fn agentkit_native::NativeAdmissionRepository::release_admission<'life0, 'li
 pub trait agentkit_native::NativeBackend: core::marker::Send + core::marker::Sync
 pub fn agentkit_native::NativeBackend::backend_id(&self) -> &str
 pub fn agentkit_native::NativeBackend::encode_input(&self, &agentkit_native::TurnInput) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::NativeRefusal>
+pub fn agentkit_native::NativeBackend::encode_input_with_images(&self, &agentkit_native::TurnInput, &[agentkit_native::ResolvedImage]) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::NativeRefusal>
 pub fn agentkit_native::NativeBackend::new_frame_adapter(&self) -> alloc::boxed::Box<dyn agentkit_native::StreamFrameAdapter>
 pub fn agentkit_native::NativeBackend::plan_turn(&self, &agentkit_native::NativeExecutionTarget, &agentkit_native::TurnInput, core::option::Option<&agentkit_native::McpEndpointSpec>) -> core::result::Result<agentkit_native::LaunchPlan, agentkit_native::NativeRefusal>
 pub fn agentkit_native::NativeBackend::preflight<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_native::NativeExecutionTarget, &'life2 dyn agentkit_native::ExecutableLocator, &'life3 tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::PreflightReport, agentkit_native::NativeRefusal>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_native::NativeBackend::terminal_outcome(&self, &agentkit_native::ProcessExit, &[agentkit_native::NativeEvent], core::option::Option<&str>) -> agentkit_native::NativeTerminalOutcome
+pub trait agentkit_native::NativeImageResolver: core::marker::Send + core::marker::Sync + core::fmt::Debug
+pub fn agentkit_native::NativeImageResolver::resolve<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_native::ImageInput, &'life2 tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::ResolvedImage, agentkit_native::NativeRefusal>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub trait agentkit_native::NativeRunRepository: core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
 pub type agentkit_native::NativeRunRepository::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub fn agentkit_native::NativeRunRepository::active_continuation<'life0, 'life1, 'life2, 'life3, 'life4, 'life5, 'life6, 'async_trait>(&'life0 self, &'life1 str, &'life2 str, i64, &'life3 str, &'life4 str, &'life5 str, core::option::Option<&'life6 str>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<agentkit_native::NativeContinuationBinding>, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait, 'life4: 'async_trait, 'life5: 'async_trait, 'life6: 'async_trait
@@ -612,6 +628,7 @@ pub trait agentkit_native::StreamFrameAdapter: core::marker::Send
 pub fn agentkit_native::StreamFrameAdapter::finish(&mut self) -> agentkit_native::FinishDisposition
 pub fn agentkit_native::StreamFrameAdapter::push_line(&mut self, &[u8]) -> core::result::Result<alloc::vec::Vec<agentkit_native::NativeEvent>, agentkit_native::ProtocolViolation>
 pub fn agentkit_native::StreamFrameAdapter::terminal_outcome(&self, &agentkit_native::ProcessExit) -> agentkit_native::NativeTerminalOutcome
+pub fn agentkit_native::base64_encoded_len(usize) -> usize
 pub fn agentkit_native::bounded_stderr_tail(&[u8]) -> alloc::string::String
 pub fn agentkit_native::canonical_digest(&serde_json::value::Value) -> alloc::string::String
 pub async fn agentkit_native::collect_frames(&mut dyn agentkit_native::OwnedChildHandle, &mut dyn agentkit_native::StreamFrameAdapter) -> core::result::Result<(alloc::vec::Vec<agentkit_native::NativeEvent>, core::option::Option<agentkit_native::TransportFault>), agentkit_native::NativeError>
@@ -619,10 +636,13 @@ pub fn agentkit_native::decide(&agentkit_native::AdmissionSnapshot, agentkit_nat
 pub fn agentkit_native::fingerprint(&serde_json::value::Value) -> alloc::string::String
 pub fn agentkit_native::parse_target(&serde_json::value::Value) -> core::result::Result<agentkit_native::ExecutionTarget, alloc::string::String>
 pub fn agentkit_native::pause_until(core::option::Option<f64>, i64, i64) -> i64
+pub fn agentkit_native::sha256_hex(&[u8]) -> alloc::string::String
 pub fn agentkit_native::validate_acquire(&agentkit_native::AcquireAdmission) -> core::result::Result<(), agentkit_native::AdmissionRefusal>
 pub fn agentkit_native::validate_execution_target(&agentkit_native::ExecutionTarget) -> core::result::Result<(), alloc::vec::Vec<agentkit_native::CapabilityViolation>>
 pub fn agentkit_native::validate_frozen_semantics(&serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<(), alloc::string::String>
 pub fn agentkit_native::validate_frozen_stanza(&serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<(), alloc::string::String>
+pub fn agentkit_native::validate_turn_images(&agentkit_native::NativeExecutionTarget, &agentkit_native::TurnInput) -> core::result::Result<(), agentkit_native::NativeRefusal>
+pub fn agentkit_native::verify_resolved_image(&agentkit_native::ImageInput, &agentkit_native::ResolvedImage) -> core::result::Result<(), agentkit_native::NativeRefusal>
 pub fn agentkit_native::well_known_flags() -> &'static [&'static str]
 pub fn agentkit_native::with_stderr_suffix(agentkit_native::FailureClass, alloc::string::String, &str) -> alloc::string::String
 pub type agentkit_native::NativeResult<T> = core::result::Result<T, agentkit_native::NativeError>

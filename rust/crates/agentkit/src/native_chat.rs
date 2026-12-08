@@ -259,6 +259,16 @@ impl NativeChat {
                 ),
             });
         }
+        // No image resolver here: refuse rather than drop the images.
+        if !input.images.is_empty() {
+            return Err(FacadeError::Refusal {
+                refusal: NativeRefusal::new(
+                    "image_resolver_missing",
+                    "the standalone facade cannot resolve image attachments; use the durable host",
+                    false,
+                ),
+            });
+        }
 
         // 1. Driver preflight against the frozen target.
         self.backend

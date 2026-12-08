@@ -139,6 +139,11 @@ pub struct TurnInput {
     /// validates the output before accepting it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub json_schema: Option<String>,
+    /// Image attachments by reference (ADR 0048). Bytes are resolved at
+    /// attempt time and never stored in the payload. Absent on text-only
+    /// turns, so their payload bytes stay unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<crate::images::ImageInput>,
 }
 
 /// A provenance-labelled context block admitted with the turn.
@@ -513,6 +518,26 @@ pub trait NativeBackend: Send + Sync {
     /// Encode the admitted input bytes for stdin (typed, prompt-free argv).
     fn encode_input(&self, input: &TurnInput) -> Result<Vec<u8>, NativeRefusal>;
 
+    /// Encode the admitted input together with its resolved, verified
+    /// images (one per `input.images` entry, same order). The executor
+    /// always calls this. The default serves text-only turns through
+    /// [`Self::encode_input`] and refuses any image, so a driver without
+    /// image support never drops one silently.
+    fn encode_input_with_images(
+        &self,
+        input: &TurnInput,
+        images: &[crate::images::ResolvedImage],
+    ) -> Result<Vec<u8>, NativeRefusal> {
+        if images.is_empty() && input.images.is_empty() {
+            return self.encode_input(input);
+        }
+        Err(NativeRefusal::new(
+            "image_input_unsupported",
+            format!("backend '{}' cannot encode image input", self.backend_id()),
+            false,
+        ))
+    }
+
     /// A fresh per-attempt frame adapter.
     fn new_frame_adapter(&self) -> Box<dyn StreamFrameAdapter>;
 
@@ -677,6 +702,65 @@ mod tests {
             serde_json::from_value::<TurnResume>(serde_json::json!({"mode": "continueLatest"}))
                 .is_err()
         );
+    }
+
+    fn text_input() -> TurnInput {
+        TurnInput {
+            input_id: "in-1".into(),
+            text: "hello".into(),
+            context_blocks: vec![],
+            resume: TurnResume::Fresh {
+                seed_history: vec![],
+            },
+            system_prompt_revision: None,
+            system_prompt: None,
+            max_vendor_turns: None,
+            turn_deadline_ms: 60_000,
+            json_schema: None,
+            images: vec![],
+        }
+    }
+
+    #[test]
+    fn turn_input_images_are_additive_on_the_wire() {
+        // Text-only: no `images` key, so persisted payload bytes are unchanged.
+        let text_only = text_input();
+        let value = serde_json::to_value(&text_only).unwrap();
+        assert!(value.get("images").is_none());
+        assert_eq!(
+            serde_json::from_value::<TurnInput>(value).unwrap(),
+            text_only
+        );
+
+        // A payload written before the field existed still parses.
+        let old = serde_json::json!({
+            "inputId": "in-1", "text": "hello", "contextBlocks": [],
+            "resume": {"mode": "fresh"}, "turnDeadlineMs": 60000
+        });
+        assert!(
+            serde_json::from_value::<TurnInput>(old)
+                .unwrap()
+                .images
+                .is_empty()
+        );
+
+        // With images: references only, round-trips, unknown keys refused.
+        let mut with = text_input();
+        with.images.push(crate::images::ImageInput {
+            reference: "file-1".into(),
+            media_type: "image/png".into(),
+            content_identity: "ab".repeat(32),
+        });
+        let value = serde_json::to_value(&with).unwrap();
+        assert_eq!(value["images"][0]["reference"], "file-1");
+        assert_eq!(value["images"][0]["mediaType"], "image/png");
+        assert_eq!(
+            serde_json::from_value::<TurnInput>(value.clone()).unwrap(),
+            with
+        );
+        let mut smuggled = value;
+        smuggled["images"][0]["data"] = serde_json::json!("aGVsbG8=");
+        assert!(serde_json::from_value::<TurnInput>(smuggled).is_err());
     }
 
     #[test]

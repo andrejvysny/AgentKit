@@ -897,14 +897,24 @@ impl ClaudeSupportMatrix {
                         reason: "exact-parent behavior not yet qualified".to_owned(),
                     },
                 );
-                for flag in ["image-input", "file-input"] {
-                    flags.insert(
-                        flag.to_owned(),
-                        CapabilityState::Unsupported {
-                            reason: "outside this delivery".to_owned(),
-                        },
-                    );
-                }
+                // Images as stream-json base64 content blocks (ADR 0048).
+                // Inserted outside the qualification ledger on purpose:
+                // `Capable` until a live run is recorded, never `Supported`.
+                flags.insert(
+                    "image-input".to_owned(),
+                    CapabilityState::Capable {
+                        reason: format!(
+                            "version floor {}.{}.{} met; stream-json image content blocks, no recorded live qualification",
+                            QUALIFIED_FLOOR.0, QUALIFIED_FLOOR.1, QUALIFIED_FLOOR.2
+                        ),
+                    },
+                );
+                flags.insert(
+                    "file-input".to_owned(),
+                    CapabilityState::Unsupported {
+                        reason: "outside this delivery".to_owned(),
+                    },
+                );
                 flags.insert(
                     "generation".to_owned(),
                     if version_at_least(triple, GENERATION_FLOOR) {
@@ -1724,7 +1734,6 @@ mod tests {
         // Out of scope is never supported, on any version.
         for flag in [
             "vendor-fork",
-            "image-input",
             "file-input",
             "native-subagents",
             "codex",
@@ -1732,6 +1741,11 @@ mod tests {
         ] {
             assert!(!snap.supports(flag), "{flag} must never be supported");
         }
+        // ADR 0048: images are admitted but never presented as tested.
+        assert!(snap.state("image-input").is_capable());
+        assert!(!snap.state("image-input").is_supported());
+        let below = ClaudeSupportMatrix::snapshot(Some("2.1.258"));
+        assert!(!below.supports("image-input"));
         assert_eq!(snap.qualified_version, "2.1.310");
     }
 

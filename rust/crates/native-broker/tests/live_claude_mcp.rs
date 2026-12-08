@@ -241,6 +241,7 @@ async fn run_profile_turn(
         max_vendor_turns: None,
         turn_deadline_ms: 180_000,
         json_schema: None,
+        images: Vec::new(),
     };
     let endpoint = matches!(profile, NativeProfile::OwnedMcpChat).then_some(&spec);
     let plan = backend

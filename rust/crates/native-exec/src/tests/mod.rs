@@ -107,6 +107,7 @@ fn turn_input(resume: TurnResume) -> TurnInput {
         max_vendor_turns: None,
         turn_deadline_ms: 5_000,
         json_schema: None,
+        images: Vec::new(),
     }
 }
 
@@ -394,6 +395,21 @@ impl NativeBackend for FakeBackend {
 
     fn encode_input(&self, input: &TurnInput) -> Result<Vec<u8>, NativeRefusal> {
         Ok(input.text.as_bytes().to_vec())
+    }
+
+    /// Pass-through proof only: each resolved image is appended as
+    /// `|<media type>|<raw bytes>`. The real frame shape is the driver's.
+    fn encode_input_with_images(
+        &self,
+        input: &TurnInput,
+        images: &[agentkit_native::ResolvedImage],
+    ) -> Result<Vec<u8>, NativeRefusal> {
+        let mut bytes = self.encode_input(input)?;
+        for image in images {
+            bytes.extend_from_slice(format!("|{}|", image.media_type).as_bytes());
+            bytes.extend_from_slice(&image.bytes);
+        }
+        Ok(bytes)
     }
 
     fn new_frame_adapter(&self) -> Box<dyn StreamFrameAdapter> {
@@ -804,6 +820,7 @@ impl Harness {
                 },
                 broker_limits: BrokerLimits::default(),
                 admission: None,
+                image_resolver: None,
             },
         )
     }
@@ -857,6 +874,7 @@ mod admission;
 mod coding;
 mod continuation;
 mod dispatch;
+mod images;
 mod mcp;
 mod process;
 mod turn;

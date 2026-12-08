@@ -25,7 +25,7 @@ fn policy(mode: CodingPermissionMode) -> CodingPolicy {
     }
 }
 
-fn coding_target(mode: CodingPermissionMode) -> NativeExecutionTarget {
+pub(super) fn coding_target(mode: CodingPermissionMode) -> NativeExecutionTarget {
     let mut target = plain_target("/usr/local/bin/claude");
     target.profile = NativeProfile::Coding;
     target.capabilities = snap(CODING_FLAGS);
@@ -33,7 +33,7 @@ fn coding_target(mode: CodingPermissionMode) -> NativeExecutionTarget {
     target
 }
 
-fn broker() -> McpEndpointSpec {
+pub(super) fn broker() -> McpEndpointSpec {
     McpEndpointSpec {
         server_name: "onemind".into(),
         broker_tool_names: vec!["mcp__onemind__search_notes".into()],
