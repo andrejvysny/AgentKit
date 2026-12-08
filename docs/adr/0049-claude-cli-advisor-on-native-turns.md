@@ -66,8 +66,8 @@ Evidence (no live run, no token spend):
      - `vendorToolUseId`
      - `outcome`: `advice`, `redacted`, `error` or `unknown`
      - `text`: advice only, clipped at 16 KiB with a marker
-     - `errorCode`
-     - `stopReason`
+     - `errorCode`: kept only when `[a-z0-9_]{1,64}`, else `unavailable`
+     - `stopReason`: kept only when `[a-z0-9_]{1,64}`, else absent
      - `parentToolUseId`
    - The same block inside a `stream_event` `content_block_start` is framing. It is ignored, so a consult is reported once.
    - A `server_tool_use` named `advisor` only records its id.

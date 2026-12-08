@@ -257,6 +257,78 @@ fn long_advice_is_clipped_with_a_marker() {
     assert_eq!(*stop_reason, None);
 }
 
+fn consult_fields(content: Value) -> (Option<String>, Option<String>) {
+    let mut adapter = ClaudeStreamAdapter::new();
+    let block = json!({"type": "advisor_tool_result", "tool_use_id": "srvtoolu_1",
+        "content": content})
+    .to_string();
+    let events = push(&mut adapter, &assistant(&[&block], None));
+    let Some(NativeEvent::AdvisorConsulted {
+        error_code,
+        stop_reason,
+        ..
+    }) = events.first()
+    else {
+        panic!("expected a consult: {events:?}");
+    };
+    (error_code.clone(), stop_reason.clone())
+}
+
+fn error_content(code: &str) -> Value {
+    json!({"type": "advisor_tool_result_error", "error_code": code})
+}
+
+#[test]
+fn valid_error_code_passes_through() {
+    let (code, _) = consult_fields(error_content("too_many_requests"));
+    assert_eq!(code.as_deref(), Some("too_many_requests"));
+    let max = "a".repeat(64);
+    let (code, _) = consult_fields(error_content(&max));
+    assert_eq!(code.as_deref(), Some(max.as_str()));
+}
+
+#[test]
+fn invalid_error_codes_become_unavailable() {
+    let too_long = "a".repeat(65);
+    for bad in [
+        "",
+        too_long.as_str(),
+        "Overloaded",
+        "has space",
+        "<b>x</b>",
+        "kebab-case",
+        "caf\u{e9}",
+        "\u{202e}rtl",
+        "line\nbreak",
+    ] {
+        let (code, _) = consult_fields(error_content(bad));
+        assert_eq!(code.as_deref(), Some("unavailable"), "input {bad:?}");
+    }
+    let (code, _) = consult_fields(json!({"type": "advisor_tool_result_error"}));
+    assert_eq!(code.as_deref(), Some("unavailable"));
+}
+
+#[test]
+fn invalid_stop_reasons_are_dropped() {
+    let too_long = "a".repeat(65);
+    for bad in [
+        "",
+        too_long.as_str(),
+        "End_Turn",
+        "end turn",
+        "\u{e9}nd",
+        "a\u{0}b",
+    ] {
+        let (_, stop) =
+            consult_fields(json!({"type": "advisor_result", "text": "x", "stop_reason": bad}));
+        assert_eq!(stop, None, "input {bad:?}");
+    }
+    let (_, stop) = consult_fields(
+        json!({"type": "advisor_redacted_result", "encrypted_content": "o", "stop_reason": "max_tokens"}),
+    );
+    assert_eq!(stop.as_deref(), Some("max_tokens"));
+}
+
 fn result_with_usage(usage: Value) -> String {
     json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done.",
         "session_id": "sess-1", "usage": usage})

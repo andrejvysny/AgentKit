@@ -1196,6 +1196,22 @@ fn clip_tool_text(text: String) -> String {
     format!("{}{TOOL_RESULT_TRUNCATION_MARKER}", &text[..end])
 }
 
+/// Replacement for an advisor `error_code` that fails [`sanitize_advisor_code`].
+const ADVISOR_UNKNOWN_ERROR_CODE: &str = "unavailable";
+/// Longest advisor `error_code` / `stop_reason` kept (ADR 0049).
+const MAX_ADVISOR_CODE_LEN: usize = 64;
+
+/// Keep a vendor advisor code only when it is `[a-z0-9_]{1,64}`: consumers
+/// render it in UI, so anything else is dropped rather than passed through.
+fn sanitize_advisor_code(code: String) -> Option<String> {
+    let ok = !code.is_empty()
+        && code.len() <= MAX_ADVISOR_CODE_LEN
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    ok.then_some(code)
+}
+
 /// Normalize an `advisor_tool_result` block (ADR 0049; shape from the
 /// public Messages API types, not yet seen in a live CLI stream):
 /// `{"tool_use_id":S,"content":{"type":"advisor_result","text":S,
@@ -1224,7 +1240,11 @@ fn advisor_consulted(block: &Value, parent: Option<String>) -> Option<NativeEven
         _ => None,
     };
     let error_code = match outcome {
-        AdvisorOutcome::Error => field("error_code"),
+        AdvisorOutcome::Error => Some(
+            field("error_code")
+                .and_then(sanitize_advisor_code)
+                .unwrap_or_else(|| ADVISOR_UNKNOWN_ERROR_CODE.to_owned()),
+        ),
         _ => None,
     };
     Some(NativeEvent::AdvisorConsulted {
@@ -1232,7 +1252,7 @@ fn advisor_consulted(block: &Value, parent: Option<String>) -> Option<NativeEven
         outcome,
         text,
         error_code,
-        stop_reason: field("stop_reason"),
+        stop_reason: field("stop_reason").and_then(sanitize_advisor_code),
         parent_tool_use_id: parent,
     })
 }
