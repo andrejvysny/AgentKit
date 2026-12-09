@@ -1,7 +1,8 @@
 //! Vendor advisor blocks in the stream (ADR 0049). Fixture shapes follow
 //! the public Messages API types (`server_tool_use` named `advisor`,
 //! `advisor_tool_result`, `usage.iterations` entries of type
-//! `advisor_message`); no live CLI capture exists yet.
+//! `advisor_message`). The live 2.1.340 capture is replayed by
+//! `tests/live_fixture_replay_2_1_340.rs`.
 
 use agentkit_native::{
     AdvisorOutcome, NativeEvent, NativeTerminalOutcome, ProcessExit, StreamFrameAdapter,

@@ -36,8 +36,8 @@
 //!   (review round-4 F9)
 //! * assistant `{"type":"server_tool_use","name":"advisor","id":S}` and
 //!   `{"type":"advisor_tool_result","tool_use_id":S,"content":{..}}` blocks
-//!   — the vendor's built-in advisor (ADR 0049, shape from the public
-//!   Messages API types, not yet seen live): one
+//!   — the vendor's built-in advisor (ADR 0049; seen live on 2.1.340,
+//!   `tests/fixtures/live-2.1.340`, each block in its own frame): one
 //!   [`NativeEvent::AdvisorConsulted`] per result block, never a protocol
 //!   violation and never root text; the same blocks inside `stream_event`
 //!   `content_block_start` are framing and ignored, so a consult is
@@ -1073,9 +1073,10 @@ fn result_usage(frame: &Value) -> Option<NativeUsage> {
 }
 
 /// Advisor sub-inference usage from `usage.iterations` entries of type
-/// `advisor_message` (ADR 0049; Messages API shape, not yet seen in a live
-/// CLI result frame). `None` when there is no such entry. A counter is
-/// summed only when every entry reports it; otherwise it stays unknown.
+/// `advisor_message` (ADR 0049; seen live on 2.1.340, where the top-level
+/// counters exclude these entries). `None` when there is no such entry. A
+/// counter is summed only when every entry reports it; otherwise it stays
+/// unknown.
 fn advisor_usage(usage: &Value) -> Option<Box<AdvisorUsage>> {
     let entries: Vec<&Value> = usage
         .get("iterations")
@@ -1212,8 +1213,8 @@ fn sanitize_advisor_code(code: String) -> Option<String> {
     ok.then_some(code)
 }
 
-/// Normalize an `advisor_tool_result` block (ADR 0049; shape from the
-/// public Messages API types, not yet seen in a live CLI stream):
+/// Normalize an `advisor_tool_result` block (ADR 0049; public Messages API
+/// types, of which only `advisor_redacted_result` was seen live, 2.1.340):
 /// `{"tool_use_id":S,"content":{"type":"advisor_result","text":S,
 /// "stop_reason":S|null} | {"type":"advisor_redacted_result",
 /// "encrypted_content":S,..} | {"type":"advisor_tool_result_error",

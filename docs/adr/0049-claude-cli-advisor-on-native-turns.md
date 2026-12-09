@@ -1,9 +1,12 @@
 # ADR 0049: Claude CLI advisor on native turns
 
-Status: proposed (2026-12-08). Amends [ADR 0042](0042-advisor-consult.md)
-§13 and extends [ADR 0043](0043-claude-code-native-backend-all-features.md)
-decision 3. Not live-qualified: nothing here was observed in a real
-stream-json run.
+Status: proposed (2026-12-08). Live check on 2026-12-09: capability
+unsupported. Amends [ADR 0042](0042-advisor-consult.md) §13 and extends
+[ADR 0043](0043-claude-code-native-backend-all-features.md) decision 3. A
+live run on CLI 2.1.340 found that the CLI never runs its advisor under the
+native launch, so `advisor-model` is `Unsupported` on every observed
+version (see the amendment below). The plumbing stays, so a later CLI or
+owner decision can turn it on.
 
 ## Context
 
@@ -100,19 +103,49 @@ Evidence (no live run, no token spend):
   AgentKit applies no `maxUsesPerTurn` or budget to it. Advisor tokens are
   spent on the user's own Claude account.
 
-## Unverified (needs live qualification before `Supported`)
+## Amendment (2026-12-09): live run on 2.1.340
 
-- That the CLI honours `advisorModel` from a `--settings` file under
-  `--setting-sources ""`, `--safe-mode` (PlainChat), `--tools ""` and
-  `--max-turns 1`.
-- Whether print mode needs a consent the bundle hints at
-  (`advisor_fable_consent`) or refuses some advisor models for some
-  accounts.
-- The exact stream-json shapes:
-  - whether the CLI forwards `server_tool_use` and `advisor_tool_result` blocks in `assistant` frames at all;
-  - whether it splits them across frames;
-  - whether it emits them in `content_block_start`;
-  - whether the result frame's `usage.iterations` or `modelUsage` carry the advisor's tokens;
-  - whether the top-level counters include them.
-- Interaction with exact resume: replaying a session whose history holds
-  advisor blocks after the advisor was turned off.
+Evidence: [`docs/qualification/ADR-0049-advisor-live-2026-12-09.md`](../qualification/ADR-0049-advisor-live-2026-12-09.md).
+
+- **The advisor does not run under the native launch.** With the driver's
+  `PlainChat` launch the CLI never offered its advisor. The cause is the
+  pinned `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`: dropping only that
+  variable made the advisor run (`opus`, `fable`). The owner keeps the
+  variable, so decision 2's environment stays unchanged.
+- **The `--advisor` flag was tried and reverted.** The CLI has a hidden
+  `--advisor <model>` option (2.1.336 to 2.1.340). A qualifying run with
+  it in argv, the variable still pinned, failed the same way. In the
+  2.1.336 bundle, the flag and the settings key are read inside one
+  feature gate, so neither can open it. Decision 2 stands: settings key
+  only, argv unchanged.
+- **Decision 4 changes.** `advisor-model` is `Unsupported` at or above
+  `ADVISOR_FLOOR` too, with a reason naming the variable. Below the floor
+  it was already `Unsupported`, and an unknown version stays `Unknown`.
+  Plan validation and host admission refuse an advisor target with
+  `capability_unsupported`. `RECORDED_QUALIFIED` stays empty.
+
+## Unverified items, answered (diagnostic runs, variable dropped)
+
+- **`advisorModel` under the native launch flags.** Honoured under
+  `--setting-sources ""`, `--safe-mode`, `--tools ""` and `--max-turns 1`,
+  but only without the nonessential-traffic variable.
+- **Consent.** No consent prompt appeared in print mode for `opus` or
+  `fable` on the owner's account.
+- **Stream shapes.**
+  - Each block is forwarded in its own `assistant` frame, and the frames share one message id:
+    - `server_tool_use` with `name: "advisor"` and `caller: {type: "direct"}`;
+    - `advisor_tool_result` with `advisor_redacted_result`.
+  - The result block also arrives whole in a `content_block_start`. Decision 5's rule (report a consult once) holds.
+  - The advisor's tokens appear only in `usage.iterations` (`advisor_message`, with its `model`) and in `modelUsage`. The top-level counters exclude them, and `total_cost_usd` includes them.
+  - Replay: `rust/crates/claude/tests/live_fixture_replay_2_1_340.rs`.
+
+## Still unverified
+
+- Exact resume of a session whose history holds advisor blocks, after the
+  advisor was turned off.
+- The `advisor_result` (plain-text advice) and `advisor_tool_result_error` shapes. Only
+  `advisor_redacted_result` was seen live.
+- First-use consent on an account that never used the advisor.
+- Whether `CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL=1` would open the
+  gate under the native launch. It is untested, and it would change the
+  pinned environment, which is an owner decision.
