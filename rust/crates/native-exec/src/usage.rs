@@ -70,9 +70,20 @@ fn legacy_counts(usage: &NativeUsage, record: &UsageRecord, data: &mut Value) {
     let tokens = usage.per_turn.as_ref();
     let writes = add(record.cache_write_short, record.cache_write_long)
         .or_else(|| tokens.and_then(|t| t.cache_write_tokens));
-    let prompt = add(add(record.input_uncached, record.cache_read), writes);
-    let completion =
-        add(record.output, record.reasoning).or_else(|| tokens.and_then(|t| t.output_tokens));
+    // The uncached input is the prompt's floor; a cache counter the vendor
+    // leaves out adds nothing rather than erasing the input already known.
+    let read = record
+        .cache_read
+        .or_else(|| tokens.and_then(|t| t.cache_read_tokens));
+    let prompt = record
+        .input_uncached
+        .or_else(|| tokens.and_then(|t| t.input_tokens))
+        .and_then(|input| add(add(Some(input), read.or(Some(0))), writes.or(Some(0))));
+    // The vendor's own output total includes reasoning, so it beats a
+    // visible-output count whose reasoning share is unknown.
+    let completion = add(record.output, record.reasoning)
+        .or_else(|| tokens.and_then(|t| t.output_tokens))
+        .or(record.output);
     for (field, count) in [
         ("promptTokens", prompt),
         ("completionTokens", completion),
@@ -189,6 +200,56 @@ mod tests {
         assert_eq!(data["promptTokens"], 2551);
         assert_eq!(data["completionTokens"], 165);
         assert_eq!(data["totalTokens"], 2716);
+    }
+
+    #[test]
+    fn a_turn_without_cache_counters_keeps_its_input_in_the_totals() {
+        let normalized = NativeUsage {
+            normalized: Some(NativeNormalizedUsage {
+                input_uncached: Some(3),
+                ..Default::default()
+            }),
+            per_turn: Some(agentkit_native::TokenSet {
+                input_tokens: Some(3),
+                output_tokens: Some(4),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let data = event_data(&normalized, "c", 1, "m");
+        assert_eq!(data["promptTokens"], 3);
+        assert_eq!(data["completionTokens"], 4);
+        assert_eq!(data["totalTokens"], 7);
+        assert!(data.get("cachedPromptTokens").is_none());
+
+        let reported_only = NativeUsage {
+            per_turn: Some(agentkit_native::TokenSet {
+                input_tokens: Some(3),
+                output_tokens: Some(4),
+                cache_read_tokens: Some(10),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let data = event_data(&reported_only, "c", 1, "m");
+        assert_eq!(data["promptTokens"], 13);
+        assert_eq!(data["totalTokens"], 17);
+    }
+
+    #[test]
+    fn a_turn_without_any_input_count_reports_no_prompt_total() {
+        let usage = NativeUsage {
+            normalized: Some(NativeNormalizedUsage {
+                cache_read: Some(10),
+                output: Some(4),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let data = event_data(&usage, "c", 1, "m");
+        assert!(data.get("promptTokens").is_none());
+        assert!(data.get("totalTokens").is_none());
+        assert_eq!(data["completionTokens"], 4);
     }
 
     #[test]
