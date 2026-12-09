@@ -1,5 +1,5 @@
 //! Vendor advisor on native turns (ADR 0049): pinned settings, identity,
-//! unchanged argv and environment, and refusals.
+//! unchanged argv, the one advisor gate variable, and refusals.
 
 use std::path::PathBuf;
 
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::coding::coding_settings_json;
 use super::coding_tests::{broker, coding_target};
 use super::tests_exports::{plain_target, snap, turn_input};
-use super::{build_launch_plan, pinned_settings_json};
+use super::{ADVISOR_GATE_ENV, build_launch_plan, pinned_settings_json};
 
 fn with_advisor(mut target: NativeExecutionTarget, model: &str) -> NativeExecutionTarget {
     target.advisor_model = Some(model.into());
@@ -105,13 +105,19 @@ fn coding_settings_bytes_are_pinned() {
 }
 
 #[test]
-fn advisor_changes_identity_and_settings_but_not_argv_or_env() {
+fn advisor_changes_identity_settings_and_one_env_pin_but_not_argv() {
     for (target, mcp) in profiles() {
         let advised = with_advisor(target.clone(), "fable");
         let before = plan(&target, mcp.as_ref());
         let after = plan(&advised, mcp.as_ref());
         assert_eq!(after.argv, before.argv, "{:?}", target.profile);
-        assert_eq!(after.env, before.env, "{:?}", target.profile);
+        let mut expected_env = before.env.clone();
+        expected_env.push((ADVISOR_GATE_ENV.into(), "1".into()));
+        assert_eq!(after.env, expected_env, "{:?}", target.profile);
+        assert!(
+            !before.env.iter().any(|(k, _)| k == ADVISOR_GATE_ENV),
+            "advisor-less turns never open the gate"
+        );
         assert!(!after.argv.iter().any(|a| a.contains("advisor")));
         assert_ne!(after.fingerprint, before.fingerprint);
         let other = plan(&with_advisor(target.clone(), "opus"), mcp.as_ref());

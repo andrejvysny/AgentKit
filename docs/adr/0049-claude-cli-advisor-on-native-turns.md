@@ -1,12 +1,12 @@
 # ADR 0049: Claude CLI advisor on native turns
 
-Status: proposed (2026-12-08). Live check on 2026-12-09: capability
-unsupported. Amends [ADR 0042](0042-advisor-consult.md) §13 and extends
-[ADR 0043](0043-claude-code-native-backend-all-features.md) decision 3. A
-live run on CLI 2.1.340 found that the CLI never runs its advisor under the
-native launch, so `advisor-model` is `Unsupported` on every observed
-version (see the amendment below). The plumbing stays, so a later CLI or
-owner decision can turn it on.
+Status: proposed (2026-12-08). Live check on 2026-12-09: qualified on CLI
+2.1.340 for `PlainChat` on macOS after the second amendment. Amends
+[ADR 0042](0042-advisor-consult.md) §13 and extends
+[ADR 0043](0043-claude-code-native-backend-all-features.md) decision 3. The
+first live runs found that the CLI never runs its advisor under the native
+launch. The owner then chose to pin the CLI's local advisor gate variable on
+advisor turns (second amendment below), and a qualifying run passed.
 
 ## Context
 
@@ -123,6 +123,48 @@ Evidence: [`docs/qualification/ADR-0049-advisor-live-2026-12-09.md`](../qualific
   it was already `Unsupported`, and an unknown version stays `Unknown`.
   Plan validation and host admission refuse an advisor target with
   `capability_unsupported`. `RECORDED_QUALIFIED` stays empty.
+- **The experimental variable opens the gate (run 6, diagnostic).** The run
+  used the driver's launch with every pinned variable kept, plus
+  `CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL=1`. The CLI offered the
+  advisor and the executor called it. The server answered
+  `advisor_tool_result_error` `overloaded`, so no advice came back and the
+  stream reported no advisor tokens. The turn completed. One run cannot say
+  whether the overload was transient. Nothing changes: the launch, the
+  matrix and `RECORDED_QUALIFIED` stay as above.
+- **Open owner decision.** Either pin the variable, which changes
+  decision 2's environment, or keep the advisor off. The variable is named
+  experimental. In the 2.1.336 bundle it also skips the CLI's advisor
+  model-rank checks, so only AgentKit's model-id pattern and the CLI's
+  model availability check stand before the server. Adopting it needs a
+  qualifying run that returns advice.
+
+## Amendment 2 (2026-12-09): pin the advisor gate on advisor turns
+
+Owner decision after run 6: adopt the variable and qualify.
+
+- **Decision 2 changes.** The launch pins
+  `CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL=1` on advisor turns only
+  (`advisor_model` set), beside the unchanged
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. Argv stays unchanged.
+  Advisor-less turns keep their environment, so their configuration
+  identity stays byte-identical. The identity of an advisor turn now also
+  carries the new environment key; no advisor session could be admitted
+  before, so none is stranded.
+- **Decision 4 changes again.** `ADVISOR_FLOOR` rises to 2.1.336, the
+  oldest installed bundle where the gate variable was read (2.1.335 was not
+  available to check). `advisor-model` is `Supported` on exactly 2.1.340
+  (evidence `qualification:ADR-0049-2026-12-09`), `Capable` on other
+  versions at or above the floor, `Unsupported` below it and `Unknown` for
+  an unknown version. The flag stays out of `RECORDED_QUALIFIED`, which has
+  no version scope.
+- **Qualifying run 7 passed.** The driver's launch, unchanged, with
+  `AGENTKIT_LIVE_QUALIFY=1`: `sonnet` executor, `opus` advisor, macOS. One
+  consult with redacted advice; the turn completed.
+- **Risks the owner accepted.** The variable is named experimental. In the
+  2.1.336 bundle it also skips the CLI's advisor model-rank checks, and the
+  CLI may silently retry without the advisor when the server refuses it.
+- **Scope of the qualification.** `PlainChat` only. `OwnedMcpChat` and
+  `Coding` with an advisor have never run live.
 
 ## Unverified items, answered (diagnostic runs, variable dropped)
 
@@ -143,9 +185,9 @@ Evidence: [`docs/qualification/ADR-0049-advisor-live-2026-12-09.md`](../qualific
 
 - Exact resume of a session whose history holds advisor blocks, after the
   advisor was turned off.
-- The `advisor_result` (plain-text advice) and `advisor_tool_result_error` shapes. Only
-  `advisor_redacted_result` was seen live.
+- The `advisor_result` (plain-text advice) shape. `advisor_redacted_result`
+  and `advisor_tool_result_error` (`overloaded`, run 6) were seen live.
 - First-use consent on an account that never used the advisor.
-- Whether `CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL=1` would open the
-  gate under the native launch. It is untested, and it would change the
-  pinned environment, which is an owner decision.
+- An advisor on `OwnedMcpChat` and `Coding` turns.
+- The CLI's silent retry without the advisor after a server refusal, and
+  how it would show in the stream.

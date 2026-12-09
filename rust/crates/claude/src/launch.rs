@@ -60,6 +60,10 @@ impl ChatLaunchProfiles {
 /// answered at the far edge of its advertised window can still execute.
 pub const BROKER_MCP_REQUEST_BUDGET_MS: i64 = 540_000;
 
+/// The CLI's local advisor gate (ADR 0049 amendment), pinned on advisor
+/// turns only.
+pub(crate) const ADVISOR_GATE_ENV: &str = "CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL";
+
 /// Build the frozen launch plan for one attempt.
 ///
 /// `per_run_dir` must already exist (created by the caller with 0700);
@@ -241,6 +245,14 @@ pub fn build_launch_plan(
             "MCP_TOOL_TIMEOUT".into(),
             BROKER_MCP_REQUEST_BUDGET_MS.to_string(),
         ));
+    }
+
+    if target.advisor_model.is_some() {
+        // ADR 0049 amendment: the pinned nonessential-traffic switch also
+        // closes the CLI's remote advisor gate, so the advisor is offered
+        // only with this local switch. Set on advisor turns alone, so every
+        // advisor-less identity stays byte-identical.
+        env.push((ADVISOR_GATE_ENV.into(), "1".to_owned()));
     }
 
     let fingerprint = config_identity(target, &argv, &env);

@@ -24,24 +24,28 @@
 //! session with the advisor turned off (a second CLI run).
 //! `AGENTKIT_LIVE_DEBUG_FILE=<path>` appends `--debug-file <path>` for a
 //! diagnostic run, and `AGENTKIT_LIVE_DROP_ENV=<KEY>` removes one variable
-//! the launch plan pins. Both change the launch, so such a run never
-//! qualifies. `AGENTKIT_LIVE_QUALIFY=1` marks a qualifying run: it refuses
-//! both diagnostic knobs and checks the plan still pins
+//! the launch plan pins. `AGENTKIT_LIVE_EXTRA_ENV=<NAME>=<VALUE>` adds one
+//! variable to the plan's environment and keeps every pinned one; it refuses
+//! a NAME the plan already pins, and `AGENTKIT_LIVE_DROP_ENV`. All three
+//! change the launch, so such a run never qualifies: its capture is labelled
+//! `diag` and its meta file says `"diagnostic": true`.
+//! `AGENTKIT_LIVE_QUALIFY=1` marks a qualifying run: it refuses every
+//! diagnostic knob and checks the plan still pins
 //! `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. The resume path has only
 //! run against a stub CLI.
 //!
-//! The support matrix marks `advisor-model` `Unsupported`, so this probe
-//! admits it itself ([`probe_capabilities`]). Everything else is the
-//! driver's own plan.
+//! The support matrix marks `advisor-model` `Supported` on 2.1.340 only and
+//! `Capable` on other versions at or above its floor; below it, this probe
+//! admits the flag itself ([`probe_capabilities`]) and says so. Everything
+//! else is the driver's own plan.
 //!
-//! Result on CLI 2.1.340 (2026-12-09): the unmodified launch FAILS. The model
-//! answered `NO_ADVISOR`, with no warning frame, no stderr and exit 0. The
-//! only difference in the passing diagnostic runs (`opus`, `fable`) was
-//! `AGENTKIT_LIVE_DROP_ENV=CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, which
-//! drops a variable the driver pins. A qualifying run that also passed
-//! `--advisor opus` on the command line FAILED the same way. Evidence:
-//! `docs/qualification/ADR-0049-advisor-live-2026-12-09.md`. Do not spend
-//! a run rediscovering this.
+//! History on CLI 2.1.340 (2026-12-09), evidence in
+//! `docs/qualification/ADR-0049-advisor-live-2026-12-09.md`: runs 1, 2 and 5
+//! FAILED because the pinned `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`
+//! closes the CLI's remote advisor gate; diagnostic runs 3, 4 and 6 found
+//! the cause and the local gate variable. The launch now pins
+//! `CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL=1` on advisor turns, and
+//! qualifying run 7 PASSED (`sonnet` executor, `opus` advisor, macOS).
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -115,17 +119,19 @@ fn env_or(key: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_owned())
 }
 
-/// The matrix's snapshot with `advisor-model` admitted: the matrix marks it
-/// `Unsupported` (ADR 0049), and the probe exists to re-test exactly that.
+/// The matrix's snapshot, with `advisor-model` admitted when the matrix does
+/// not admit it (versions below its floor), so the probe can still test them.
 fn probe_capabilities(version: &str) -> CapabilitySnapshot {
     let mut snapshot = ClaudeSupportMatrix::snapshot(Some(version));
     let matrix = snapshot.state("advisor-model");
-    snapshot.flags.insert(
-        "advisor-model".into(),
-        CapabilityState::Capable {
-            reason: format!("live probe; the matrix says {matrix:?}"),
-        },
-    );
+    if !matrix.is_capable() {
+        snapshot.flags.insert(
+            "advisor-model".into(),
+            CapabilityState::Capable {
+                reason: format!("live probe; the matrix says {matrix:?}"),
+            },
+        );
+    }
     snapshot
 }
 
@@ -197,10 +203,11 @@ fn redacted_argv(argv: &[String], per_run_dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Either diagnostic knob changes the launch: such a run never qualifies.
+/// Any diagnostic knob changes the launch: such a run never qualifies.
 fn diagnostic() -> bool {
     std::env::var_os("AGENTKIT_LIVE_DEBUG_FILE").is_some()
         || std::env::var_os("AGENTKIT_LIVE_DROP_ENV").is_some()
+        || std::env::var_os("AGENTKIT_LIVE_EXTRA_ENV").is_some()
 }
 
 /// `AGENTKIT_LIVE_QUALIFY=1`: the run must be the shipped launch. It
@@ -210,9 +217,28 @@ fn qualifying() -> bool {
     let on = std::env::var("AGENTKIT_LIVE_QUALIFY").as_deref() == Ok("1");
     assert!(
         !(on && diagnostic()),
-        "AGENTKIT_LIVE_QUALIFY=1 refuses AGENTKIT_LIVE_DEBUG_FILE and AGENTKIT_LIVE_DROP_ENV"
+        "AGENTKIT_LIVE_QUALIFY=1 refuses AGENTKIT_LIVE_DEBUG_FILE, AGENTKIT_LIVE_DROP_ENV \
+         and AGENTKIT_LIVE_EXTRA_ENV"
     );
     on
+}
+
+/// `AGENTKIT_LIVE_EXTRA_ENV=NAME=VALUE`: one variable to add to the plan's
+/// environment. It is applied after the spawn strips the ambient
+/// `CLAUDE_CODE_*` family, so it reaches the CLI.
+fn extra_env() -> Option<(String, String)> {
+    let raw = std::env::var("AGENTKIT_LIVE_EXTRA_ENV").ok()?;
+    let (name, value) = raw
+        .split_once('=')
+        .expect("AGENTKIT_LIVE_EXTRA_ENV must be NAME=VALUE");
+    assert!(
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'),
+        "AGENTKIT_LIVE_EXTRA_ENV needs a NAME of [A-Z0-9_]+, got {name:?}"
+    );
+    Some((name.to_owned(), value.to_owned()))
 }
 
 /// The driver's own plan, with the diagnostic knobs applied when set.
@@ -225,12 +251,31 @@ fn plan_turn(
     let mut plan = backend
         .plan_turn(target, input, None)
         .expect("plan the PlainChat turn");
+    let pinned = plan.env.clone();
     if let Some(path) = std::env::var_os("AGENTKIT_LIVE_DEBUG_FILE") {
         plan.argv.push("--debug-file".into());
         plan.argv.push(path.to_string_lossy().into_owned());
     }
     if let Ok(key) = std::env::var("AGENTKIT_LIVE_DROP_ENV") {
         plan.env.retain(|(k, _)| *k != key);
+    }
+    if let Some(extra) = extra_env() {
+        // The spawn applies the pairs in order, so a repeated NAME would
+        // override the pinned value.
+        assert!(
+            !pinned.iter().any(|(k, _)| *k == extra.0),
+            "AGENTKIT_LIVE_EXTRA_ENV refuses {:?}: the plan already pins it",
+            extra.0
+        );
+        plan.env.push(extra.clone());
+        // Additive only: every pinned pair stays as the driver set it, so
+        // `AGENTKIT_LIVE_DROP_ENV` is refused too.
+        let mut expected = pinned;
+        expected.push(extra);
+        assert_eq!(
+            plan.env, expected,
+            "AGENTKIT_LIVE_EXTRA_ENV adds one variable and keeps every pinned one"
+        );
     }
     if qualifying() {
         assert!(
@@ -240,12 +285,31 @@ fn plan_turn(
             "the shipped launch pins nonessential traffic off: {:?}",
             plan.env
         );
+        if target.advisor_model.is_some() {
+            assert!(
+                plan.env
+                    .iter()
+                    .any(|(k, v)| k == "CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL" && v == "1"),
+                "the shipped advisor launch pins the advisor gate: {:?}",
+                plan.env
+            );
+        }
     }
-    println!(
-        "[{label}] pinned env keys={:?}",
-        plan.env.iter().map(|(k, _)| k).collect::<Vec<_>>()
-    );
+    // The plan's env never carries credential material (`LaunchPlan::env`).
+    println!("[{label}] plan env={:?}", plan.env);
     plan
+}
+
+/// How this launch differs from the driver's, for the meta file.
+fn launch_meta(plan: &LaunchPlan) -> Value {
+    json!({
+        "diagnostic": diagnostic(),
+        "qualifying": std::env::var("AGENTKIT_LIVE_QUALIFY").as_deref() == Ok("1"),
+        "env": plan.env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(),
+        "extraEnv": extra_env().map(|(k, v)| format!("{k}={v}")),
+        "dropEnv": std::env::var("AGENTKIT_LIVE_DROP_ENV").ok(),
+        "debugFile": std::env::var_os("AGENTKIT_LIVE_DEBUG_FILE").is_some(),
+    })
 }
 
 async fn run_turn(
@@ -255,6 +319,7 @@ async fn run_turn(
     label: &str,
 ) -> Run {
     let plan = plan_turn(backend, target, input, label);
+    let launch = launch_meta(&plan);
     let settings = std::fs::read_to_string(plan.per_run_dir.join("settings.json")).unwrap();
     let argv = redacted_argv(&plan.argv, &plan.per_run_dir);
     println!("[{label}] argv={argv:?}\n[{label}] settings={settings}");
@@ -270,7 +335,7 @@ async fn run_turn(
     let exit = child.wait().await;
     let stderr = agentkit_native::bounded_stderr_tail(&child.stderr_tail());
     let outcome = adapter.terminal_outcome(&exit);
-    write_meta(label, &meta(&argv, &settings, &exit, &stderr));
+    write_meta(label, &meta(launch, &argv, &settings, &exit, &stderr));
     let _ = std::fs::remove_dir_all(&plan.per_run_dir);
     let ignored = adapter
         .ignored_frames()
@@ -322,8 +387,9 @@ async fn drain(
     (lines, events, violations)
 }
 
-fn meta(argv: &[String], settings: &str, exit: &ProcessExit, stderr: &str) -> Value {
+fn meta(launch: Value, argv: &[String], settings: &str, exit: &ProcessExit, stderr: &str) -> Value {
     json!({
+        "launch": launch,
         "argv": argv,
         "settings": settings,
         "exitCode": exit.exit_code,

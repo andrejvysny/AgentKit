@@ -61,19 +61,17 @@ pub const JSON_SCHEMA_FLOOR: (u32, u32, u32) = (2, 1, 336);
 pub const CODING_FLOOR: (u32, u32, u32) = (2, 1, 336);
 
 /// Floor for the `advisor-model` capability (ADR 0049): the oldest
-/// installed CLI (2.1.335) whose bundle carries the `advisorModel` settings
-/// key and the `advisor_tool_result` block type. A read-only string
-/// observation. At or above it the flag is still `Unsupported`: the CLI
-/// does not run its advisor under the native launch (live 2.1.340).
-pub const ADVISOR_FLOOR: (u32, u32, u32) = (2, 1, 335);
+/// installed CLI (2.1.336) whose bundle carries the `advisorModel` settings
+/// key, the `advisor_tool_result` block type and the local advisor gate
+/// variable the launch pins on advisor turns. Read-only string
+/// observations; 2.1.335 was not available to check for the gate variable.
+pub const ADVISOR_FLOOR: (u32, u32, u32) = (2, 1, 336);
 
-/// Why `advisor-model` is `Unsupported` at or above [`ADVISOR_FLOOR`]: on
-/// 2.1.340 the CLI never offered its advisor under the driver's launch,
-/// with either the `advisorModel` key or `--advisor`. Evidence:
+/// The one CLI version with a recorded live advisor qualification (ADR 0049
+/// amendment, run 7): macOS, `plainChat` profile, `sonnet` executor and
+/// `opus` advisor, with the driver's launch unchanged. Evidence:
 /// `docs/qualification/ADR-0049-advisor-live-2026-12-09.md`.
-const ADVISOR_UNSUPPORTED_REASON: &str = "the CLI does not run its advisor under the native \
-     launch, which disables nonessential traffic (CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1); \
-     live run on 2.1.340, ADR 0049";
+const ADVISOR_QUALIFIED_VERSION: (u32, u32, u32) = (2, 1, 340);
 
 /// Honest qualification ledger (review §3: minimum feature compatibility is
 /// not tested readiness). A capability flag reaches
@@ -968,9 +966,18 @@ impl ClaudeSupportMatrix {
                 );
                 flags.insert(
                     "advisor-model".to_owned(),
-                    if version_at_least(triple, ADVISOR_FLOOR) {
-                        CapabilityState::Unsupported {
-                            reason: ADVISOR_UNSUPPORTED_REASON.to_owned(),
+                    if triple == ADVISOR_QUALIFIED_VERSION {
+                        CapabilityState::Supported {
+                            qualified_version: qualified_version.clone(),
+                            evidence: "qualification:ADR-0049-2026-12-09 (macos, plainChat)"
+                                .to_owned(),
+                        }
+                    } else if version_at_least(triple, ADVISOR_FLOOR) {
+                        CapabilityState::Capable {
+                            reason: format!(
+                                "advisor floor {}.{}.{} met; gate variable pinned, no recorded live qualification",
+                                ADVISOR_FLOOR.0, ADVISOR_FLOOR.1, ADVISOR_FLOOR.2
+                            ),
                         }
                     } else {
                         CapabilityState::Unsupported {
@@ -1741,32 +1748,44 @@ mod tests {
         assert_eq!(unknown.state("coding"), CapabilityState::Unknown);
     }
 
-    /// ADR 0049: the live 2.1.340 run found the CLI never runs its advisor
-    /// under the native launch, so no observed version admits it.
+    /// ADR 0049 amendment: `Supported` only on the one live-qualified
+    /// version, `Capable` elsewhere at or above the floor, never inferred
+    /// from the flag-only ledger.
     #[test]
-    fn advisor_model_is_unsupported_on_every_observed_version() {
-        let below = ClaudeSupportMatrix::snapshot(Some("2.1.334"));
-        assert!(
-            matches!(below.state("advisor-model"), CapabilityState::Unsupported { reason } if reason.contains("2.1.335")),
-            "advisor-model must be unsupported below its floor"
-        );
-        let unqualified = ClaudeSupportMatrix::snapshot(Some("2.1.258"));
-        assert!(matches!(
-            unqualified.state("advisor-model"),
-            CapabilityState::Unsupported { .. }
-        ));
-        for version in ["2.1.335", "2.1.339", "2.1.340", "2.1.341", "3.0.0"] {
-            let at = ClaudeSupportMatrix::snapshot(Some(version));
-            assert_eq!(
-                at.state("advisor-model"),
-                CapabilityState::Unsupported {
-                    reason: ADVISOR_UNSUPPORTED_REASON.to_owned()
-                },
-                "{version}"
+    fn advisor_model_is_supported_only_on_the_qualified_version() {
+        for below in ["2.1.258", "2.1.334", "2.1.335"] {
+            let snap = ClaudeSupportMatrix::snapshot(Some(below));
+            assert!(
+                matches!(
+                    snap.state("advisor-model"),
+                    CapabilityState::Unsupported { .. }
+                ),
+                "{below}"
             );
-            assert!(!at.supports("advisor-model"), "{version}");
         }
-        assert!(ADVISOR_UNSUPPORTED_REASON.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"));
+        let floor = ClaudeSupportMatrix::snapshot(Some("2.1.335"));
+        assert!(
+            matches!(floor.state("advisor-model"), CapabilityState::Unsupported { reason } if reason.contains("2.1.336")),
+            "advisor-model must name its floor"
+        );
+        let qualified = ClaudeSupportMatrix::snapshot(Some("2.1.340 (Claude Code)"));
+        assert!(
+            matches!(
+                qualified.state("advisor-model"),
+                CapabilityState::Supported { evidence, .. } if evidence.contains("ADR-0049")
+            ),
+            "2.1.340 carries the recorded live run"
+        );
+        for version in ["2.1.336", "2.1.339", "2.1.341", "3.0.0"] {
+            let at = ClaudeSupportMatrix::snapshot(Some(version));
+            let state = at.state("advisor-model");
+            assert!(
+                matches!(state, CapabilityState::Capable { .. }),
+                "{version}: {state:?}"
+            );
+            assert!(at.supports("advisor-model"), "{version}");
+            assert!(!state.is_supported(), "{version}");
+        }
         assert!(!crate::discovery::RECORDED_QUALIFIED.contains(&"advisor-model"));
         let unknown = ClaudeSupportMatrix::snapshot(None);
         assert_eq!(unknown.state("advisor-model"), CapabilityState::Unknown);
