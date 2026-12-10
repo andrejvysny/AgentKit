@@ -17,7 +17,8 @@ use crate::ids::{GrantId, RequestId, WorkspaceId};
 use crate::limits::PENDING_REQUESTS_MAX;
 use crate::machine::MachineHandle;
 use crate::network::{
-    GrantSource, HostPort, NetworkGrant, NetworkRequest, RequestDecided, RequestDecision,
+    GrantSource, HostPort, NetworkGrant, NetworkPreset, NetworkRequest, PresetGrant,
+    RequestDecided, RequestDecision,
 };
 
 use super::WorkspaceService;
@@ -52,6 +53,51 @@ impl WorkspaceService {
         let stored = self.repo.insert_grant(&grant).await?;
         self.apply_live(ws).await?;
         Ok(stored)
+    }
+
+    /// Allow `ws` to connect to every target of `preset`, each exactly as
+    /// listed (port 443, exact names), as owner grants. A target with an
+    /// active grant returns that grant instead of a duplicate, so granting
+    /// a preset again changes nothing. The policy is pushed live once,
+    /// after the inserts.
+    ///
+    /// Not one transaction: the repository port has no batch insert, so the
+    /// grants are inserted one by one through the same `insert_grant` path
+    /// (and the same unknown-workspace refusal) as [`Self::grant`]. A failure
+    /// part way leaves a subset of the preset granted, never more than it,
+    /// and returns the error; the policy is still pushed so the machine
+    /// matches what was stored, and the next operation applies it in any
+    /// case.
+    ///
+    /// Like [`Self::grant`], this does not consult an earlier rejection of
+    /// a target: the port can read pending requests only.
+    pub async fn grant_preset(
+        &self,
+        ws: &WorkspaceId,
+        preset: NetworkPreset,
+    ) -> Result<PresetGrant, SandboxError> {
+        let targets = preset.targets();
+        let mut grants = Vec::with_capacity(targets.len());
+        for target in &targets {
+            let grant = self.new_grant(ws, target, GrantSource::Owner);
+            match self.repo.insert_grant(&grant).await {
+                Ok(stored) => grants.push(stored),
+                Err(err) => {
+                    if !grants.is_empty() {
+                        // Best effort: the insert error is the one to report.
+                        let _ = self.apply_live(ws).await;
+                    }
+                    return Err(err.into());
+                }
+            }
+        }
+        self.apply_live(ws).await?;
+        Ok(PresetGrant::new(preset, grants))
+    }
+
+    /// The presets [`Self::grant_preset`] accepts, in a fixed order.
+    pub fn network_presets(&self) -> &'static [NetworkPreset] {
+        &NetworkPreset::ALL
     }
 
     /// Revoke a grant. A machine this service runs loses the target at

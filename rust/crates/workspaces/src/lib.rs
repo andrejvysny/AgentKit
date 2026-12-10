@@ -42,8 +42,8 @@ pub use machine::{
 };
 pub use network::{
     DEFAULT_GRANTS, Denial, DenialBatch, DenialRecord, GrantSource, HOST_MAX_BYTES, HostPort,
-    HostPortError, NetworkGrant, NetworkPolicy, NetworkRequest, RequestDecided, RequestDecision,
-    RequestState, default_grants,
+    HostPortError, NetworkGrant, NetworkPolicy, NetworkPreset, NetworkPresetError, NetworkRequest,
+    PRESET_PORT, PresetGrant, RequestDecided, RequestDecision, RequestState, default_grants,
 };
 pub use operation::{
     ByteSource, FileMode, FileModeError, Operation, OperationKind, OperationKindTag,

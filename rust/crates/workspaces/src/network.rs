@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{GrantId, OperationId, RequestId, WorkspaceId};
 
+mod preset;
+
+pub use preset::{NetworkPreset, NetworkPresetError, PRESET_PORT, PresetGrant};
+
 /// Longest accepted host name (DNS limit).
 pub const HOST_MAX_BYTES: usize = 253;
 const LABEL_MAX_BYTES: usize = 63;
