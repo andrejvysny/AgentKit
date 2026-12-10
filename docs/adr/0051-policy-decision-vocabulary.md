@@ -1,7 +1,7 @@
 # ADR 0051: Policy decision vocabulary and capability ceiling
 
-Status: proposed (2026-12-10). Owner acceptance pending; one owner decision
-is open (unattended approvals, decision 6). Work package AK-P.1 of the
+Status: accepted (2026-12-10, owner). Decision 6 is settled: typed denial
+(B) is the default for unattended approvals. Work package AK-P.1 of the
 AgentKit Target Architecture, revision 3 (consolidation C2, principle
 AK-PR4, decision log AK-D3). Builds on ADR 0016 (durable sessions), ADR
 0019 (human approval, plan mode and receipts), ADR 0026 (execution owners),
@@ -245,9 +245,14 @@ both stay available per run. **Recommendation: B as the default** when the
 consumer does not set it. It fails closed, it matches what native plain
 Chat already does (`PermissionPromptPolicy::None`), and it cannot leave a
 silent backlog of parked runs. A consumer that has an approval surface sets
-A for the runs that surface covers. Whether the default is A or B is an
-owner decision (target document, unresolved question "Which
-unattended-approval default"); this ADR stays proposed until it is made.
+A for the runs that surface covers.
+
+**Decision (owner, 2026-12-10): B is the default.** This settles the
+target document's unresolved question "Which unattended-approval default".
+The denial carries its own stable code (named with AK-P.3), so a
+consumer can tell it from a policy refusal and offer an attended re-run.
+A consumer opts into A per run through `on_unattended_approval`; AgentKit
+never selects A on its own.
 
 ## Migration order
 
@@ -263,7 +268,7 @@ remain.
 | AK-P.5 | One guard per PR: web, sandbox, coding permission (with JS guard and the matrix), high-risk command (typed `coverable`, `StandingApprovalPolicy` reads it), plan approval; then memory, introspection, write policy, proposal apply | 3–12, 14 | Each returns `Decision`; behaviour fixtures unchanged |
 
 The unattended outcome (decision 6) lands with AK-P.3, where the ceiling
-type is introduced, using whichever default the owner picks.
+type is introduced, with typed denial (B) as the default.
 
 ## Consequences
 

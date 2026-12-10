@@ -1,6 +1,6 @@
 # ADR 0053: Deployable group for the Track B binaries
 
-Status: proposed (2026-12-10). Owner acceptance pending. Amends the layer
+Status: accepted (2026-12-10, owner). Amends the layer
 rules of [ADR 0021](0021-layered-crate-architecture.md) and the crate
 placement in [ADR 0039](0039-sandbox-track-b-server-backend.md). Work
 package AK-X.2 of the AgentKit target architecture (revision 3), decision
@@ -63,7 +63,9 @@ its config, ports and denial types. Putting egress in the deployable group
 made R14 report `agentkit-sandbox-container -> agentkit-egress`, which would
 leave the gate red. This ADR therefore keeps `agentkit-egress` in layer 4.
 
-Open question for the owner: if egress should become its own process, move
+Owner decision (2026-12-10): egress stays a library in layer 4. No second
+deployment needs it out of process today, and a split would add a protocol
+without a consumer. If egress should become its own process later, move
 the types the client needs (`EgressConfig`, `Target`, `DenialReason`, the
 ports) into `agentkit-sandbox-proto` or another library crate, run the proxy
 out of process, and then add egress to the deployable group in a later

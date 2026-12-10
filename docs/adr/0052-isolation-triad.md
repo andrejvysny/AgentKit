@@ -1,6 +1,6 @@
 # ADR 0052: Isolation as allocation, coordination and containment
 
-Status: proposed (2026-12-10). Owner acceptance pending. Work package AK-W.1
+Status: accepted (2026-12-10, owner). Work package AK-W.1
 of the AgentKit Target Architecture, revision 3 (consolidation C3, decision
 log AK-D4). Builds on ADR 0020 (durable execution ownership), ADR 0037
 (delegation contract), ADR 0038 (agent sandbox workspaces), ADR 0039 and
@@ -268,7 +268,11 @@ record cited above. Resolution:
 - The sandbox path keeps a known gap: the guest effect of a dispatch sent
   after a stalled worker's lease ran out. The suite tests the repository
   claim only. Closing the gap needs a fence epoch the backend checks (ADR
-  0038 decision 10, "New here" (c)); that is a separate decision.
+  0038 decision 10, "New here" (c)). Owner direction (2026-12-10): close
+  it with a monotonic fence epoch that the backend checks on every
+  dispatch and refuses when stale (the standard fencing-token pattern).
+  The protocol change needs its own work package and ADR; until it lands,
+  the gap stays documented here.
 - Code stays off the sandbox port (D-17 withdrawn). Worktree children add
   no mechanism.
 - A child's sandbox can only be its parent's. A future need for a child

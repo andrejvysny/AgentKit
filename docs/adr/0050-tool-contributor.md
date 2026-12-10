@@ -1,6 +1,6 @@
 # ADR 0050: One tool contribution contract in core
 
-Status: proposed (2026-12-10, owner acceptance pending). Implements work
+Status: accepted (2026-12-10, owner). Implements work
 package AK-T.1 and consolidation decision C1 of the AgentKit Target
 Architecture (revision 3). Builds on ADR 0028 (cache-stable prompt prefix),
 ADR 0031 (deferred tools), ADR 0033 (toolsets and load modes) and ADR 0024

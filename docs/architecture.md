@@ -36,7 +36,7 @@ rules (R1–R13) and R14 over `cargo metadata`; violations live in
 
 The Track B processes `agentkit-sandboxd` and `agentkit-sandbox-launcher`
 form a `deployable` group outside the numbered layers
-([ADR 0053](adr/0053-deployable-group-for-track-b-binaries.md), proposed).
+([ADR 0053](adr/0053-deployable-group-for-track-b-binaries.md), accepted).
 R14: a deployable depends only on layer-1 crates and `agentkit-sys`, and no
 library crate (layers 1–6, `agentkit-testkit`) depends on a deployable
 outside dev-dependencies. `agentkit-egress` stays a layer-4 library because
@@ -339,6 +339,20 @@ from `rust/` with cargo. See
   `bun install` only in a git checkout whose top level is this package and
   only when no `core.hooksPath` or custom hook is set. `bun run test:merge`
   runs its tests. `node scripts/gates.mjs` stays the full battery.
+
+  Gate settings (owner, 2026-12-10):
+  - The merge base stays `origin/master`.
+  - Before merging a branch, run `merge.mjs --dependents`. A change to a
+    lower-layer crate can break the crates above it, and only this flag
+    builds them. The default stays off so that the pre-push hook and quick
+    local runs stay fast.
+  - `check-arch --changed` checks both sides with the candidate's rules.
+    The gate then compares like with like, and a new rule reports only the
+    violations the branch adds.
+  - The hook install keeps its current scope. It sets `core.hooksPath`
+    only when nothing else is configured, and never overrides a custom
+    setup. Linked worktrees share the setting, which is intended: every
+    checkout of the repository gets the same gate.
 - `bun run snapshot:note <from>..<to>` — the consumer note for a snapshot
   OneMind vendors (AK-G.4, `scripts/snapshot-note.mjs`). From the files
   committed at the two ends of the range it prints markdown with the

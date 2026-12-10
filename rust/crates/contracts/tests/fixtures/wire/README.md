@@ -26,6 +26,16 @@ or `any`. A trailing `?` marks an optional property. A released path must keep
 the same descriptor. The one exception is an enum, which may gain members but
 must keep its optionality. New paths are additions.
 
+## Scope (owner, 2026-12-10)
+
+- The HTTP status is part of the wire guarantee for REST problem codes.
+  Clients branch on it, so a changed status is a breaking change, just like
+  a renamed code.
+- The Rust test may read the source text of higher-layer crates. This keeps
+  the contracts crate free of build dependencies on them. It is a test-only
+  read and adds no layer edge. Once a value moves into a constant that
+  contracts owns, the test checks that constant instead.
+
 ## Rules
 
 - Add a value or path when it ships. Never remove or rename one to make a test
