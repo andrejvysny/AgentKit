@@ -22,6 +22,7 @@
 
 mod config;
 mod denials;
+mod edit;
 mod gate;
 mod image;
 mod lease;
@@ -38,6 +39,7 @@ mod recovery;
 mod replay;
 mod resolve;
 mod run;
+mod search;
 mod stage;
 mod types;
 mod watch;
@@ -57,10 +59,11 @@ use crate::workspace::Workspace;
 
 pub use config::{ServiceConfig, ServiceConfigError};
 pub use pause::{Pause, TokioPause};
+pub use search::READ_TEXT_CHUNK_MAX_BYTES;
 pub use types::{
-    Binding, ExecRequest, ExportFile, FileRef, ImageChange, NetworkDecision, OpContext,
-    OperationOutcome, Orphan, OrphanReason, QuiesceReport, RecoveryReport, RunningOperation,
-    Settlement, StopOutcome, WorkspaceStatus, WriteRequest,
+    Binding, EditApplied, EditOutcome, EditRequest, ExecRequest, ExportFile, FileRef, ImageChange,
+    NetworkDecision, OpContext, OperationOutcome, Orphan, OrphanReason, QuiesceReport,
+    RecoveryReport, RunningOperation, Settlement, StopOutcome, WorkspaceStatus, WriteRequest,
 };
 
 use gate::Gate;

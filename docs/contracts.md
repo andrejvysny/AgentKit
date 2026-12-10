@@ -309,7 +309,8 @@ carries the `AgentKitHostError.code` that caused it, or `internal_error`
 The `sandbox` tools (`agentkit-toolpacks-sandbox` over `agentkit-workspaces`,
 [ADR 0038](adr/0038-agent-sandbox-workspaces.md)) answer a user-level error as
 `ok: false`, `<code>: <message>` and `data.errorCode`. A refused
-`sandbox_run` or `sandbox_write_file` that never reached the backend carries
+`sandbox_run`, `sandbox_write_file` or `sandbox_edit_file` that never reached
+the backend carries
 the ledger's not-started shape instead: `errorCode: "command_not_started"`,
 `phase: "before_spawn"`, `started: false`, and the code below in `data.code`.
 A refusal by `SandboxPermissionGuard` is a guard-phase envelope with
@@ -319,8 +320,10 @@ ask (`export_approval_required`, `network_approval_required`) is not a result:
 the call parks for the owner, whose request carries the approval card. Each code has a
 row (class, default sentence, next step) in `core/src/failure_table_sandbox.rs`;
 the codes the pack shares with other tools (`invalid_arguments`, `read_only`,
-`file_too_large`, `tool_result_uncertain`) keep their existing rows. No event
-type is added.
+`file_too_large`, `tool_result_uncertain`, and for the
+[ADR 0050](adr/0050-native-coding-turns-in-the-sandbox.md) parity tools
+`edit_no_change`, `encoding_unsupported`, `invalid_glob` and `search_limit`)
+keep their existing rows. No event type is added.
 
 `tool_result_uncertain` ends a call in two ways: a body's own unknown outcome,
 and the ledger's barrier. A body's own unknown outcome (`sandbox_run` or
@@ -379,6 +382,13 @@ characters), or `Approve <tool>?`. It requests no mode.
 | `export_stale` | guard, `sandbox_export_file` | The file changed after it was shown for approval; nothing was exported. |
 | `export_refused` | host `SandboxExportSink` | The host refused the export (type, size, policy). |
 | `export_failed` | host `SandboxExportSink` | The host could not store the export. |
+| `edit_not_found` | service; `sandbox_edit_file` (not started) | The text to replace does not occur in the file; nothing was written. |
+| `edit_not_unique` | service; `sandbox_edit_file` (not started) | The text occurs more than once and `replace_all` is not set; the message gives the count. Nothing was written. |
+| `edit_stale` | `sandbox_edit_file` result | The compare-and-swap write found the file changed after the edit read it (receipt `failed`, exit 116); nothing was written. |
+| `search_limit` | service; `sandbox_glob`, `sandbox_grep` | A pattern or glob over 4,096 bytes (refused before the guest), or a search the guest ended at its 30 s deadline (`data.partial` holds what it found). Shares the coding pack's row. |
+| `encoding_unsupported` | service; `sandbox_edit_file` (not started) | The file is not UTF-8 text; it is not edited. Shares the coding pack's row. |
+| `edit_no_change` | `sandbox_edit_file` (not started) | `old_string` equals `new_string`. Shares the coding pack's row. |
+| `invalid_glob` | `sandbox_glob` | The guest's ripgrep refused the glob. A refused `sandbox_grep` pattern, glob or type is `invalid_arguments` with ripgrep's message. Shares the coding pack's row. |
 
 ## `run.usage` — per-call delta semantics
 

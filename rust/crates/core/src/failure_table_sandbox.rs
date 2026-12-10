@@ -194,4 +194,27 @@ pub(crate) static SANDBOX: &[Spec] = &[
         "The host could not store the export.",
         "Report the error to the user; do not retry in a loop.",
     ),
+    // `sandbox_edit_file` (ADR 0050 §2). `search_limit` of the search
+    // tools reuses the coding pack's row; the codes are shared.
+    s(
+        "edit_not_found",
+        C::Precondition,
+        true,
+        "The text to replace does not occur in the file; nothing was written.",
+        "Read the file again and copy old_string exactly from it.",
+    ),
+    s(
+        "edit_not_unique",
+        C::Precondition,
+        true,
+        "The text to replace occurs more than once; nothing was written.",
+        "Add surrounding lines to old_string to make it unique, or set replace_all.",
+    ),
+    s(
+        "edit_stale",
+        C::Precondition,
+        true,
+        "The file changed after the edit read it; nothing was written.",
+        "Read the file again and repeat the edit.",
+    ),
 ];

@@ -203,6 +203,36 @@ pub enum SandboxError {
         /// What was looked for.
         what: String,
     },
+    /// An edit's text does not occur in the file (ADR 0050 §2). Nothing
+    /// was written.
+    #[error("the text to replace does not occur in {path}")]
+    EditNotFound {
+        /// The file, as a guest path.
+        path: String,
+    },
+    /// An edit's text occurs more than once and the edit did not ask to
+    /// replace every occurrence. Nothing was written.
+    #[error("the text to replace occurs {count} times in {path}")]
+    EditNotUnique {
+        /// The file, as a guest path.
+        path: String,
+        /// How often it occurs.
+        count: u64,
+    },
+    /// An edit was pointed at a file that is not UTF-8 text. Nothing was
+    /// written.
+    #[error("{path} is not UTF-8 text")]
+    NotText {
+        /// The file, as a guest path.
+        path: String,
+    },
+    /// A search request is over a limit before it reaches the guest (a
+    /// pattern or glob too long). Nothing ran.
+    #[error("search limit: {reason}")]
+    SearchLimit {
+        /// Which limit.
+        reason: String,
+    },
     /// The caller cancelled before the operation was dispatched: nothing
     /// started.
     #[error("cancelled before the operation started")]
@@ -238,6 +268,10 @@ impl SandboxError {
             SandboxError::ImageUnavailable { .. } => "sandbox_image_unavailable",
             SandboxError::ImageOutdated { .. } => "sandbox_image_outdated",
             SandboxError::NotFound { .. } => "sandbox_not_found",
+            SandboxError::EditNotFound { .. } => "edit_not_found",
+            SandboxError::EditNotUnique { .. } => "edit_not_unique",
+            SandboxError::NotText { .. } => "encoding_unsupported",
+            SandboxError::SearchLimit { .. } => "search_limit",
             SandboxError::Cancelled => "sandbox_cancelled",
             SandboxError::Backend { .. } => "sandbox_backend_failed",
             SandboxError::Repository(_) => "sandbox_store_failed",
@@ -276,5 +310,25 @@ mod tests {
             required: 2,
         };
         assert_eq!(outdated.code(), "sandbox_image_outdated");
+        let path = || "/workspace/a.rs".to_owned();
+        assert_eq!(
+            SandboxError::EditNotFound { path: path() }.code(),
+            "edit_not_found"
+        );
+        let many = SandboxError::EditNotUnique {
+            path: path(),
+            count: 3,
+        };
+        assert_eq!(many.code(), "edit_not_unique");
+        assert_eq!(
+            many.to_string(),
+            "the text to replace occurs 3 times in /workspace/a.rs"
+        );
+        assert_eq!(
+            SandboxError::NotText { path: path() }.code(),
+            "encoding_unsupported"
+        );
+        let limit = SandboxError::SearchLimit { reason: "x".into() };
+        assert_eq!(limit.code(), "search_limit");
     }
 }

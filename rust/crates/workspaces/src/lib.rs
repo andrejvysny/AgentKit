@@ -59,10 +59,10 @@ pub use search::{
     SEARCH_PATTERN_MAX_BYTES, SearchFiles, SearchMode, SearchOutput, SearchStatus,
 };
 pub use service::{
-    Binding, ExecRequest, ExportFile, FileRef, ImageChange, NetworkDecision, OpContext,
-    OperationOutcome, Orphan, OrphanReason, Pause, QuiesceReport, RecoveryReport, RunningOperation,
-    ServiceConfig, ServiceConfigError, Settlement, StopOutcome, TokioPause, WorkspaceService,
-    WorkspaceStatus, WriteRequest,
+    Binding, EditApplied, EditOutcome, EditRequest, ExecRequest, ExportFile, FileRef, ImageChange,
+    NetworkDecision, OpContext, OperationOutcome, Orphan, OrphanReason, Pause, QuiesceReport,
+    READ_TEXT_CHUNK_MAX_BYTES, RecoveryReport, RunningOperation, ServiceConfig, ServiceConfigError,
+    Settlement, StopOutcome, TokioPause, WorkspaceService, WorkspaceStatus, WriteRequest,
 };
 pub use workspace::{
     Member, MemberRole, NewWorkspace, Workspace, WorkspaceKey, WorkspaceKind, WorkspaceState,

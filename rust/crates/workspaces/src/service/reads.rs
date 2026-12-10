@@ -257,7 +257,7 @@ impl WorkspaceService {
 
     /// A read whose bytes are cut to the request, whatever the backend
     /// returned.
-    async fn read_call(
+    pub(super) async fn read_call(
         &self,
         handle: &MachineHandle,
         request: &ReadFile,
@@ -281,7 +281,7 @@ impl WorkspaceService {
     /// generation meanwhile, the machine just started belongs to a
     /// generation left behind, so it is forgotten and stopped, and the
     /// read starts over once.
-    async fn read_machine(
+    pub(super) async fn read_machine(
         &self,
         binding: &Binding,
         agent: &AgentId,
@@ -339,7 +339,7 @@ impl WorkspaceService {
         prepared
     }
 
-    async fn touched(&self, workspace: &Workspace) {
+    pub(super) async fn touched(&self, workspace: &Workspace) {
         let now = self.now();
         self.machines.touch(&workspace.id, now);
         // `last_used_at` only orders the activity list; a failed touch

@@ -1,4 +1,5 @@
-//! Mutating calls: `exec`, `write_file`, `copy_in`. Order (spec "Rules"):
+//! Mutating calls: `exec`, `write_file`, `edit_file`, `copy_in`. Order
+//! (spec "Rules"):
 //! admission (closed once the service quits) -> resolve -> a settled or
 //! uncertain row of this id is read back, never run again (replay, INV-7)
 //! -> refuse a fenced or deleted workspace -> the workspace lease (wait,
@@ -29,15 +30,22 @@ use super::lease::{Renewal, is_lease_lost};
 use super::paths;
 use super::prepare::state_error;
 use super::replay::{Redelivery, outcome, replay};
-use super::types::{Binding, ExecRequest, FileRef, OpContext, OperationOutcome, WriteRequest};
+use super::types::{
+    Binding, EditApplied, EditOutcome, EditRequest, ExecRequest, FileRef, OpContext,
+    OperationOutcome, WriteRequest,
+};
 use super::watch::Watch;
 
 /// What a call asks for, before it is resolved against a machine.
 pub(super) enum Plan {
     Exec(ExecRequest),
     Write(WriteRequest),
+    Edit(EditRequest),
     CopyIn { name: RelPath, bytes: Vec<u8> },
 }
+
+/// An outcome, and what an edit computed when this call ran it.
+type Ran = (OperationOutcome, Option<EditApplied>);
 
 /// A plan resolved for one workspace generation.
 pub(super) struct Staged {
@@ -45,13 +53,18 @@ pub(super) struct Staged {
     pub(super) summary: String,
     pub(super) log_path: Option<RelPath>,
     pub(super) written: Option<FileRef>,
+    /// What an edit computed (edits only).
+    pub(super) applied: Option<EditApplied>,
+    /// Bytes an edit adds to the file, checked against the quota once
+    /// known.
+    pub(super) growth: u64,
 }
 
 impl Plan {
     fn tag(&self) -> OperationKindTag {
         match self {
             Plan::Exec(_) => OperationKindTag::Exec,
-            Plan::Write(_) | Plan::CopyIn { .. } => OperationKindTag::WriteFile,
+            Plan::Write(_) | Plan::Edit(_) | Plan::CopyIn { .. } => OperationKindTag::WriteFile,
         }
     }
 
@@ -64,13 +77,19 @@ impl Plan {
                 binding.folder.as_ref(),
                 &request.file,
             )?)),
+            Plan::Edit(request) => Some(paths::display(&paths::resolve(
+                binding.folder.as_ref(),
+                &request.file,
+            )?)),
             Plan::CopyIn { .. } => None,
         })
     }
 
+    /// Bytes the call adds, as far as known before staging. An edit's
+    /// growth is known only once the file is read; it is checked then.
     fn new_bytes(&self) -> u64 {
         match self {
-            Plan::Exec(_) => 0,
+            Plan::Exec(_) | Plan::Edit(_) => 0,
             Plan::Write(request) => request.bytes.len() as u64,
             Plan::CopyIn { bytes, .. } => bytes.len() as u64,
         }
@@ -89,7 +108,7 @@ impl WorkspaceService {
         binding: &Binding,
         request: ExecRequest,
     ) -> Result<OperationOutcome, SandboxError> {
-        self.run(ctx, binding, Plan::Exec(request)).await
+        Ok(self.run(ctx, binding, Plan::Exec(request)).await?.0)
     }
 
     /// Atomically replace one file (at most `WRITE_FILE_MAX_BYTES`), below
@@ -107,7 +126,24 @@ impl WorkspaceService {
                 limit: WRITE_FILE_MAX_BYTES,
             });
         }
-        self.run(ctx, binding, Plan::Write(request)).await
+        Ok(self.run(ctx, binding, Plan::Write(request)).await?.0)
+    }
+
+    /// Replace text in one file (ADR 0050 §2): read it under the lease (a
+    /// regular UTF-8 file of at most `WRITE_FILE_MAX_BYTES`), refuse with
+    /// `EditNotFound` or `EditNotUnique` before any row, then write the
+    /// result with a compare-and-swap on the digest read, keeping the
+    /// file's permission bits. A delivery of an id that already has its
+    /// row reads that row back and never edits twice (INV-3). Needs guest
+    /// protocol 2 (`ImageOutdated` otherwise, before any row).
+    pub async fn edit_file(
+        &self,
+        ctx: &OpContext,
+        binding: &Binding,
+        request: EditRequest,
+    ) -> Result<EditOutcome, SandboxError> {
+        let (outcome, applied) = self.run(ctx, binding, Plan::Edit(request)).await?;
+        Ok(EditOutcome { outcome, applied })
     }
 
     /// Copy user bytes into `<folder>/input/<name>` (a numeric suffix on a
@@ -129,7 +165,10 @@ impl WorkspaceService {
             });
         }
         let name = paths::file_name(name)?;
-        self.run(ctx, binding, Plan::CopyIn { name, bytes }).await
+        Ok(self
+            .run(ctx, binding, Plan::CopyIn { name, bytes })
+            .await?
+            .0)
     }
 
     async fn run(
@@ -137,7 +176,7 @@ impl WorkspaceService {
         ctx: &OpContext,
         binding: &Binding,
         plan: Plan,
-    ) -> Result<OperationOutcome, SandboxError> {
+    ) -> Result<Ran, SandboxError> {
         let _admitted = self.gate.admit()?;
         let workspace = self.resolve(binding).await?;
         self.check_member(&workspace, &ctx.agent_id).await?;
@@ -147,7 +186,7 @@ impl WorkspaceService {
             .await?;
         let fenced = matches!(workspace.state, WorkspaceState::Fenced { .. });
         if let Some(row) = known.as_ref().filter(|row| !row.phase.is_open()) {
-            return Ok(replay(row, fenced));
+            return Ok((replay(row, fenced), None));
         }
         if fenced || workspace.state == WorkspaceState::Deleted {
             return Err(state_error(&workspace.state, &workspace.id));
@@ -156,7 +195,7 @@ impl WorkspaceService {
         let call = (&plan, summary.as_deref());
         let lease = match self.await_lease(ctx, &workspace, &holder, call).await? {
             Redelivery::Leased(lease) => lease,
-            Redelivery::Ended(outcome) => return Ok(outcome),
+            Redelivery::Ended(outcome) => return Ok((outcome, None)),
         };
         let result = self
             .run_leased(ctx, binding, plan, &workspace, summary.as_deref(), &lease)
@@ -198,9 +237,9 @@ impl WorkspaceService {
         workspace: &Workspace,
         summary: Option<&str>,
         lease: &LeaseToken,
-    ) -> Result<OperationOutcome, SandboxError> {
+    ) -> Result<Ran, SandboxError> {
         if let Some(row) = self.existing(ctx, workspace, &plan, summary).await? {
-            return self.resume(ctx, lease, &row, None).await;
+            return Ok((self.resume(ctx, lease, &row, None).await?, None));
         }
         let (workspace, handle) = self.prepare(lease).await?;
         self.check_quota(&workspace, plan.new_bytes()).await?;
@@ -211,6 +250,9 @@ impl WorkspaceService {
         let folder = binding.folder.as_ref();
         let staged = self.stage(ctx, folder, plan, &handle, lease).await?;
         self.check_guest_protocol(&handle, &staged.kind).await?;
+        if staged.growth > 0 {
+            self.check_quota(&workspace, staged.growth).await?;
+        }
         self.apply_policy(&workspace, &handle).await?;
         // The steps above may have waited long: the commit writes below
         // start on a fresh lease, and a quit stops the call here.
@@ -230,10 +272,14 @@ impl WorkspaceService {
         {
             // The same operation already has its row: it is never
             // dispatched again (INV-3).
-            return self.resume(ctx, lease, &row, staged.written).await;
+            return Ok((self.resume(ctx, lease, &row, staged.written).await?, None));
         }
         // From here on the call answers an outcome, never an error.
-        Ok(self.launch(ctx, lease, &handle, &row, staged).await)
+        let applied = staged.applied.clone();
+        Ok((
+            self.launch(ctx, lease, &handle, &row, staged).await,
+            applied,
+        ))
     }
 
     /// Refuse, before any row is written, an operation the machine's guest

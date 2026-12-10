@@ -455,6 +455,13 @@ fn service_errors() -> Vec<SandboxError> {
             required: 2,
         },
         SandboxError::NotFound { what: reason() },
+        SandboxError::EditNotFound { path: reason() },
+        SandboxError::EditNotUnique {
+            path: reason(),
+            count: 2,
+        },
+        SandboxError::NotText { path: reason() },
+        SandboxError::SearchLimit { reason: reason() },
         SandboxError::Cancelled,
         SandboxError::Backend { reason: reason() },
         SandboxError::Repository(RepositoryError::WorkspaceNotFound(WorkspaceId::new("w"))),
@@ -472,6 +479,9 @@ fn every_sandbox_code_has_a_failure_table_row() {
         "plan_mode",
         "read_only",
         "write_failed",
+        "edit_stale",
+        "invalid_glob",
+        "search_limit",
         "tool_result_uncertain",
         "command_not_started",
     ];

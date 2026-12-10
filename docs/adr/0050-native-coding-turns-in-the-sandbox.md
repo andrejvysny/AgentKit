@@ -1206,3 +1206,39 @@ code does and why.
   `invalid_pattern`, `timed_out`) like `Searched`. Find includes hidden
   and ignored files, excludes `.git` and sorts newest first; search sorts
   by path for stable pagination.
+
+## Implementation notes (2026-12-10, parity tools)
+
+Where the first implementation of the section 2 tools in
+`agentkit-toolpacks-sandbox` differs from the text above.
+
+- **Edit composed in the service.** The read, match, replace and
+  compare-and-swap write of `sandbox_edit_file` run inside
+  `WorkspaceService::edit_file`, under the workspace lease and after the
+  replay check, not as host-side composition in the pack. A redelivered
+  execution id therefore replays its row instead of reading the already
+  edited file again and answering `edit_not_found` (INV-3). Missing or
+  repeated text, a non-UTF-8 file and a result over 5 MiB are refused
+  before any row. A guest that reports no permission bits on protocol 2 is
+  refused rather than written back as `0644`; special bits are dropped.
+- **Grep argument names.** The runtime tool-schema lint requires
+  snake_case names and forbids a free-string `type`, so the Claude Code
+  names are renamed: `-i` is `case_insensitive`, `-A`/`-B`/`-C` are
+  `context_after`/`context_before`/`context`, `-n` is `line_numbers`
+  (default true) and `type` is `file_type`. Behaviour is unchanged.
+- **Reused codes.** A non-UTF-8 file is `encoding_unsupported`, equal
+  `old_string` and `new_string` is `edit_no_change`, an empty
+  `old_string` is `invalid_arguments`, a glob ripgrep refuses is
+  `invalid_glob`, and a grep pattern, glob or type ripgrep refuses is
+  `invalid_arguments` with ripgrep's message. `search_limit` is shared
+  with the coding pack's row and also covers a search the guest ended at
+  its 30 s deadline (partial lines kept) and a single matching line over
+  the output cap.
+- **Caps.** Grep answers at most 2,000 lines or 50 KB, with `head_limit`
+  capped at 2,000. Glob answers at most 100 paths, newest first, with a
+  truncation note. The service waits 40 s for `find` and `search`, longer
+  than the guest's 30 s deadline.
+- **Line mode.** `sandbox_read_file` takes `start_line` and `line_count`
+  and reads text (not raw) chunks of 1 MiB from files up to 10 MiB, with
+  lines numbered as Claude Code's Read numbers them. Mixing line mode with
+  `offset`/`limit` is `invalid_arguments`.

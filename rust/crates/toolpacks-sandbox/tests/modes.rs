@@ -30,6 +30,11 @@ fn args(tool: &str) -> Value {
         "sandbox_run" => json!({"command": "echo hi"}),
         "sandbox_write_file" => json!({"file_path": "a.txt", "content": "x"}),
         "sandbox_read_file" | "sandbox_export_file" => json!({"file_path": "report.txt"}),
+        "sandbox_edit_file" => {
+            json!({"file_path": "report.txt", "old_string": "42", "new_string": "43"})
+        }
+        "sandbox_glob" => json!({"pattern": "*.txt"}),
+        "sandbox_grep" => json!({"pattern": "total"}),
         _ => json!({}),
     }
 }
@@ -45,7 +50,7 @@ fn shape(verdict: &ToolGuardVerdict) -> &'static str {
 fn expected(mode: SandboxMode, tool: &str) -> &'static str {
     let changes = matches!(
         tool,
-        "sandbox_run" | "sandbox_write_file" | "sandbox_export_file"
+        "sandbox_run" | "sandbox_write_file" | "sandbox_edit_file" | "sandbox_export_file"
     );
     match mode {
         _ if !changes => "allow",
@@ -56,7 +61,7 @@ fn expected(mode: SandboxMode, tool: &str) -> &'static str {
     }
 }
 
-/// SBX-17: the whole table, five modes by six tools.
+/// SBX-17: the whole table, five modes by nine tools.
 #[tokio::test]
 async fn every_mode_judges_every_tool_as_the_table_says() {
     let world = World::new(Some(chat_binding(SandboxMode::CHAT)));
@@ -91,7 +96,7 @@ async fn read_only_and_plan_bodies_change_nothing_without_the_guard() {
     ] {
         let world = World::new(Some(chat_binding(mode)));
         let tools = world.stage().await;
-        for (n, tool) in ["sandbox_run", "sandbox_write_file"]
+        for (n, tool) in ["sandbox_run", "sandbox_write_file", "sandbox_edit_file"]
             .into_iter()
             .enumerate()
         {
@@ -187,4 +192,55 @@ async fn the_host_authority_overrides_the_pinned_mode_and_fails_closed() {
         .unwrap();
     assert!(not_started(&result));
     assert_eq!(world.fake.dispatch_calls_total(), 0);
+}
+
+/// ADR 0050 §3, Plan: the read tools run (glob, grep, read by lines),
+/// every change is refused final, and nothing reaches the machine as an
+/// operation.
+#[tokio::test]
+async fn plan_runs_glob_grep_and_read_and_refuses_every_change() {
+    let binding = chat_binding(SandboxMode::Plan);
+    let world = World::new(Some(binding.clone()));
+    world.put(&binding, "report.txt", "total 42\n").await;
+    let tools = world.stage().await;
+    let reads = [
+        ("sandbox_glob", args("sandbox_glob")),
+        ("sandbox_grep", args("sandbox_grep")),
+        (
+            "sandbox_read_file",
+            json!({"file_path": "report.txt", "start_line": 1}),
+        ),
+    ];
+    for (name, input) in reads {
+        let verdict = world.verdict(tools[name].as_ref(), input.clone()).await;
+        assert_eq!(shape(&verdict), "allow", "{name}");
+        let result = tools[name].execute(call(name, None), input).await.unwrap();
+        assert!(result.ok, "{name}: {:?}", result.model_data);
+    }
+    let dispatched = world.fake.dispatch_calls_total();
+    for (n, name) in [
+        "sandbox_run",
+        "sandbox_write_file",
+        "sandbox_edit_file",
+        "sandbox_export_file",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let verdict = world.verdict(tools[name].as_ref(), args(name)).await;
+        let ToolGuardVerdict::Refused(reason) = verdict else {
+            panic!("{name} is refused in plan mode");
+        };
+        assert!(reason.starts_with("plan_mode:"), "{reason}");
+        let result = tools[name]
+            .execute(
+                call(&format!("p{n}"), Some(&format!("plan-{n}"))),
+                args(name),
+            )
+            .await
+            .unwrap();
+        assert!(!result.ok, "{name}");
+    }
+    assert_eq!(world.fake.dispatch_calls_total(), dispatched);
+    assert_eq!(world.sink.count(), 0);
 }

@@ -63,8 +63,11 @@ impl WorkspaceService {
                     },
                     log_path: Some(paths::log_path(&ctx.operation_id)),
                     written: None,
+                    applied: None,
+                    growth: 0,
                 });
             }
+            Plan::Edit(request) => return self.stage_edit(folder, request, handle).await,
             Plan::Write(request) => (
                 paths::resolve(folder, &request.file)?,
                 request.bytes,
@@ -81,6 +84,8 @@ impl WorkspaceService {
             summary: paths::display(&file),
             log_path: None,
             written: Some(file),
+            applied: None,
+            growth: 0,
         })
     }
 

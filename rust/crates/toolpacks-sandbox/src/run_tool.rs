@@ -1,5 +1,5 @@
-//! `sandbox_run` and `sandbox_write_file`: the two tools whose effect is a
-//! sandbox operation. The operation id is the ledger's execution id; the
+//! `sandbox_run` and `sandbox_write_file`: two of the three tools whose
+//! effect is a sandbox operation (the third is `sandbox_edit_file`). The operation id is the ledger's execution id; the
 //! workspace service writes the operation row before it dispatches and
 //! never dispatches an id twice (INV-1, INV-3).
 
@@ -14,7 +14,7 @@ use crate::paths::{Roots, file_ref, guest_path};
 use crate::render;
 use crate::tool::Staged;
 
-fn text_arg<'a>(input: &'a Value, name: &str) -> Result<&'a str, Refusal> {
+pub(crate) fn text_arg<'a>(input: &'a Value, name: &str) -> Result<&'a str, Refusal> {
     input[name]
         .as_str()
         .ok_or_else(|| Refusal::new("invalid_arguments", format!("{name} must be a string")))
@@ -24,7 +24,7 @@ fn text_arg<'a>(input: &'a Value, name: &str) -> Result<&'a str, Refusal> {
 /// the ledger hands each body an execution id no earlier delivery used, so
 /// no row of it can exist yet. A conflict says otherwise; it is never
 /// reported as not started.
-fn service_refusal(error: SandboxError, limits: &ToolLimits) -> ToolResult {
+pub(crate) fn service_refusal(error: SandboxError, limits: &ToolLimits) -> ToolResult {
     if let SandboxError::OperationConflict(_) = &error {
         return failed(error.code(), &error.to_string(), json!({}), limits);
     }

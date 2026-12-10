@@ -154,3 +154,57 @@ fn a_refused_connection_names_host_and_port_and_the_recorded_request() {
         json!([{"host": "example.com", "port": 443}])
     );
 }
+
+/// ADR 0050 §2: a compare-and-swap write the guest refused because the file
+/// changed after the edit read it is `edit_stale`, not `write_failed`; any
+/// other failure stays `write_failed`, and an unknown outcome stays
+/// uncertain.
+#[test]
+fn an_edit_whose_file_changed_is_stale_and_other_failures_are_not() {
+    let applied = agentkit_workspaces::EditApplied {
+        replacements: 1,
+        size: 3,
+        sha256: Sha256::of(b"new"),
+        read_sha256: Sha256::of(b"old"),
+    };
+    let edited = |settlement| EditOutcome {
+        outcome: outcome(settlement),
+        applied: Some(applied.clone()),
+    };
+    let limits = ToolLimits::default();
+    let stale = edit(
+        &edited(Settlement::Settled(OperationState::Failed {
+            exit: Some(EXIT_STALE),
+            signal: None,
+        })),
+        "/workspace/a.txt",
+        &limits,
+    );
+    assert!(!stale.ok);
+    assert_eq!(stale.data.as_ref().unwrap()["errorCode"], "edit_stale");
+    assert!(
+        text(&stale).starts_with("edit_stale: /workspace/a.txt changed after this call read it")
+    );
+    let full = edit(
+        &edited(Settlement::Settled(OperationState::Failed {
+            exit: Some(28),
+            signal: None,
+        })),
+        "/workspace/a.txt",
+        &limits,
+    );
+    assert_eq!(full.data.as_ref().unwrap()["errorCode"], "write_failed");
+    let unknown = edit(
+        &edited(Settlement::Uncertain {
+            reason: "lost".into(),
+            fenced: false,
+        }),
+        "/workspace/a.txt",
+        &limits,
+    );
+    assert_eq!(
+        unknown.data.as_ref().unwrap()["errorCode"],
+        "tool_result_uncertain"
+    );
+    assert_eq!(unknown.data.as_ref().unwrap()["uncertain"], true);
+}
