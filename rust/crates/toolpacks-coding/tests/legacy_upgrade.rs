@@ -158,6 +158,7 @@ fn downgrade(path: &Path, version: i64) {
          DROP TABLE IF EXISTS subagents;
          DROP TABLE IF EXISTS advisor_findings;
          DROP TABLE IF EXISTS advisor_reviews;
+         DROP TABLE IF EXISTS sandbox_clone;
          DROP TABLE IF EXISTS native_connection_pauses;
          DROP TABLE IF EXISTS native_admission_leases;
          DROP TABLE IF EXISTS sandbox_network_request;
