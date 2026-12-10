@@ -10,7 +10,7 @@ fixture change. A removed or renamed value fails.
 | `shapes.json` | `AiToolErrorData`, `ProblemDetailsDto`, `TaskEventEnvelope` shapes | schema bundle (Rust), TypeBox mirror (TS) |
 | `warning-codes.json` | `run.warning` `data.code` vocabulary | rows in `docs/contracts.md` "Warning codes" (Rust, TS); the `AiRunWarningCode` union (TS) |
 | `error-codes.json` | Tool error phases, tool error codes, sandbox tool codes, `run.failed` provider codes, REST problem codes with their HTTP status | `AiToolErrorPhase` and its schema; source text of `core`, `workspaces`, `toolpacks-sandbox` and `http`; `docs/contracts.md` "Sandbox tool codes" |
-| `tool-names.json` | Tool names the built-in packs and contexts offer | The named constant in the owning crate (string literals for `toolpacks-web`) |
+| `tool-names.json` | Tool names the built-in packs and contexts offer | The named constant in the owning crate (string literals for `toolpacks-web`, `lsp` and the `core` output-store tools) |
 | `task-kinds.json` | Task kinds AgentKit registers | The named constant in the owning crate |
 
 Rust: `rust/crates/contracts/tests/wire_corpus.rs`. TypeScript:

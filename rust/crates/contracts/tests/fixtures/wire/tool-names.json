@@ -123,6 +123,34 @@
         "tool_call",
         "toolset_load"
       ]
+    },
+    {
+      "name": "code intelligence tools (lsp)",
+      "rust": {
+        "literalIn": [
+          "lsp"
+        ]
+      },
+      "values": [
+        "lsp_definition",
+        "lsp_references",
+        "lsp_hover",
+        "lsp_symbols",
+        "lsp_implementation",
+        "lsp_diagnostics"
+      ]
+    },
+    {
+      "name": "output store paging tools",
+      "rust": {
+        "literalIn": [
+          "core"
+        ]
+      },
+      "values": [
+        "read_output",
+        "search_output"
+      ]
     }
   ]
 }

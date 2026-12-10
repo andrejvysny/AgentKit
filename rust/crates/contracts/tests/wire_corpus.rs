@@ -441,6 +441,7 @@ fn problem_pairs(source: &str) -> Vec<(String, u64)> {
         .map(|at| &compact[at..])
         .and_then(|rest| Some(&rest[rest.find("matchcode{")?..]));
     let mut default_status = None;
+    let mut explicit: Vec<String> = Vec::new();
     if let Some(body) = host {
         let mut pending: Vec<String> = Vec::new();
         let mut index = 0;
@@ -454,6 +455,7 @@ fn problem_pairs(source: &str) -> Vec<(String, u64)> {
                 let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
                 if let Ok(status) = digits.parse::<u64>() {
                     for code in pending.drain(..) {
+                        explicit.push(code.clone());
                         pairs.push((code, status));
                     }
                 }
@@ -469,7 +471,10 @@ fn problem_pairs(source: &str) -> Vec<(String, u64)> {
     }
     if let Some(status) = default_status {
         for (at, _) in compact.match_indices("Problem::host(") {
-            if let Some(code) = literal_after(&compact[at + "Problem::host(".len()..]) {
+            // A code with its own match arm never reaches the default arm.
+            if let Some(code) = literal_after(&compact[at + "Problem::host(".len()..])
+                && !explicit.contains(&code)
+            {
                 pairs.push((code, status));
             }
         }
@@ -632,6 +637,7 @@ fn problem_pairs_read_explicit_and_host_statuses() {
             };
         }
         Problem::host("internal_error", "boom");
+        Problem::host("chat_busy", "busy");
     "#;
     let pairs = problem_pairs(source);
     for expected in [
@@ -646,4 +652,8 @@ fn problem_pairs_read_explicit_and_host_statuses() {
             "{expected:?} in {pairs:?}"
         );
     }
+    assert!(
+        !pairs.contains(&("chat_busy".to_owned(), 500)),
+        "a code with its own arm must not also get the default status: {pairs:?}"
+    );
 }
