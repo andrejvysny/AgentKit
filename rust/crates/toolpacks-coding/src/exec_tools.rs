@@ -3,8 +3,9 @@
 //!
 //! Every command takes the exclusive workspace lease before it spawns and
 //! holds it until the process tree is gone, so no file mutation can race a
-//! running command. The macOS sandbox is opt-out (`sandbox: "off"`): with
-//! `required` (the default) a host without `sandbox-exec` is refused rather
+//! running command. The OS sandbox is opt-out (`sandbox: "off"`): with
+//! `required` (the default) commands run under Seatbelt on macOS and under
+//! Landlock + seccomp on Linux, and a host with neither is refused rather
 //! than silently running unsandboxed.
 
 use std::collections::{HashMap, HashSet};
@@ -21,8 +22,9 @@ use crate::coordination::{AcquireWorkspaceInput, LeaseHolder};
 use crate::errors::CodingError;
 use crate::paths::{ConfineOptions, PathAccess, confine};
 use crate::process::{RunSpec, spawn_owned_execution_authorized, startup_recovery};
-use crate::sandbox::{
-    SandboxEnvironment, SandboxPolicy, sandbox_available, sandbox_profile, toolchain_paths,
+use crate::sandbox::{SandboxEnvironment, SandboxPolicy, sandbox_profile, toolchain_paths};
+use crate::sandbox_linux::{
+    SandboxEngine, landlock_confinement, linux_unavailable_reason, sandbox_engine,
 };
 use crate::types::SandboxMode;
 
@@ -238,18 +240,28 @@ async fn run_shell_inner(
         ));
     }
     let sandboxed = env.sandbox == SandboxMode::Required;
-    if sandboxed
-        && !sandbox_available(&SandboxEnvironment {
+    let engine = if sandboxed {
+        sandbox_engine(&SandboxEnvironment {
             platform: env.platform.clone(),
             sandbox_exec_path: env.sandbox_exec_path.clone(),
         })
-    {
+    } else {
+        SandboxEngine::Unavailable
+    };
+    if sandboxed && engine == SandboxEngine::Unavailable {
         return Err(CodingError::new(
             "shell_isolation_unavailable",
-            format!(
-                "sandbox-exec is not available on this host ({}); refusing to run an unsandboxed command. Set sandbox: \"off\" explicitly to accept that.",
-                env.platform
-            ),
+            if env.platform == "linux" {
+                format!(
+                    "the Linux sandbox (Landlock and seccomp) is not available on this host ({}); refusing to run an unsandboxed command. Set sandbox: \"off\" explicitly to accept that.",
+                    linux_unavailable_reason()
+                )
+            } else {
+                format!(
+                    "sandbox-exec is not available on this host ({}); refusing to run an unsandboxed command. Set sandbox: \"off\" explicitly to accept that.",
+                    env.platform
+                )
+            },
         ));
     }
     let root = env.root().await?;
@@ -277,31 +289,48 @@ async fn run_shell_inner(
         .as_deref()
         .cloned()
         .unwrap_or_else(process_env);
-    let (file, args) = if sandboxed {
-        let profile = sandbox_profile(&SandboxPolicy {
-            root: root.clone(),
-            scratch: scratch.clone(),
-            network: env.network,
-            allow_git_writes: env.allow_git_writes,
-            readable: toolchain_paths(&base),
-            read_only: env.read_only_roots.clone(),
-            allow_sensitive: env.allow_sensitive,
-        })?;
-        (
-            env.sandbox_exec_path.clone(),
-            vec![
-                "-p".to_owned(),
-                profile,
-                "/bin/bash".to_owned(),
-                "-c".to_owned(),
-                request.command.clone(),
-            ],
-        )
-    } else {
+    let policy = || SandboxPolicy {
+        root: root.clone(),
+        scratch: scratch.clone(),
+        network: env.network,
+        allow_git_writes: env.allow_git_writes,
+        readable: toolchain_paths(&base),
+        read_only: env.read_only_roots.clone(),
+        allow_sensitive: env.allow_sensitive,
+    };
+    let bash = || {
         (
             "/bin/bash".to_owned(),
             vec!["-c".to_owned(), request.command.clone()],
         )
+    };
+    let (file, args, confinement) = match engine {
+        SandboxEngine::Seatbelt => {
+            let profile = sandbox_profile(&policy())?;
+            (
+                env.sandbox_exec_path.clone(),
+                vec![
+                    "-p".to_owned(),
+                    profile,
+                    "/bin/bash".to_owned(),
+                    "-c".to_owned(),
+                    request.command.clone(),
+                ],
+                None,
+            )
+        }
+        SandboxEngine::Landlock { .. } => {
+            // Built before the lease: a policy the kernel cannot enforce
+            // refuses the command before anything is recorded or spawned.
+            let confinement =
+                landlock_confinement(&policy(), base.get("HOME").map(String::as_str))?;
+            let (file, args) = bash();
+            (file, args, Some(confinement))
+        }
+        SandboxEngine::Unavailable => {
+            let (file, args) = bash();
+            (file, args, None)
+        }
     };
     let authorization = spawn_authorization(
         env.clone(),
@@ -428,6 +457,7 @@ async fn run_shell_inner(
         holder,
         None,
         Some(authorization),
+        confinement,
     );
     let outcome = execution.await_result().await;
     let run = outcome.run;
@@ -580,10 +610,14 @@ fn shell_effect_context(
     );
     context.insert("network".into(), network.into());
     if sandboxed {
-        context.insert(
-            "sandboxExecPath".into(),
-            env.sandbox_exec_path.clone().into(),
-        );
+        if env.platform == "linux" {
+            context.insert("sandboxEngine".into(), "landlock+seccomp".into());
+        } else {
+            context.insert(
+                "sandboxExecPath".into(),
+                env.sandbox_exec_path.clone().into(),
+            );
+        }
     }
     context.insert("runner".into(), "bash".into());
     if let Some(commands) = test_commands {
@@ -598,7 +632,12 @@ pub fn run_command_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
     let network = env.network;
     let description = format!(
         "Run a shell command (bash -c) in the workspace{}. Use it for builds, tests and tooling. Do NOT use it to read or search files, list directories or inspect git: use read_file, list_dir, find_files, code_search, repo_map and git_inspect, which are cheaper and safer. Output keeps the last {} lines / {} KB. Default timeout {}s, max {}s; timeout is in milliseconds.",
-        if sandboxed {
+        if sandboxed && env.platform == "linux" {
+            format!(
+                ", inside a Linux sandbox (Landlock and seccomp): writes only in the workspace and its temp folder, no network{}, no access to the home folder or other folders outside the workspace",
+                if network { " restrictions lifted" } else { "" },
+            )
+        } else if sandboxed {
             format!(
                 ", inside a macOS sandbox: writes only in the workspace, no network{}{}, no access to credentials",
                 if network { " restrictions lifted" } else { "" },
@@ -837,6 +876,15 @@ mod tests {
         sandbox: SandboxMode,
         test_commands: Vec<String>,
     ) -> Arc<PackEnv> {
+        env_on(root, sandbox, test_commands, "linux")
+    }
+
+    fn env_on(
+        root: &std::path::Path,
+        sandbox: SandboxMode,
+        test_commands: Vec<String>,
+        platform: &str,
+    ) -> Arc<PackEnv> {
         Arc::new(PackEnv::new(crate::context::EnvInit {
             workspace_root: root.to_string_lossy().into_owned(),
             limits: CodingLimits::default(),
@@ -846,7 +894,7 @@ mod tests {
             network: false,
             allow_git_writes: false,
             test_commands,
-            platform: "linux".to_owned(),
+            platform: platform.to_owned(),
             sandbox_exec_path: String::new(),
             coordinator: default_in_process_coordinator(),
             coordination_wait_ms: 20_000,
@@ -1162,22 +1210,73 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn required_on_a_non_darwin_host_is_refused() {
+    async fn required_on_a_host_without_any_sandbox_is_refused() {
+        // Linux now has its own sandbox (see `required_on_linux_runs_*`), so
+        // the refusal is pinned on a platform with none.
         let h = TempRoot::new("refuse").await;
-        let tool = run_command_tool(&env_for(&h.root, SandboxMode::Required, vec![]));
+        let tool = run_command_tool(&env_on(&h.root, SandboxMode::Required, vec![], "freebsd"));
         let r = run(&tool, json!({ "command": "echo hi" })).await;
         assert!(!r.ok);
         assert_eq!(
             text(&r),
-            "shell_isolation_unavailable: sandbox-exec is not available on this host (linux); refusing to run an unsandboxed command. Set sandbox: \"off\" explicitly to accept that."
+            "shell_isolation_unavailable: sandbox-exec is not available on this host (freebsd); refusing to run an unsandboxed command. Set sandbox: \"off\" explicitly to accept that."
         );
-        let t = run_tests_tool(&env_for(
+        let t = run_tests_tool(&env_on(
             &h.root,
             SandboxMode::Required,
             vec!["echo hi".to_owned()],
+            "freebsd",
         ));
         let r = run(&t, json!({ "command": "echo hi" })).await;
         assert!(text(&r).contains("shell_isolation_unavailable"));
+    }
+
+    /// `Required` on Linux runs under Landlock + seccomp when the kernel
+    /// supports it and refuses (never runs unconfined) when it does not.
+    #[tokio::test]
+    async fn required_on_linux_runs_confined_or_refuses() {
+        let h = TempRoot::new("landlock").await;
+        let outside = TempRoot::new("landlock-outside").await;
+        outside.put("secret.txt", "outside-secret").await;
+        let tool = run_command_tool(&env_for(&h.root, SandboxMode::Required, vec![]));
+        let r = run(&tool, json!({ "command": "echo hi > f && cat f" })).await;
+        let supported = cfg!(target_os = "linux") && agentkit_sys::confinement_support().is_ok();
+        if !supported {
+            assert!(!r.ok);
+            assert!(
+                text(&r).contains("shell_isolation_unavailable: the Linux sandbox (Landlock and seccomp) is not available"),
+                "{}",
+                text(&r)
+            );
+            return;
+        }
+        assert!(r.ok, "{}", text(&r));
+        assert!(text(&r).starts_with("hi\n"), "{}", text(&r));
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        let secret = outside.root.join("secret.txt");
+        for (what, command) in [
+            (
+                "a read outside the root",
+                format!("cat '{}'", secret.display()),
+            ),
+            (
+                "a write outside the root",
+                format!("echo x > '{}'", outside.root.join("new").display()),
+            ),
+            (
+                "the host's environment",
+                "cat /proc/$PPID/environ".to_owned(),
+            ),
+            (
+                "a write to /tmp",
+                "echo x > /tmp/ak-landlock-escape".to_owned(),
+            ),
+        ] {
+            let r = run(&tool, json!({ "command": command })).await;
+            assert!(!r.ok, "{what} must be refused: {}", text(&r));
+        }
+        assert!(!outside.root.join("new").exists());
+        assert!(!std::path::Path::new("/tmp/ak-landlock-escape").exists());
     }
 
     #[tokio::test]
@@ -1215,9 +1314,20 @@ mod tests {
         let required_text = required.definition().description.clone();
         let off_text = off.definition().description.clone();
         assert!(
-            required_text.contains("inside a macOS sandbox"),
+            required_text.contains("inside a Linux sandbox (Landlock and seccomp)"),
             "{required_text}"
         );
+        assert!(
+            !required_text.contains("no access to credentials"),
+            "{required_text}"
+        );
+        let darwin = run_command_tool(&env_on(&a.root, SandboxMode::Required, vec![], "darwin"));
+        let darwin_text = darwin.definition().description.clone();
+        assert!(
+            darwin_text.contains("inside a macOS sandbox"),
+            "{darwin_text}"
+        );
+        assert!(!darwin_text.contains("WITHOUT a sandbox"), "{darwin_text}");
         assert!(
             !required_text.contains("WITHOUT a sandbox"),
             "{required_text}"

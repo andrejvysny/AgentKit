@@ -7,6 +7,7 @@
 //! implements the primitives; every other platform compiles and refuses
 //! explicitly (`SysError::Unsupported` / [`std::io::ErrorKind::Unsupported`]).
 
+pub mod confine;
 pub mod dir;
 pub mod fs;
 pub mod private_fs;
@@ -14,6 +15,12 @@ pub mod process;
 pub mod procinfo;
 pub mod supervisor;
 
+pub use confine::{
+    ConfineError, Confinement, ConfinementPolicy, LANDLOCK_MIN_ABI, PathAccess, PathRule,
+    confinement_support, landlock_abi,
+};
+#[cfg(unix)]
+pub use confine::{confine_command, confine_tokio_command};
 pub use dir::{
     DirNames, EntryStat, EntryType, create_dir_at, create_new_rw_file_at, open_dir_at_nofollow,
     read_dir_names, stat_at_nofollow, sync_dir,

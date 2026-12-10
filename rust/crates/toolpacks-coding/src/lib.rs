@@ -27,6 +27,7 @@ pub mod plan_tool;
 pub mod process;
 pub mod process_tree;
 pub mod sandbox;
+pub mod sandbox_linux;
 pub mod search;
 pub mod search_tools;
 pub mod shape;
@@ -87,6 +88,7 @@ pub use sandbox::{
     SANDBOX_EXEC, SandboxEnvironment, SandboxPolicy, sandbox_available, sandbox_profile,
     toolchain_paths,
 };
+pub use sandbox_linux::{SandboxEngine, sandbox_engine};
 pub use toolsets::coding_toolsets;
 pub use truncate::{
     TruncatedBy, Truncation, TruncationLimits, format_size, split_lines, truncate_head,

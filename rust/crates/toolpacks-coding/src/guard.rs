@@ -91,7 +91,9 @@ impl CodingPermissionGuard {
     /// a prompt in every mode, `ask` included. Without a root (or with a
     /// relative one) the analyzer is never used and nothing changes. Give it
     /// only when commands run under the sandbox (`SandboxMode::Required`):
-    /// the proof leans on Seatbelt's sensitive-file denies.
+    /// the proof of a command that walks a folder leans on Seatbelt's
+    /// sensitive-file denies, so off macOS (the Linux sandbox cannot deny
+    /// names inside the root) such commands are never proven.
     #[must_use]
     pub fn with_workspace_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.workspace_root = Some(root.into());
@@ -257,7 +259,17 @@ const RUN_COMMAND_FIELDS: &[&str] = &[
 ];
 
 fn analysis_proves(command: &str, root: &Path, cwd: &Path, env: &HashMap<String, String>) -> bool {
-    analyze(command, &AnalysisContext { root, cwd, env }).verdict == ShellVerdict::ProvenReadOnly
+    analyze(
+        command,
+        &AnalysisContext {
+            root,
+            cwd,
+            env,
+            secret_denies: crate::sandbox_linux::confinement_denies_root_secrets(),
+        },
+    )
+    .verdict
+        == ShellVerdict::ProvenReadOnly
 }
 
 /// The mode the plan asks for; recorded for the human, never obeyed.

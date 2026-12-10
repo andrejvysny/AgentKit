@@ -1471,7 +1471,7 @@ pub async fn run_bounded(spec: RunSpec) -> RunResult {
 /// uncertainty path (live suspect, environ PermissionDenied, unsupported
 /// scan) can be regressed without prctl or racing the real scheduler.
 pub async fn run_bounded_with_discovery(spec: RunSpec, discovery: Option<FindFn>) -> RunResult {
-    run_bounded_inner(spec, discovery, ChildSlot::default(), None).await
+    run_bounded_inner(spec, discovery, ChildSlot::default(), None, None).await
 }
 
 pub(crate) type SpawnAuthorization =
@@ -1519,6 +1519,7 @@ async fn run_bounded_inner(
     discovery: Option<FindFn>,
     child_slot: ChildSlot,
     authorization: Option<SpawnAuthorization>,
+    confinement: Option<Arc<agentkit_sys::Confinement>>,
 ) -> RunResult {
     if let Some(refusal) = platform_refusal() {
         return refusal;
@@ -1549,6 +1550,15 @@ async fn run_bounded_inner(
     // the Windows target (the napi binding depends on it).
     #[cfg(unix)]
     command.process_group(0);
+    // The Linux sandbox: Landlock + seccomp applied in the child before
+    // exec, so no instruction of the command runs unconfined. Off Unix the
+    // whole runner already refused above.
+    #[cfg(unix)]
+    if let Some(confinement) = confinement {
+        agentkit_sys::confine_tokio_command(&mut command, confinement);
+    }
+    #[cfg(not(unix))]
+    drop(confinement);
     if let Some(authorization) = authorization {
         let checked = tokio::select! { biased;
             _ = wait_cancel(spec.cancellation.clone()) => Err(CodingError::new("cancelled", "command authority cancelled")),
@@ -2155,9 +2165,21 @@ pub fn spawn_owned_execution_with_discovery(
     holder: LeaseHolder,
     discovery: Option<FindFn>,
 ) -> OwnedExecution {
-    spawn_owned_execution_authorized(spec, lease, coordinator, root, holder, discovery, None)
+    spawn_owned_execution_authorized(
+        spec,
+        lease,
+        coordinator,
+        root,
+        holder,
+        discovery,
+        None,
+        None,
+    )
 }
 
+// One crate-private entry point; the two optional guards (authorization,
+// confinement) are independent, so they stay separate arguments.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_owned_execution_authorized(
     mut spec: RunSpec,
     lease: WorkspaceLease,
@@ -2166,6 +2188,7 @@ pub(crate) fn spawn_owned_execution_authorized(
     holder: LeaseHolder,
     discovery: Option<FindFn>,
     authorization: Option<SpawnAuthorization>,
+    confinement: Option<Arc<agentkit_sys::Confinement>>,
 ) -> OwnedExecution {
     let execution_id = spec.execution_id.clone();
     let pgid_slot = Arc::new(AtomicI64::new(0));
@@ -2257,6 +2280,7 @@ pub(crate) fn spawn_owned_execution_authorized(
         watcher_stop,
         child_slot: ChildSlot::default(),
         authorization,
+        confinement,
     };
     tokio::spawn(async move {
         // Unregisters on completion (or unwind): the drain loop and tests
@@ -2298,6 +2322,8 @@ struct DriverCtx {
     watcher_stop: Arc<AtomicBool>,
     child_slot: ChildSlot,
     authorization: Option<SpawnAuthorization>,
+    /// The Linux sandbox for the child, when the pack confines commands.
+    confinement: Option<Arc<agentkit_sys::Confinement>>,
 }
 
 impl DriverCtx {
@@ -2374,6 +2400,7 @@ async fn drive_owned(
         discovery,
         ctx.child_slot.clone(),
         ctx.authorization.clone(),
+        ctx.confinement.clone(),
     )
     .await;
     let stragglers = wait_for_exit(&run.teardown.survivors, SURVIVOR_RECHECK_MS).await;

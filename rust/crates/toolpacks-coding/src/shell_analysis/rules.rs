@@ -236,6 +236,23 @@ pub(super) fn known(name: &str) -> bool {
     ) || spec_for(name).is_some()
 }
 
+/// True when `name args...` reads or lists below a folder operand (or the
+/// working directory) rather than only the paths it names: what such a
+/// command touches is not checked here, so only a sandbox that denies
+/// sensitive names itself backs its proof. `ls` counts only when it
+/// recurses; listing one folder shows names the root's listing shows too.
+pub(super) fn walks_folders(name: &str, args: &[Word]) -> bool {
+    match name {
+        "rg" | "find" | "tree" | "du" | "git" => true,
+        "ls" => args.iter().any(|word| {
+            let text = word.text.as_str();
+            text == "--recursive"
+                || (text.starts_with('-') && !text.starts_with("--") && text.contains('R'))
+        }),
+        _ => false,
+    }
+}
+
 /// `rg` honours `!` whitelist rules in `.ignore`, `.rgignore` and
 /// `.gitignore` files, and a whitelisted path is searched even when hidden
 /// (`!.git/` prints `.git/config`). Only `--no-ignore` turns them all off.

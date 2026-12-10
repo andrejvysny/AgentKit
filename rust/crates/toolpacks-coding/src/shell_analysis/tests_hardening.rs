@@ -13,6 +13,7 @@ fn lexical(command: &str) -> ShellAnalysis {
             root: Path::new("/w/root"),
             cwd: Path::new("/w/root"),
             env: &env,
+            secret_denies: true,
         },
     )
 }
@@ -173,6 +174,7 @@ fn a_hostile_environment_blocks_every_proof() {
                 root,
                 cwd: root,
                 env: &env,
+                secret_denies: true,
             },
         )
     };
@@ -233,6 +235,7 @@ fn run_in(repo: &Repo, command: &str) -> ShellAnalysis {
             root: &repo.root,
             cwd: &repo.root,
             env: &env,
+            secret_denies: true,
         },
     )
 }
@@ -408,6 +411,7 @@ fn analyze_at(root: &Path, cwd: &Path, command: &str) -> ShellAnalysis {
             root,
             cwd,
             env: &env,
+            secret_denies: true,
         },
     )
 }
@@ -576,6 +580,7 @@ fn globs_are_expanded_and_every_match_is_confined() {
         root: &root,
         cwd: &root,
         env: &env,
+        secret_denies: true,
     };
     let verdict = |command: &str| analyze(command, &ctx).verdict == ShellVerdict::ProvenReadOnly;
     assert!(verdict("cat src/*.rs"));

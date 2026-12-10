@@ -198,7 +198,9 @@ pub struct SandboxEnvironment {
     pub sandbox_exec_path: String,
 }
 
-/// True only where the OS can really enforce the profile.
+/// True only where macOS can really enforce the Seatbelt profile. The Linux
+/// sandbox has its own probe; [`crate::sandbox_linux::sandbox_engine`]
+/// answers which of the two (if any) confines commands on this host.
 pub fn sandbox_available(env: &SandboxEnvironment) -> bool {
     env.platform == "darwin" && std::path::Path::new(&env.sandbox_exec_path).exists()
 }
@@ -373,7 +375,7 @@ pub fn toolchain_paths(env: &std::collections::HashMap<String, String>) -> Vec<S
 
 /// True for "/", "/Users", "/home", and any path equal to or containing the
 /// (raw or canonical) home directory.
-fn is_home_or_ancestor(path: &str, home: &str, real_home: Option<&str>) -> bool {
+pub(crate) fn is_home_or_ancestor(path: &str, home: &str, real_home: Option<&str>) -> bool {
     let path = path.trim_end_matches('/');
     if path.is_empty() || path == "/Users" || path == "/home" {
         return true;
@@ -386,7 +388,7 @@ fn is_home_or_ancestor(path: &str, home: &str, real_home: Option<&str>) -> bool 
 }
 
 /// `os.homedir()` fallback when HOME is unset: getpwuid(getuid()).
-fn home_dir() -> Option<String> {
+pub(crate) fn home_dir() -> Option<String> {
     #[cfg(unix)]
     {
         // Caller-owned buffer; `getpwuid_r` answers ERANGE when it is too
