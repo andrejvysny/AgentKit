@@ -3,6 +3,7 @@ mod budget;
 mod cache;
 mod call_pipeline;
 mod consult;
+mod contribution;
 mod deferred;
 mod dialect;
 mod dispatch;
@@ -81,6 +82,13 @@ pub use dialect::{
     OPENAI_CHAT_ID as OPENAI_CHAT_DIALECT_ID, OPENAI_ID as OPENAI_DIALECT_ID, OPENAI_PATCH_NAME,
     OPENAI_SHELL_NAME, drop_nulls as drop_null_arguments, is_strict_compliant,
     openai as openai_dialect, openai_chat as openai_chat_dialect, strict_dialect, strict_schema,
+};
+// ADR 0050 (C1): the tool contribution contract and its classification table.
+pub use contribution::{
+    AssembledTool, Availability, AvailabilityContext, CONNECTED_TOOL_PREFIX, ContributionError,
+    EFFECT_TABLE, EffectClass, NetClass, ToolAssembly, ToolContributor, ToolIdentity, ToolLoadMode,
+    ToolSpec, assemble as assemble_tools, classification_table_markdown, effect_class, load_mode,
+    net_class,
 };
 pub use dispatch::{DispatchFence, DispatchGuard};
 pub use examples_render::{ExampleLane, RenderedExamples, presented_description, render_examples};
