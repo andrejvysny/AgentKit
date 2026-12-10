@@ -82,3 +82,49 @@ fn a_missing_state_directory_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     assert!(StateStore::open(&dir.path().join("absent")).is_err());
 }
+
+#[tokio::test]
+async fn the_runsc_record_survives_a_reopen_beside_the_fences() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StateStore::open(dir.path()).unwrap();
+    assert!(!store.runsc_created().await);
+    store.record_created(&ws("a"), 1).await.unwrap();
+    store.record_runsc().await.unwrap();
+    store.record_runsc().await.unwrap();
+    assert!(store.runsc_created().await);
+    drop(store);
+    let reopened = StateStore::open(dir.path()).unwrap();
+    assert!(reopened.runsc_created().await);
+    assert_eq!(reopened.get(&ws("a")).await.created_through, 1);
+    // The fences file is unchanged in shape, so an older launcher, which
+    // knows only it, still reads it.
+    let fences: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join(FILE_NAME)).unwrap()).unwrap();
+    assert_eq!(
+        fences.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["version", "workspaces"]
+    );
+    assert!(!dir.path().join(RUNTIME_TEMP_NAME).exists());
+}
+
+#[tokio::test]
+async fn an_unreadable_runsc_record_stops_the_start() {
+    for bad in [
+        &b"{"[..],
+        br#"{"version":2,"runsc_created":true}"#,
+        br#"{"version":1,"runsc_created":true,"extra":1}"#,
+        br#"{"version":1}"#,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(RUNTIME_NAME), bad).unwrap();
+        assert!(StateStore::open(dir.path()).is_err(), "{bad:?}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("elsewhere");
+    std::fs::write(&target, br#"{"version":1,"runsc_created":true}"#).unwrap();
+    std::os::unix::fs::symlink(&target, dir.path().join(RUNTIME_NAME)).unwrap();
+    assert!(
+        StateStore::open(dir.path()).is_err(),
+        "a link is not followed"
+    );
+}

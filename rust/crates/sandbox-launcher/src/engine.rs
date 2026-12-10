@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 
 use crate::error::bounded;
 use crate::runtime::{
-    ContainerSummary, CreatedContainer, Engine, Removal, RuntimeApi, RuntimeError, VolumeInfo,
+    ContainerSummary, CreatedContainer, Engine, Removal, RuntimeApi, RuntimeArgs, RuntimeError,
+    RuntimeInfo, VolumeInfo,
 };
 use crate::transport::{Response, Transport, encode_query};
 
@@ -108,6 +109,65 @@ struct InspectConfigJson {
 }
 
 #[derive(Deserialize)]
+struct InspectRuntimeJson {
+    #[serde(rename = "HostConfig", default)]
+    host_config: Option<HostConfigJson>,
+}
+
+#[derive(Deserialize)]
+struct HostConfigJson {
+    #[serde(rename = "Runtime", default)]
+    runtime: Option<String>,
+}
+
+/// `GET /info`, read leniently: only the fields the launcher uses, each
+/// optional, so an engine that leaves one out (Podman's compatible
+/// service is not verified) reads as "not listed" rather than failing.
+#[derive(Deserialize)]
+struct InfoJson {
+    #[serde(rename = "Runtimes", default)]
+    runtimes: Option<BTreeMap<String, Value>>,
+    #[serde(rename = "DefaultRuntime", default)]
+    default_runtime: Option<Value>,
+}
+
+/// The arguments of one `Runtimes` entry: Docker shows them as
+/// `runtimeArgs` beside `path`. An entry that is not an object, or
+/// arguments that are not a list of strings, are unreadable, so a check
+/// of them fails closed.
+fn runtime_args(entry: &Value) -> RuntimeArgs {
+    let Some(fields) = entry.as_object() else {
+        return RuntimeArgs::Unreadable;
+    };
+    match fields.get("runtimeArgs") {
+        None | Some(Value::Null) => RuntimeArgs::NotShown,
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+            .map_or(RuntimeArgs::Unreadable, RuntimeArgs::Shown),
+        Some(_) => RuntimeArgs::Unreadable,
+    }
+}
+
+fn info_of(info: InfoJson) -> RuntimeInfo {
+    let runtimes = info
+        .runtimes
+        .unwrap_or_default()
+        .iter()
+        .map(|(name, entry)| (name.clone(), runtime_args(entry)))
+        .collect();
+    RuntimeInfo {
+        runtimes,
+        default_runtime: info
+            .default_runtime
+            .as_ref()
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    }
+}
+
+#[derive(Deserialize)]
 struct CreatedJson {
     #[serde(rename = "Id")]
     id: String,
@@ -185,6 +245,21 @@ impl RuntimeApi for EngineApi {
             .config
             .and_then(|config| config.env)
             .unwrap_or_default())
+    }
+
+    async fn container_runtime(&self, id: &str) -> Result<Option<String>, RuntimeError> {
+        let path = format!("{API}/containers/{}/json", segment(id)?);
+        let response = self.call(Method::GET, &path, None, CALL_TIMEOUT).await?;
+        expect(&response, &[200])?;
+        let inspected: InspectRuntimeJson = parse(&response)?;
+        Ok(inspected.host_config.and_then(|host| host.runtime))
+    }
+
+    async fn info(&self) -> Result<RuntimeInfo, RuntimeError> {
+        let path = format!("{API}/info");
+        let response = self.call(Method::GET, &path, None, CALL_TIMEOUT).await?;
+        expect(&response, &[200])?;
+        Ok(info_of(parse(&response)?))
     }
 
     async fn create_container(

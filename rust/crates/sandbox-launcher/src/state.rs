@@ -5,6 +5,12 @@
 //! id still refuses its old generations. A file that cannot be read stops
 //! the launcher from starting (fail closed).
 //!
+//! A second file, `runtime.json`, records that the launcher created a
+//! container under runsc (ADR 0052 §3): from then on `oci_runtime: "auto"`
+//! without runsc refuses rather than falls back to the runtime's default.
+//! It is a separate file so that an older launcher, which reads only
+//! `generations.json`, still starts on the same directory.
+//!
 //! One launcher per state directory: the store holds an exclusive `flock`
 //! on `launcher.lock` for its whole life. A second launcher on the same
 //! directory would keep its own copy of the fences in memory and overwrite
@@ -23,7 +29,11 @@ use crate::naming::WorkspaceId;
 const FILE_NAME: &str = "generations.json";
 const TEMP_NAME: &str = "generations.json.tmp";
 const LOCK_NAME: &str = "launcher.lock";
+const RUNTIME_NAME: &str = "runtime.json";
+const RUNTIME_TEMP_NAME: &str = "runtime.json.tmp";
 const VERSION: u32 = 1;
+/// Largest `runtime.json` read.
+const RUNTIME_FILE_MAX_BYTES: u64 = 4 * 1024;
 /// Largest state file read.
 const FILE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -50,6 +60,15 @@ struct StateFile {
     workspaces: BTreeMap<String, Fence>,
 }
 
+/// `runtime.json`: what the launcher has created containers under.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuntimeFile {
+    version: u32,
+    /// True once a create under runsc was about to be sent.
+    runsc_created: bool,
+}
+
 /// Why the state could not be read or written.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StateError {
@@ -67,6 +86,8 @@ pub(crate) enum StateError {
 pub(crate) struct StateStore {
     dir: PathBuf,
     fences: Mutex<BTreeMap<String, Fence>>,
+    /// `runtime.json`'s record; only ever set.
+    runsc_created: Mutex<bool>,
     /// Holds the directory's lock until the store is dropped.
     _lock: std::fs::File,
 }
@@ -82,11 +103,46 @@ impl StateStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
             Err(error) => return Err(error.into()),
         };
+        let runsc_created = match agentkit_sys::open_file_at_nofollow(&anchor, RUNTIME_NAME) {
+            Ok(file) => read_runtime_file(file)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.into()),
+        };
         Ok(Self {
             dir: dir.to_path_buf(),
             fences: Mutex::new(fences),
+            runsc_created: Mutex::new(runsc_created),
             _lock: lock,
         })
+    }
+
+    /// True once [`StateStore::record_runsc`] succeeded, in this process or
+    /// an earlier one.
+    pub(crate) async fn runsc_created(&self) -> bool {
+        *self.runsc_created.lock().await
+    }
+
+    /// Record, durably, that a container is about to be created under
+    /// runsc. Call before the create is sent.
+    pub(crate) async fn record_runsc(&self) -> Result<(), StateError> {
+        let mut recorded = self.runsc_created.lock().await;
+        if *recorded {
+            return Ok(());
+        }
+        let file = RuntimeFile {
+            version: VERSION,
+            runsc_created: true,
+        };
+        let bytes = serde_json::to_vec_pretty(&file)
+            .map_err(|error| StateError::Invalid(error.to_string()))?;
+        let dir = self.dir.clone();
+        tokio::task::spawn_blocking(move || {
+            write_atomic(&dir, RUNTIME_TEMP_NAME, RUNTIME_NAME, &bytes)
+        })
+        .await
+        .map_err(|error| StateError::Io(io::Error::other(error.to_string())))??;
+        *recorded = true;
+        Ok(())
     }
 
     /// The fence of `ws`.
@@ -189,6 +245,24 @@ fn read_file(file: std::fs::File) -> Result<BTreeMap<String, Fence>, StateError>
         )));
     }
     Ok(state.workspaces)
+}
+
+fn read_runtime_file(file: std::fs::File) -> Result<bool, StateError> {
+    let mut bytes = Vec::new();
+    file.take(RUNTIME_FILE_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > RUNTIME_FILE_MAX_BYTES {
+        return Err(StateError::Invalid(format!("{RUNTIME_NAME} is too large")));
+    }
+    let state: RuntimeFile = serde_json::from_slice(&bytes)
+        .map_err(|error| StateError::Invalid(format!("{RUNTIME_NAME}: {error}")))?;
+    if state.version != VERSION {
+        return Err(StateError::Invalid(format!(
+            "{RUNTIME_NAME}: unknown version {}",
+            state.version
+        )));
+    }
+    Ok(state.runsc_created)
 }
 
 /// Write `bytes` as the file `name` in `dir` (mode 0600): a fresh temp

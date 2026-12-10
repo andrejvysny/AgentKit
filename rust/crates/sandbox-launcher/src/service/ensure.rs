@@ -30,14 +30,21 @@
 //! A create is refused (`runtime_failed`, nothing created or recorded)
 //! while the launcher holds `max_containers` containers in any state, and
 //! when the state directory or the socket host directory (or one above
-//! either) no longer passes the startup checks, or when the runtime cannot
+//! either) no longer passes the startup checks, when the runtime cannot
 //! be identified as Docker or Podman (the seccomp profile's delivery
-//! depends on it).
+//! depends on it), or when the configured OCI runtime cannot be used
+//! ([`super::oci`]).
+//!
+//! Under runsc the launcher records durably that it uses runsc before the
+//! create is sent, and inspects the created container before it starts:
+//! one that does not show runsc is removed and the answer is
+//! `runtime_failed`. A running container of the requested generation is
+//! reused under runsc only when it runs under runsc (otherwise `busy`).
 
 use agentkit_sandbox_proto::launcher::Tier;
 
 use super::{Found, Service, log};
-use crate::config::ImageRef;
+use crate::config::{ImageRef, OciRuntime};
 use crate::error::{ServiceError, bounded};
 use crate::naming::{LABEL_MANAGED, WorkspaceId, check_generation, managed_filter};
 use crate::runtime::RuntimeError;
@@ -93,6 +100,8 @@ impl Service {
     /// The running container of the requested generation, with the token
     /// it was created with.
     async fn running(&self, id: String) -> Result<Started, ServiceError> {
+        let chosen = self.oci_runtime().await?;
+        self.reusable(&id, chosen).await?;
         let env = self.runtime.container_env(&id).await?;
         match token_of(&env) {
             Some(channel_token) => Ok(Started {
@@ -117,6 +126,7 @@ impl Service {
         self.refuse_at_capacity().await?;
         self.check_state_dir()?;
         let seccomp = self.seccomp_delivery().await?;
+        let runtime = self.oci_runtime().await?;
         // Nothing of the workspace exists (see `decide`), so nothing mounts
         // the directory of the generation created last.
         let previous = fence.created_through;
@@ -145,9 +155,18 @@ impl Service {
             socket_dir: &socket_dir,
             channel_token: &channel_token,
             seccomp: &seccomp,
+            runtime,
         };
         let body = container_body(&self.config, machine);
         let name = self.names.container(ws, generation);
+        // Durable before the create is sent: `auto` never falls back from
+        // runsc once a container ran under it.
+        if runtime == Some(OciRuntime::Runsc) {
+            self.state
+                .record_runsc()
+                .await
+                .map_err(|error| ServiceError::Local(error.to_string()))?;
+        }
         // Durable before the create is sent: the generation's one container.
         self.state
             .record_created(ws, generation)
@@ -160,6 +179,10 @@ impl Service {
             self.discard(&created.id).await;
             let warnings = bounded(&created.warnings.join("; "));
             return Err(RuntimeError::Refused(format!("create warned: {warnings}")).into());
+        }
+        if let Err(error) = self.verify_created(&created.id, runtime).await {
+            self.discard(&created.id).await;
+            return Err(error);
         }
         if let Err(error) = self.runtime.start_container(&created.id).await {
             self.discard(&created.id).await;

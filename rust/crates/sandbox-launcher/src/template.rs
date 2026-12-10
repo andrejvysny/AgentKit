@@ -9,12 +9,13 @@
 //! default copy-up, never `NoCopy`; no restart policy and no auto-remove,
 //! so `stop` can prove absence itself. The seccomp profile is pinned
 //! ([`crate::seccomp`]) rather than left to the runtime's default, and the
-//! OCI runtime is sent only when configured.
+//! OCI runtime is sent only when one is resolved ([`Machine::runtime`]):
+//! never `auto` itself.
 
 use agentkit_sandbox_proto::launcher::Tier;
 use serde_json::{Value, json};
 
-use crate::config::{Config, ImageRef};
+use crate::config::{Config, ImageRef, OciRuntime};
 use crate::naming::{Names, WorkspaceId, container_labels};
 use crate::seccomp;
 use crate::token::TOKEN_ENV;
@@ -42,6 +43,9 @@ pub(crate) struct Machine<'a> {
     pub channel_token: &'a str,
     /// How the pinned seccomp profile reaches the runtime.
     pub seccomp: &'a seccomp::Delivery,
+    /// The OCI runtime the configuration resolved to, sent as
+    /// `HostConfig.Runtime`; `None` sends no runtime field.
+    pub runtime: Option<OciRuntime>,
 }
 
 /// The create body for `machine`.
@@ -107,7 +111,7 @@ fn host_config(config: &Config, machine: Machine<'_>) -> Value {
             },
         ],
     });
-    if let (Some(runtime), Some(fields)) = (config.oci_runtime, host.as_object_mut()) {
+    if let (Some(runtime), Some(fields)) = (machine.runtime, host.as_object_mut()) {
         fields.insert("Runtime".into(), runtime.name().into());
     }
     host

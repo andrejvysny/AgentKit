@@ -322,3 +322,94 @@ async fn version_identifies_the_engine() {
         Err(RuntimeError::Status { status: 500, .. })
     ));
 }
+
+/// `GET /info`: registered runtimes with their arguments where shown; a
+/// missing field is "not listed", never a parse error.
+#[tokio::test]
+async fn info_lists_the_registered_runtimes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (api, socket) = api(&dir);
+    let docker = r#"{"ServerVersion":"27.3.1","DefaultRuntime":"runc",
+        "Runtimes":{"runc":{"path":"runc"},
+                    "io.containerd.runc.v2":{"path":"runc","status":{"x":"y"}},
+                    "runsc":{"path":"/usr/local/bin/runsc","runtimeArgs":["--host-uds=open","--oci-seccomp"]},
+                    "odd":{"runtimeArgs":[1]},
+                    "flat":"runsc"}}"#;
+    let mut requests = server(
+        &socket,
+        vec![
+            reply("200 OK", docker),
+            reply("200 OK", r#"{"ServerVersion":"5.4.0"}"#),
+            reply("200 OK", r#"{"Runtimes":null,"DefaultRuntime":7}"#),
+            reply("500 Internal Server Error", r#"{"message":"boom"}"#),
+        ],
+    );
+    let info = api.info().await.unwrap();
+    assert!(
+        requests
+            .recv()
+            .await
+            .unwrap()
+            .starts_with("GET /v1.41/info HTTP/1.1")
+    );
+    assert_eq!(info.default_runtime.as_deref(), Some("runc"));
+    assert_eq!(info.runtimes["runc"], RuntimeArgs::NotShown);
+    assert_eq!(
+        info.runtimes["io.containerd.runc.v2"],
+        RuntimeArgs::NotShown
+    );
+    assert_eq!(
+        info.runtimes["runsc"],
+        RuntimeArgs::Shown(vec!["--host-uds=open".into(), "--oci-seccomp".into()])
+    );
+    assert_eq!(info.runtimes["odd"], RuntimeArgs::Unreadable);
+    assert_eq!(info.runtimes["flat"], RuntimeArgs::Unreadable);
+    assert_eq!(api.info().await.unwrap(), RuntimeInfo::default());
+    assert_eq!(api.info().await.unwrap(), RuntimeInfo::default());
+    let failed = api.info().await.unwrap_err();
+    assert!(
+        matches!(failed, RuntimeError::Status { status: 500, .. }),
+        "{failed}"
+    );
+}
+
+/// The inspected `HostConfig.Runtime`; a missing one is `None`.
+#[tokio::test]
+async fn container_runtime_reads_the_inspected_host_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let (api, socket) = api(&dir);
+    let mut requests = server(
+        &socket,
+        vec![
+            reply("200 OK", r#"{"Id":"abc","HostConfig":{"Runtime":"runsc"}}"#),
+            reply("200 OK", r#"{"Id":"abc","HostConfig":{}}"#),
+            reply("200 OK", r#"{"Id":"abc"}"#),
+            reply("200 OK", r#"{"Id":"abc","HostConfig":{"Runtime":1}}"#),
+            reply("404 Not Found", r#"{"message":"no such container"}"#),
+        ],
+    );
+    assert_eq!(
+        api.container_runtime("abc").await.unwrap().as_deref(),
+        Some("runsc")
+    );
+    assert!(
+        requests
+            .recv()
+            .await
+            .unwrap()
+            .starts_with("GET /v1.41/containers/abc/json HTTP/1.1")
+    );
+    assert_eq!(api.container_runtime("abc").await.unwrap(), None);
+    assert_eq!(api.container_runtime("abc").await.unwrap(), None);
+    let malformed = api.container_runtime("abc").await.unwrap_err();
+    assert!(
+        matches!(malformed, RuntimeError::Malformed(_)),
+        "{malformed}"
+    );
+    let gone = api.container_runtime("abc").await.unwrap_err();
+    assert!(
+        matches!(gone, RuntimeError::Status { status: 404, .. }),
+        "{gone}"
+    );
+    assert!(api.container_runtime("../x").await.is_err());
+}

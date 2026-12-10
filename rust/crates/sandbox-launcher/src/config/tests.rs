@@ -152,9 +152,15 @@ fn oci_runtime_takes_only_the_known_names() {
         ("runsc", OciRuntime::Runsc),
     ] {
         let config = load(&with("oci_runtime", json!(name))).unwrap();
-        assert_eq!(config.oci_runtime, Some(runtime));
+        assert_eq!(config.oci_runtime, Some(OciRuntimeChoice::Fixed(runtime)));
         assert_eq!(runtime.name(), name);
     }
+    assert_eq!(
+        load(&with("oci_runtime", json!("auto")))
+            .unwrap()
+            .oci_runtime,
+        Some(OciRuntimeChoice::Auto)
+    );
     assert_eq!(
         load(&with("oci_runtime", Value::Null)).unwrap().oci_runtime,
         None
@@ -162,6 +168,8 @@ fn oci_runtime_takes_only_the_known_names() {
     for value in [
         json!(""),
         json!("RUNSC"),
+        json!("AUTO"),
+        json!("auto "),
         json!("kata"),
         json!("io.containerd.runsc.v1"),
         json!("/usr/bin/runsc"),

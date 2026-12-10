@@ -20,7 +20,6 @@ fn body_for(oci_runtime: Option<OciRuntime>, delivery: &seccomp::Delivery) -> Va
     let config = test_config(&std::fs::canonicalize(std::env::temp_dir()).unwrap());
     let config = Config {
         socket_host_dir: Path::new("/run/aks").into(),
-        oci_runtime,
         ..config
     };
     let ws = WorkspaceId::parse("ws-1").unwrap();
@@ -37,6 +36,7 @@ fn body_for(oci_runtime: Option<OciRuntime>, delivery: &seccomp::Delivery) -> Va
         socket_dir: "/run/aks/m0123456789abcdef0123456",
         channel_token: TOKEN,
         seccomp: delivery,
+        runtime: oci_runtime,
     };
     container_body(&config, machine)
 }
@@ -194,4 +194,34 @@ fn podman_delivery_sends_the_profile_path() {
     let mut inline = body.clone();
     inline["HostConfig"]["SecurityOpt"] = self::body()["HostConfig"]["SecurityOpt"].clone();
     assert_eq!(inline, self::body());
+}
+
+/// The configuration's `auto` never reaches the body: only the runtime
+/// the launcher resolved does.
+#[test]
+fn the_configured_choice_is_not_sent_only_the_resolved_runtime() {
+    use crate::config::OciRuntimeChoice;
+    let config = Config {
+        oci_runtime: Some(OciRuntimeChoice::Auto),
+        ..test_config(&std::fs::canonicalize(std::env::temp_dir()).unwrap())
+    };
+    let ws = WorkspaceId::parse("ws-1").unwrap();
+    let tier = Tier {
+        cpus_milli: 1500,
+        memory_bytes: 1 << 30,
+        pids: 256,
+    };
+    let delivery = seccomp::Delivery::Inline;
+    let machine = Machine {
+        ws: &ws,
+        generation: 7,
+        tier: &tier,
+        image: config.image(DIGEST).expect("the configured image"),
+        socket_dir: "/run/aks/m0123456789abcdef0123456",
+        channel_token: TOKEN,
+        seccomp: &delivery,
+        runtime: None,
+    };
+    let body = container_body(&config, machine);
+    assert!(body["HostConfig"].get("Runtime").is_none());
 }

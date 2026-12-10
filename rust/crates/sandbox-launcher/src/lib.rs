@@ -1,7 +1,8 @@
 //! Fixed-template container launcher of the Track B sandbox backend
 //! (ADR 0039). A separate service that alone holds the container runtime
 //! socket and offers only `ensure`, `stop`, `inspect`, `usage`,
-//! `reset_home` and `destroy` over its own unix socket
+//! `reset_home`, `destroy`, `inventory` and `describe` over its own unix
+//! socket
 //! (`agentkit-sandbox-proto::launcher`). No request names an image, mount,
 //! device, flag or network: the template is fixed, and only the workspace
 //! id, the generation and one of the configured tiers come from the caller.
@@ -28,9 +29,18 @@
 //! - Syscalls: every container gets the pinned seccomp profile (the moby
 //!   default less namespace, BPF, perf, io_uring, userfaultfd and keyring
 //!   calls), never the runtime's own default. An optional `oci_runtime`
-//!   (`runc`, `crun` or `runsc`) picks the OCI runtime by name.
+//!   (`runc`, `crun`, `runsc` or `auto`) picks the OCI runtime by name.
+//!   `runsc` must be listed by the runtime's `GET /info`, every container
+//!   created under it is inspected before it starts, and `auto` picks it
+//!   when listed but never falls back once it was used (ADR 0052 §3).
+//! - `describe` answers the machines' boundary from those settings and
+//!   checks (ADR 0052 §5.1): a user-space kernel under runsc, the host
+//!   kernel otherwise.
 //! - Startup changes nothing in the runtime; it counts the launcher's
-//!   containers by label.
+//!   containers by label and chooses the OCI runtime. A runsc that is
+//!   required and not registered refuses the start; a runtime that does
+//!   not answer yet only defers the choice, and creates are refused until
+//!   it is made.
 //!
 //! Deployment: with Docker the launcher runs as root (the socket is
 //! root-equivalent); with rootless Podman it runs as the server's user,
@@ -61,11 +71,12 @@ mod fake;
 
 use std::sync::Arc;
 
-pub use config::{Config, OciRuntime};
+pub use config::{Config, OciRuntime, OciRuntimeChoice};
 pub use error::{ConfigError, StartupError};
 
 use crate::dirs::SocketDirs;
 use crate::engine::EngineApi;
+use crate::error::ServiceError;
 use crate::listen::bind_listener;
 use crate::server::Peers;
 use crate::service::{Service, log};
@@ -104,6 +115,14 @@ pub async fn run(config: Config) -> Result<(), StartupError> {
         Ok(counts) => log(&format!("started: {counts}")),
         Err(error) => log(&format!(
             "started; the runtime is not answering yet: {error}"
+        )),
+    }
+    match service.oci_runtime().await {
+        Ok(Some(runtime)) => log(&format!("containers run under {}", runtime.name())),
+        Ok(None) => log("containers run under the container runtime's default"),
+        Err(ServiceError::OciRuntime(problem)) => return Err(StartupError::Runtime(problem)),
+        Err(error) => log(&format!(
+            "OCI runtime not chosen yet, creates are refused until it is: {error}"
         )),
     }
     let listener = bind_listener(&config, &trust, own_uid).map_err(StartupError::Listen)?;

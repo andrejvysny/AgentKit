@@ -1,4 +1,4 @@
-//! The launcher's six requests over a [`RuntimeApi`]. Every request checks
+//! The launcher's requests over a [`RuntimeApi`]. Every request checks
 //! its workspace id and generation before it builds a name or path;
 //! `ensure`, `stop`, `reset_home` and `destroy` hold the workspace's lock
 //! for their whole run.
@@ -10,6 +10,7 @@
 
 mod ensure;
 mod inventory;
+mod oci;
 mod stop;
 mod storage;
 
@@ -17,7 +18,7 @@ use std::sync::Arc;
 
 use agentkit_sandbox_proto::launcher::{Reply, Request};
 
-use crate::config::Config;
+use crate::config::{Config, OciRuntime};
 use crate::dirs::SocketDirs;
 use crate::error::{ServiceError, bounded};
 use crate::locks::WorkspaceLocks;
@@ -48,6 +49,9 @@ pub(crate) struct Service {
     /// The runtime on the socket, read before the first create. Only a
     /// successful answer is kept.
     engine: tokio::sync::OnceCell<Engine>,
+    /// The OCI runtime new containers get, once chosen
+    /// ([`Service::oci_runtime`]). Only a successful choice is kept.
+    oci: tokio::sync::OnceCell<Option<OciRuntime>>,
 }
 
 /// One container of a workspace, as the launcher reads it.
@@ -104,6 +108,7 @@ impl Service {
             trust,
             creating: tokio::sync::Mutex::new(()),
             engine: tokio::sync::OnceCell::new(),
+            oci: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -173,12 +178,7 @@ impl Service {
                 self.destroy(&workspace_id).await.map(|()| Reply::Done)
             }
             Request::Inventory => self.inventory().await,
-            // Not yet: the adapter then keeps the weakest boundary,
-            // unverified (ADR 0052 §5.4), as for a launcher before
-            // `describe`.
-            Request::Describe => Err(ServiceError::Invalid(
-                "this launcher does not describe its machines yet".to_owned(),
-            )),
+            Request::Describe => self.describe().await,
         };
         let reply = outcome.unwrap_or_else(|error| Reply::Error(error.to_wire()));
         if let Some(summary) = summary {
