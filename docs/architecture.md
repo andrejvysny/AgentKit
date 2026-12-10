@@ -297,7 +297,10 @@ from `rust/` with cargo. See
 
 - `bun run check:arch` — ADR 0021 rules over `cargo metadata`
   (`rust/scripts/check-arch.mjs`, allowlist
-  `rust/scripts/arch-allowlist.json`).
+  `rust/scripts/arch-allowlist.json`). `node rust/scripts/check-arch.mjs
+  --changed <rev>` compares finding identities with the merge base of `<rev>`
+  and fails only on identities new to the working tree; `--json` prints the
+  report. `bun run test:arch` runs its fixture test.
 - `bun run check:deny` / `bun run check:machete` — cargo-deny and unused
   dependencies.
 - `bun run contracts:check` — the TypeScript contract mirror equals the Rust
