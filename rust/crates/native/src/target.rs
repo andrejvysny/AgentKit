@@ -112,14 +112,69 @@ pub enum CodingPermissionMode {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CodingPolicy {
-    /// Absolute path of the granted workspace; the CLI runs there.
+    /// Absolute path of the granted workspace; the CLI runs there. When
+    /// [`Self::sandbox`] is present this is instead the guest working
+    /// folder under `/workspace/`, never opened as a host path (ADR 0050).
     pub workspace: String,
     pub permission_mode: CodingPermissionMode,
     /// Built-in tools the CLI may load, e.g. `Read`, `Edit`, `Bash`.
+    /// Must be empty when [`Self::sandbox`] is present.
     pub tools: Vec<String>,
-    /// Extra pinned deny rules (`permissions.deny` syntax).
+    /// Extra pinned deny rules (`permissions.deny` syntax). Must be empty
+    /// when [`Self::sandbox`] is present.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deny: Vec<String>,
+    /// Present when the turn's tools run in a sandbox workspace (ADR 0050).
+    /// Absent on host-mode policies, whose wire form and digest are
+    /// unchanged; an older build refuses a bound policy through
+    /// `deny_unknown_fields` instead of running it on the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<CodingSandbox>,
+}
+
+impl CodingPolicy {
+    /// Whether this policy binds the turn to a sandbox workspace (ADR 0050).
+    pub fn is_bound(&self) -> bool {
+        self.sandbox.is_some()
+    }
+}
+
+/// The sandbox binding of a Coding turn (ADR 0050 section 1).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodingSandbox {
+    /// Identity of the consumer-pinned workspace binding (key, kind, owner
+    /// scope, folder): the lowercase hex sha256 the consumer computes over
+    /// its canonical form. Exactly 64 lowercase hex characters
+    /// ([`is_valid_binding_identity`]). Never a host path.
+    pub binding_identity: String,
+}
+
+/// Root under which a bound turn's guest working folder must lie.
+pub const GUEST_WORKSPACE_ROOT: &str = "/workspace/";
+
+/// Whether `id` is a binding identity: exactly 64 lowercase hex characters.
+pub fn is_valid_binding_identity(id: &str) -> bool {
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Whether `path` is an acceptable guest working folder for a bound turn
+/// (ADR 0050): an absolute path under [`GUEST_WORKSPACE_ROOT`] with at least
+/// one segment below it and no empty, `.` or `..` segment, no NUL and no
+/// backslash. Checked as text: the guest is not the host, so host path
+/// rules never apply.
+pub fn is_valid_guest_workspace(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(GUEST_WORKSPACE_ROOT) else {
+        return false;
+    };
+    !rest.is_empty()
+        && !path.contains(['\0', '\\'])
+        && rest
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
 /// Frozen authentication expectation. Credentials stay CLI-owned; this is an
@@ -359,6 +414,101 @@ mod tests {
             coding: None,
             advisor_model: None,
         }
+    }
+
+    fn host_coding_target() -> NativeExecutionTarget {
+        let mut target = native_target(NativeProfile::Coding);
+        target.feature_class = Some(FeatureClass::Coding);
+        target.coding = Some(CodingPolicy {
+            workspace: "/Users/me/repo".into(),
+            permission_mode: CodingPermissionMode::AutoEdit,
+            tools: vec!["Read".into(), "Edit".into(), "Bash".into()],
+            deny: vec!["Read(./.env)".into()],
+            sandbox: None,
+        });
+        target
+    }
+
+    const BINDING: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn bound_policy_is_additive_and_changes_the_digest() {
+        let host = host_coding_target();
+        let mut bound = host.clone();
+        let policy = bound.coding.as_mut().unwrap();
+        policy.workspace = "/workspace/code/s1".into();
+        policy.tools.clear();
+        policy.deny.clear();
+        policy.sandbox = Some(CodingSandbox {
+            binding_identity: BINDING.into(),
+        });
+        let wire = serde_json::to_value(&bound).unwrap();
+        assert_eq!(wire["coding"]["sandbox"]["bindingIdentity"], BINDING);
+        assert!(
+            wire["coding"].get("tools").is_some(),
+            "tools stays explicit"
+        );
+        let back: NativeExecutionTarget = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(back, bound);
+        assert!(back.coding.as_ref().unwrap().is_bound());
+        assert!(!host.coding.as_ref().unwrap().is_bound());
+        assert_ne!(bound.digest(), host.digest());
+        assert_eq!(wire["schemaVersion"], EXECUTION_TARGET_SCHEMA_VERSION);
+
+        // An unknown field inside the binding is refused, never dropped.
+        let mut extra = wire;
+        extra["coding"]["sandbox"]["hostPath"] = json!("/Users/me/repo");
+        assert!(serde_json::from_value::<NativeExecutionTarget>(extra).is_err());
+    }
+
+    #[test]
+    fn binding_identity_and_guest_workspace_shapes() {
+        assert!(is_valid_binding_identity(BINDING));
+        for bad in [
+            "",
+            &BINDING[1..],
+            &format!("{BINDING}0"),
+            &BINDING.to_uppercase(),
+            &format!("g{}", &BINDING[1..]),
+            "/Users/me/repo",
+        ] {
+            assert!(!is_valid_binding_identity(bad), "{bad:?}");
+        }
+        for ok in ["/workspace/code/s1", "/workspace/a", "/workspace/a.b/c-d"] {
+            assert!(is_valid_guest_workspace(ok), "{ok}");
+        }
+        for bad in [
+            "/workspace/",
+            "/workspace",
+            "/workspaces/x",
+            "workspace/x",
+            "/Users/me/repo",
+            "/workspace/../etc",
+            "/workspace/a/./b",
+            "/workspace/a/..",
+            "/workspace//a",
+            "/workspace/a/",
+            "/workspace/a\\b",
+            "/workspace/a\0b",
+        ] {
+            assert!(!is_valid_guest_workspace(bad), "{bad:?}");
+        }
+    }
+
+    /// ADR 0050: a host-mode policy serializes and digests exactly as it
+    /// did before `sandbox` existed (captured on the tree before the field).
+    #[test]
+    fn host_coding_policy_wire_and_digest_are_unchanged() {
+        let target = host_coding_target();
+        let policy = serde_json::to_string(target.coding.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            policy,
+            r#"{"workspace":"/Users/me/repo","permissionMode":"autoEdit","tools":["Read","Edit","Bash"],"deny":["Read(./.env)"]}"#
+        );
+        assert_eq!(
+            target.digest(),
+            "b477d3460fcd4be1b7db45bd5a465bdcd768c9d517e9c55dcf2e15ab19ca5149"
+        );
     }
 
     #[test]

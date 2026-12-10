@@ -167,6 +167,7 @@ async fn run_coding(
             permission_mode: mode,
             tools: vec!["Read".into(), "Write".into(), "Bash".into()],
             deny: vec![],
+            sandbox: None,
         }),
         advisor_model: None,
     };

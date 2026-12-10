@@ -66,6 +66,13 @@ pub enum NativeEvent {
         /// reported; the executor then relies on preflight alone.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         observed_auth: Option<AuthMode>,
+        /// Tool names the vendor reported as loaded for this run (the init
+        /// frame's `tools` array), verbatim. `None` when the frame carried
+        /// no well-formed list; absent in older persisted events. A bound
+        /// Coding turn fails closed on any name its broker does not serve
+        /// and on a missing list (ADR 0050).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observed_tools: Option<Vec<String>>,
     },
     /// Incremental assistant text.
     TextDelta { text: String },
@@ -308,6 +315,10 @@ pub enum FailureClass {
     /// expectation (ADR 0043 decision 4). Not retryable: the environment
     /// or settings route a different credential.
     AuthModeMismatch,
+    /// A sandbox-bound Coding turn's vendor reported a tool surface other
+    /// than exactly its broker's tools, or none at all (ADR 0050). Not
+    /// retryable: the same launch would load the same surface.
+    ToolSurfaceMismatch,
     UnsupportedContent,
     UnsupportedCapability,
     DeferredUnsupported,
@@ -465,6 +476,7 @@ mod tests {
                 status: "connected".into(),
             }],
             observed_auth: Some(AuthMode::ApiKey),
+            observed_tools: Some(vec!["mcp__agentkit__sandbox_run".into()]),
         };
         assert_eq!(
             keys(&init),
@@ -476,7 +488,8 @@ mod tests {
                 "observedVersion",
                 "capabilities",
                 "mcpServers",
-                "observedAuth"
+                "observedAuth",
+                "observedTools"
             ])
         );
         assert_eq!(
@@ -611,6 +624,39 @@ mod tests {
         let value = serde_json::to_value(&usage).unwrap();
         assert_eq!(value["advisor"]["tokens"]["inputTokens"], 10);
         assert_eq!(serde_json::from_value::<NativeUsage>(value).unwrap(), usage);
+    }
+
+    #[test]
+    fn observed_tools_is_additive_and_keeps_missing_apart_from_empty() {
+        let old: NativeEvent =
+            serde_json::from_value(json!({"type": "init", "sessionId": "s"})).unwrap();
+        assert!(matches!(
+            old,
+            NativeEvent::Init {
+                observed_tools: None,
+                ..
+            }
+        ));
+        let empty: NativeEvent =
+            serde_json::from_value(json!({"type": "init", "sessionId": "s", "observedTools": []}))
+                .unwrap();
+        assert!(matches!(
+            &empty,
+            NativeEvent::Init { observed_tools: Some(tools), .. } if tools.is_empty()
+        ));
+        let wire = serde_json::to_value(&empty).unwrap();
+        assert_eq!(wire["observedTools"], json!([]));
+        let none = serde_json::to_value(&old).unwrap();
+        assert!(none.get("observedTools").is_none(), "{none}");
+    }
+
+    #[test]
+    fn tool_surface_mismatch_is_final() {
+        assert!(!FailureClass::ToolSurfaceMismatch.retryable());
+        assert_eq!(
+            serde_json::to_value(FailureClass::ToolSurfaceMismatch).unwrap(),
+            json!("tool_surface_mismatch")
+        );
     }
 
     #[test]

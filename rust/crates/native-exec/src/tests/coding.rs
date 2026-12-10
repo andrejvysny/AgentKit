@@ -10,6 +10,7 @@ fn coding_target() -> NativeExecutionTarget {
         permission_mode: agentkit_native::CodingPermissionMode::FullAuto,
         tools: vec!["Read".into(), "Edit".into(), "Bash".into()],
         deny: vec![],
+        sandbox: None,
     });
     target
 }

@@ -27,8 +27,8 @@ use serde_json::{json, value::Value};
 use uuid::Uuid;
 
 use agentkit_native::{
-    CapabilityState, LaunchPlan, McpEndpointSpec, NativeExecutionTarget, NativeProfile,
-    NativeRefusal, PermissionPromptPolicy, TurnInput, TurnResume, canonical_digest,
+    BrokerLimits, CapabilityState, LaunchPlan, McpEndpointSpec, NativeExecutionTarget,
+    NativeProfile, NativeRefusal, PermissionPromptPolicy, TurnInput, TurnResume, canonical_digest,
 };
 
 /// Prefix for private per-run directories (AGENTKIT-109).
@@ -79,7 +79,21 @@ pub fn build_launch_plan(
     mcp: Option<&McpEndpointSpec>,
     per_run_dir: PathBuf,
 ) -> Result<LaunchPlan, NativeRefusal> {
+    build_launch_plan_with_limits(target, input, mcp, per_run_dir, None)
+}
+
+/// [`build_launch_plan`] with the broker limits frozen for this attempt. Only
+/// a sandbox-bound Coding launch reads them (its `MCP_TOOL_TIMEOUT`, ADR
+/// 0050 section 2); every other launch is identical with or without them.
+pub fn build_launch_plan_with_limits(
+    target: &NativeExecutionTarget,
+    input: &TurnInput,
+    mcp: Option<&McpEndpointSpec>,
+    per_run_dir: PathBuf,
+    limits: Option<&BrokerLimits>,
+) -> Result<LaunchPlan, NativeRefusal> {
     validate_shape(target, input, mcp)?;
+    let bound = coding::is_bound(target);
 
     let exe = target.executable.clone();
     let mut argv: Vec<String> = vec![
@@ -134,6 +148,18 @@ pub fn build_launch_plan(
                 input
                     .max_vendor_turns
                     .unwrap_or(ChatLaunchProfiles::MCP_MAX_TURNS),
+            )
+        }
+        NativeProfile::Coding if bound => {
+            // ADR 0050: built-ins stay off and prompts stay off from the
+            // base argv; the broker's sandbox tools are the whole surface.
+            let spec = mcp.expect("validated: Coding carries an endpoint");
+            let preapproved = coding::shape_bound_argv(&mut argv, spec);
+            (
+                PermissionPromptPolicy::PreapprovedBroker {
+                    broker_tool_names: preapproved,
+                },
+                input.max_vendor_turns.unwrap_or(coding::CODING_MAX_TURNS),
             )
         }
         NativeProfile::Coding => {
@@ -241,10 +267,15 @@ pub fn build_launch_plan(
         // budget ABOVE the broker call timeout (BrokerLimits default
         // 120 000 ms) so the broker, not the transport, is the first to
         // decide a slow governed call.
-        env.push((
-            "MCP_TOOL_TIMEOUT".into(),
-            BROKER_MCP_REQUEST_BUDGET_MS.to_string(),
-        ));
+        // A bound Coding turn freezes larger broker limits (ADR 0050
+        // section 2), so its budget follows them; every other launch keeps
+        // the fixed budget.
+        let budget = if bound {
+            coding::bound_mcp_request_budget_ms(limits)
+        } else {
+            BROKER_MCP_REQUEST_BUDGET_MS
+        };
+        env.push(("MCP_TOOL_TIMEOUT".into(), budget.to_string()));
     }
 
     if target.advisor_model.is_some() {
@@ -264,8 +295,12 @@ pub fn build_launch_plan(
     // of the unique per-attempt dir (which stays private and is the only
     // thing cleanup removes).
     let cwd = match &target.coding {
-        // Coding runs in the granted workspace itself.
-        Some(policy) if target.profile == NativeProfile::Coding => PathBuf::from(&policy.workspace),
+        // Host-mode Coding runs in the granted workspace itself. A bound
+        // workspace is a guest folder and never a host path: a bound turn
+        // takes the stable private directory below, like Chat.
+        Some(policy) if target.profile == NativeProfile::Coding && !policy.is_bound() => {
+            PathBuf::from(&policy.workspace)
+        }
         _ => per_run_dir
             .parent()
             .map(|root| root.join("cwd"))
@@ -400,6 +435,17 @@ pub fn config_identity(
     if let Some(model) = &target.advisor_model {
         identity["advisorModel"] = json!(model);
     }
+    // Present only on a sandbox-bound Coding target (ADR 0050): env values
+    // are not otherwise part of the identity, and a bound launch's MCP
+    // request budget follows its frozen limits. Host identities are
+    // unchanged.
+    if coding::is_bound(target) {
+        let budget = env
+            .iter()
+            .find(|(key, _)| key == "MCP_TOOL_TIMEOUT")
+            .map(|(_, value)| value.as_str());
+        identity["sandboxBound"] = json!({ "mcpToolTimeoutMs": budget });
+    }
     canonical_digest(&identity)
 }
 
@@ -412,6 +458,14 @@ pub fn pinned_settings_json(target: &NativeExecutionTarget) -> String {
         .coding
         .as_ref()
         .filter(|_| target.profile == NativeProfile::Coding);
+    if coding.is_some_and(|policy| policy.is_bound()) {
+        // ADR 0050: deny every built-in name as a second wall.
+        let mut settings = coding::bound_settings_value();
+        if let Some(model) = target.advisor_model.as_deref() {
+            settings["advisorModel"] = json!(model);
+        }
+        return format!("{settings}\n");
+    }
     let Some(model) = target.advisor_model.as_deref() else {
         return match coding {
             Some(policy) => coding_settings_json(policy),
@@ -526,6 +580,11 @@ fn validate_shape(
             endpoint_value(mcp.expect("validated: Coding carries an endpoint"))?;
             require_supported(target, "coding")?;
             require_supported(target, "strict-mcp-config")?;
+            if coding::is_bound(target) {
+                // Off until a qualification record exists (ADR 0050): a met
+                // floor (`Capable`) is not enough.
+                require_qualified(target, "sandboxed-coding")?;
+            }
         }
     }
     validate_advisor(target)?;
@@ -654,6 +713,19 @@ fn require_supported(target: &NativeExecutionTarget, flag: &str) -> Result<(), N
     }
 }
 
+/// Like [`require_supported`], but only recorded qualification
+/// (`Supported`) passes; `Capable` is refused.
+fn require_qualified(target: &NativeExecutionTarget, flag: &str) -> Result<(), NativeRefusal> {
+    if let Some(CapabilityState::Capable { reason }) = target.capabilities.flags.get(flag) {
+        return Err(NativeRefusal::new(
+            "capability_unsupported",
+            format!("{flag} is compatible but not qualified: {reason}"),
+            false,
+        ));
+    }
+    require_supported(target, flag)
+}
+
 /// Convenience used by the backend and the conformance harness: the argv
 /// minus the executable (layout comparison without a probed path).
 pub fn argv_template(argv: &[String]) -> Vec<String> {
@@ -771,15 +843,20 @@ pub(crate) mod tests_exports {
 
 mod coding;
 pub use coding::{
-    CLAUDE_MD_MAX_BYTES, CODING_MAX_TURNS, coding_settings_json, read_workspace_claude_md,
+    BOUND_DENIED_BUILTINS, CLAUDE_MD_MAX_BYTES, CODING_MAX_TURNS, bound_mcp_request_budget_ms,
+    coding_settings_json, read_workspace_claude_md,
 };
 
 #[cfg(test)]
 mod advisor_tests;
 #[cfg(test)]
+mod bound_tests;
+#[cfg(test)]
 mod coding_tests;
 #[cfg(test)]
 mod generation_tests;
+#[cfg(test)]
+mod golden_tests;
 #[cfg(test)]
 mod image_tests;
 

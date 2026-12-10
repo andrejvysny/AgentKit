@@ -19,7 +19,7 @@ use agentkit_native::{
 
 use crate::discovery::{ClaudeSupportMatrix, recheck_replaced};
 use crate::launch::{
-    BACKEND_ID, build_launch_plan, new_per_run_dir, pinned_settings_json,
+    BACKEND_ID, build_launch_plan_with_limits, new_per_run_dir, pinned_settings_json,
     write_per_run_files_with_settings,
 };
 use crate::protocol::{
@@ -202,22 +202,40 @@ impl NativeBackend for ClaudeCodeBackend {
         input: &TurnInput,
         mcp: Option<&McpEndpointSpec>,
     ) -> Result<LaunchPlan, NativeRefusal> {
+        self.plan_turn_with_limits(target, input, mcp, None)
+    }
+
+    fn plan_turn_with_limits(
+        &self,
+        target: &NativeExecutionTarget,
+        input: &TurnInput,
+        mcp: Option<&McpEndpointSpec>,
+        limits: Option<&agentkit_native::BrokerLimits>,
+    ) -> Result<LaunchPlan, NativeRefusal> {
         // Private per-attempt directory: pure validation first, then create
         // 0700 dir, stage 0600 files; any failure removes the directory.
         let per_run_dir = new_per_run_dir(&self.run_root);
-        let plan = match build_launch_plan(target, input, mcp, per_run_dir.clone()) {
-            Ok(plan) => plan,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&per_run_dir);
-                return Err(e);
-            }
-        };
+        let plan =
+            match build_launch_plan_with_limits(target, input, mcp, per_run_dir.clone(), limits) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&per_run_dir);
+                    return Err(e);
+                }
+            };
         // Coding runs in the user's own workspace: it must already exist and
         // its permissions are the user's, never tightened here. Chat
         // profiles get the stable AgentKit-owned cwd shared by every attempt
         // (see `build_launch_plan`), created idempotently and NEVER removed
-        // by per-attempt cleanup.
-        let cwd_ready = if target.profile == NativeProfile::Coding {
+        // by per-attempt cleanup. A sandbox-bound Coding turn's workspace
+        // is a guest folder, never a host path (ADR 0050): it takes the
+        // Chat cwd and the host never opens the workspace string.
+        let host_workspace = target.profile == NativeProfile::Coding
+            && target
+                .coding
+                .as_ref()
+                .is_some_and(|policy| !policy.is_bound());
+        let cwd_ready = if host_workspace {
             ensure_existing_workspace(&plan.cwd)
         } else {
             ensure_private_dir(&plan.cwd, "cwd")
@@ -650,8 +668,67 @@ mod tests {
             permission_mode: agentkit_native::CodingPermissionMode::Ask,
             tools: vec!["Read".into()],
             deny: vec![],
+            sandbox: None,
         });
         t
+    }
+
+    /// ADR 0050: a bound turn runs in the stable private cwd, stages the
+    /// deny-every-built-in settings, and never touches the guest folder
+    /// string as a host path.
+    #[test]
+    fn plan_turn_bound_coding_uses_the_private_cwd_and_never_the_guest_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backend = backend_in(&tmp);
+        let mut t = coding_target_in(std::path::Path::new("/workspace/code/s1"));
+        t.capabilities.flags.insert(
+            "sandboxed-coding".into(),
+            agentkit_native::CapabilityState::Supported {
+                qualified_version: "2.1.310".into(),
+                evidence: "test".into(),
+            },
+        );
+        let policy = t.coding.as_mut().unwrap();
+        policy.tools.clear();
+        policy.sandbox = Some(agentkit_native::CodingSandbox {
+            binding_identity: "ab".repeat(32),
+        });
+        let mut broker = coding_broker();
+        broker.broker_tool_names = vec!["mcp__onemind__sandbox_run".into()];
+        broker.permission_prompt_tool = None;
+        let input = turn_input(TurnResume::Fresh {
+            seed_history: vec![],
+        });
+        let limits = agentkit_native::BrokerLimits {
+            call_timeout_ms: 680_000,
+            ..agentkit_native::BrokerLimits::default()
+        };
+        let plan = backend
+            .plan_turn_with_limits(&t, &input, Some(&broker), Some(&limits))
+            .unwrap();
+        assert_eq!(plan.cwd, tmp.path().join("runs").join("cwd"));
+        assert!(plan.cwd.is_dir());
+        assert!(!std::path::Path::new("/workspace/code/s1").exists());
+        let settings: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(plan.per_run_dir.join("settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            settings["permissions"]["deny"],
+            serde_json::json!(crate::launch::BOUND_DENIED_BUILTINS)
+        );
+        assert!(
+            plan.env
+                .iter()
+                .any(|(k, v)| k == "MCP_TOOL_TIMEOUT" && v == "1100000")
+        );
+        // The trait default path (no limits) is the host budget.
+        let plan = backend.plan_turn(&t, &input, Some(&broker)).unwrap();
+        assert!(
+            plan.env
+                .iter()
+                .any(|(k, v)| k == "MCP_TOOL_TIMEOUT" && v == "540000")
+        );
     }
 
     fn coding_broker() -> McpEndpointSpec {

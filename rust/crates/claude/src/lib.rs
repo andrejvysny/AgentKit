@@ -25,11 +25,15 @@ pub mod protocol;
 pub mod transport;
 
 pub use backend::ClaudeCodeBackend;
-pub use discovery::{ClaudeLocator, ClaudeSupportMatrix, QualificationEvidence, recheck_replaced};
+pub use discovery::{
+    ClaudeLocator, ClaudeSupportMatrix, QualificationEvidence, SANDBOXED_CODING_PROFILE,
+    recheck_replaced,
+};
 pub use launch::{
-    CLAUDE_MD_MAX_BYTES, CODING_MAX_TURNS, ChatLaunchProfiles, PRIVATE_RUN_DIR_PREFIX,
-    build_launch_plan, coding_settings_json, pinned_settings_json, read_workspace_claude_md,
-    write_per_run_files, write_per_run_files_with_settings,
+    BOUND_DENIED_BUILTINS, CLAUDE_MD_MAX_BYTES, CODING_MAX_TURNS, ChatLaunchProfiles,
+    PRIVATE_RUN_DIR_PREFIX, bound_mcp_request_budget_ms, build_launch_plan,
+    build_launch_plan_with_limits, coding_settings_json, pinned_settings_json,
+    read_workspace_claude_md, write_per_run_files, write_per_run_files_with_settings,
 };
 pub use protocol::{
     ClaudeStreamAdapter, QUALIFIED_MIN_VERSION, claude_input_frame, claude_terminal_outcome,
