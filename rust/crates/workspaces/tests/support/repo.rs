@@ -9,8 +9,9 @@ use agentkit_testkit::{InMemoryWorkspaceRepository, ManualClock};
 use agentkit_workspaces::{
     AgentId, CloneRecord, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo,
     LeaseToken, Member, NetworkGrant, NetworkRequest, NewWorkspace, ObjectId, Operation,
-    OperationId, OperationUpdate, RelPath, RepositoryError, RequestDecided, RequestDecision,
-    RequestId, Workspace, WorkspaceId, WorkspaceKey, WorkspaceRepository, WorkspaceUpsert,
+    OperationId, OperationUpdate, OwnerGrants, RelPath, RepositoryError, RequestDecided,
+    RequestDecision, RequestId, Workspace, WorkspaceId, WorkspaceKey, WorkspaceRepository,
+    WorkspaceUpsert,
 };
 use async_trait::async_trait;
 
@@ -187,6 +188,13 @@ impl WorkspaceRepository for StallingRepo {
     async fn list_active_grants(&self, workspace_id: &WorkspaceId) -> Outcome<Vec<NetworkGrant>> {
         self.inner.list_active_grants(workspace_id).await
     }
+    async fn insert_owner_grants(
+        &self,
+        workspace_id: &WorkspaceId,
+        grants: &[NetworkGrant],
+    ) -> Outcome<OwnerGrants> {
+        self.inner.insert_owner_grants(workspace_id, grants).await
+    }
     async fn record_denial(&self, denial: &DenialRecord) -> Outcome<NetworkRequest> {
         self.inner.record_denial(denial).await
     }
@@ -202,6 +210,12 @@ impl WorkspaceRepository for StallingRepo {
         workspace_id: &WorkspaceId,
     ) -> Outcome<Vec<NetworkRequest>> {
         self.inner.list_pending_requests(workspace_id).await
+    }
+    async fn list_rejected_requests(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Outcome<Vec<NetworkRequest>> {
+        self.inner.list_rejected_requests(workspace_id).await
     }
     async fn insert_clone(
         &self,

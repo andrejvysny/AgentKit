@@ -4,10 +4,11 @@
 use std::collections::BTreeMap;
 
 use agentkit_workspaces::{
-    AgentId, CloneRecord, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo,
-    LeaseToken, Member, NetworkGrant, NetworkRequest, NewWorkspace, Operation, OperationId,
-    OperationPhase, OperationUpdate, RelPath, RepositoryError, RequestDecided, RequestDecision,
-    RequestId, RequestState, Workspace, WorkspaceId, WorkspaceKey, WorkspaceState,
+    AgentId, CloneRecord, DenialRecord, Generation, GrantId, GrantSource, HostPort, LeaseAcquire,
+    LeaseHolder, LeaseInfo, LeaseToken, Member, NetworkGrant, NetworkRequest, NewWorkspace,
+    Operation, OperationId, OperationPhase, OperationUpdate, OwnerGrants, RelPath, RepositoryError,
+    RequestDecided, RequestDecision, RequestId, RequestState, Workspace, WorkspaceId, WorkspaceKey,
+    WorkspaceState,
 };
 
 pub(super) type Outcome<T> = Result<T, RepositoryError>;
@@ -61,6 +62,35 @@ pub(super) fn conflict(workspace: &Workspace) -> RepositoryError {
         workspace_id: workspace.id.clone(),
         state: workspace.state.clone(),
     }
+}
+
+/// The input rules of `insert_owner_grants`, before any stored state.
+fn check_owner_batch(workspace_id: &WorkspaceId, grants: &[NetworkGrant]) -> Outcome<()> {
+    for (n, grant) in grants.iter().enumerate() {
+        if !grant.is_active() {
+            return Err(invalid("a revoked grant cannot be inserted"));
+        }
+        if grant.source != GrantSource::Owner {
+            return Err(invalid("a batch holds owner grants only"));
+        }
+        if &grant.workspace_id != workspace_id {
+            return Err(invalid("every grant must name the batch's workspace"));
+        }
+        let earlier = &grants[..n];
+        if earlier.iter().any(|other| other.id == grant.id) {
+            return Err(invalid(format!(
+                "grant id {} repeats in the batch",
+                grant.id
+            )));
+        }
+        if earlier.iter().any(|other| other.target == grant.target) {
+            return Err(invalid(format!(
+                "target {} repeats in the batch",
+                grant.target
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn expiry(now: i64, ttl_ms: i64) -> Outcome<i64> {
@@ -177,6 +207,81 @@ impl State {
         }
         self.grants.insert(grant.id.clone(), grant.clone());
         Ok(grant.clone())
+    }
+
+    /// The request of `target` in `workspace_id` that is in `state`. A
+    /// target has at most one `Pending` or `Rejected` request.
+    fn request_in(
+        &self,
+        workspace_id: &WorkspaceId,
+        target: &HostPort,
+        state: RequestState,
+    ) -> Option<&NetworkRequest> {
+        self.requests.values().find(|request| {
+            request.state == state
+                && &request.workspace_id == workspace_id
+                && &request.target == target
+        })
+    }
+
+    /// The requests of a workspace in `state`, by `first_seen` then id.
+    pub(super) fn requests_in(
+        &self,
+        workspace_id: &WorkspaceId,
+        state: RequestState,
+    ) -> Vec<NetworkRequest> {
+        let mut requests: Vec<NetworkRequest> = self
+            .requests
+            .values()
+            .filter(|request| &request.workspace_id == workspace_id && request.state == state)
+            .cloned()
+            .collect();
+        requests.sort_by(|a, b| (a.first_seen, &a.id).cmp(&(b.first_seen, &b.id)));
+        requests
+    }
+
+    /// The port's `insert_owner_grants`: the whole batch is decided first,
+    /// then written, so a refusal changes nothing.
+    pub(super) fn insert_owner_grants(
+        &mut self,
+        workspace_id: &WorkspaceId,
+        grants: &[NetworkGrant],
+    ) -> Outcome<OwnerGrants> {
+        self.workspace(workspace_id)?;
+        check_owner_batch(workspace_id, grants)?;
+        let mut outcome = OwnerGrants::default();
+        let mut inserts = Vec::new();
+        for grant in grants {
+            let granted = if let Some(existing) = self.active_grant(grant) {
+                existing.clone()
+            } else if let Some(rejected) =
+                self.request_in(workspace_id, &grant.target, RequestState::Rejected)
+            {
+                outcome.skipped.push(rejected.clone());
+                continue;
+            } else if self.grants.contains_key(&grant.id) {
+                return Err(invalid(format!("grant id {} is already used", grant.id)));
+            } else {
+                inserts.push(grant.clone());
+                grant.clone()
+            };
+            if let Some(pending) =
+                self.request_in(workspace_id, &grant.target, RequestState::Pending)
+            {
+                outcome.settled.push(NetworkRequest {
+                    state: RequestState::Approved,
+                    ..pending.clone()
+                });
+            }
+            outcome.granted.push(granted);
+        }
+        for grant in inserts {
+            self.grants.insert(grant.id.clone(), grant);
+        }
+        for request in &outcome.settled {
+            self.requests.insert(request.id.clone(), request.clone());
+        }
+        Ok(outcome)
     }
 
     pub(super) fn create(&mut self, new: &NewWorkspace) -> Outcome<Workspace> {

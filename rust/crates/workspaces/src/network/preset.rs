@@ -10,7 +10,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use super::{HostPort, NetworkGrant};
+use super::{HostPort, NetworkGrant, NetworkRequest, OwnerGrants};
 
 /// The one port every preset grants: HTTPS.
 pub const PRESET_PORT: u16 = 443;
@@ -101,21 +101,32 @@ impl FromStr for NetworkPreset {
     }
 }
 
-/// The result of granting a preset: the active grant for each of its
-/// targets, in the preset's order. A target that already had an active
-/// grant (a default grant, or an earlier owner grant) returns that grant.
+/// The result of granting a preset, each list in the preset's order. A
+/// target that already had an active grant (a default grant, or an earlier
+/// owner grant) returns that grant. A target the owner rejected earlier and
+/// that has no active grant is skipped, never granted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PresetGrant {
     /// The granted preset.
     pub preset: NetworkPreset,
-    /// One active grant per target of the preset.
+    /// The active grant of every target that is granted after the call.
     pub grants: Vec<NetworkGrant>,
+    /// The standing `Rejected` request of every skipped target.
+    pub skipped: Vec<NetworkRequest>,
+    /// The pending requests of granted targets, settled as owner approvals
+    /// (now `Approved`).
+    pub settled: Vec<NetworkRequest>,
 }
 
 impl PresetGrant {
-    pub(crate) fn new(preset: NetworkPreset, grants: Vec<NetworkGrant>) -> Self {
-        Self { preset, grants }
+    pub(crate) fn new(preset: NetworkPreset, outcome: OwnerGrants) -> Self {
+        Self {
+            preset,
+            grants: outcome.granted,
+            skipped: outcome.skipped,
+            settled: outcome.settled,
+        }
     }
 }
 

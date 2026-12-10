@@ -24,6 +24,9 @@ use crate::network::{
 use super::WorkspaceService;
 use super::types::NetworkDecision;
 
+/// Most rejected requests [`WorkspaceService::rejected_requests`] returns.
+const REJECTED_REQUESTS_LISTED_MAX: usize = 256;
+
 /// One push lock per workspace this instance pushed a policy to.
 #[derive(Default)]
 pub(super) struct Pushes {
@@ -42,7 +45,9 @@ impl Pushes {
 
 impl WorkspaceService {
     /// Allow `ws` to connect to `target`. An active grant for the target is
-    /// returned instead of a duplicate.
+    /// returned instead of a duplicate. This explicit grant of one target
+    /// applies even when the owner rejected the target earlier (ADR 0038
+    /// "Spec corrections" 13); a preset does not.
     pub async fn grant(
         &self,
         ws: &WorkspaceId,
@@ -55,44 +60,34 @@ impl WorkspaceService {
         Ok(stored)
     }
 
-    /// Allow `ws` to connect to every target of `preset`, each exactly as
-    /// listed (port 443, exact names), as owner grants. A target with an
-    /// active grant returns that grant instead of a duplicate, so granting
-    /// a preset again changes nothing. The policy is pushed live once,
-    /// after the inserts.
+    /// Allow `ws` to connect to the targets of `preset`, each exactly as
+    /// listed (port 443, exact names), as owner grants, in one repository
+    /// transaction ([`crate::WorkspaceRepository::insert_owner_grants`]):
+    /// either every grant the preset yields is stored or none is.
     ///
-    /// Not one transaction: the repository port has no batch insert, so the
-    /// grants are inserted one by one through the same `insert_grant` path
-    /// (and the same unknown-workspace refusal) as [`Self::grant`]. A failure
-    /// part way leaves a subset of the preset granted, never more than it,
-    /// and returns the error; the policy is still pushed so the machine
-    /// matches what was stored, and the next operation applies it in any
-    /// case.
+    /// - A target with an active grant returns that grant instead of a
+    ///   duplicate, so granting a preset again changes nothing.
+    /// - A target the owner rejected earlier, with no active grant, is
+    ///   skipped and reported in [`PresetGrant::skipped`]: a bundle never
+    ///   overrides an explicit rejection. Only [`Self::grant`] of that one
+    ///   target does.
+    /// - The pending request of each granted target is settled as an owner
+    ///   approval and reported in [`PresetGrant::settled`].
     ///
-    /// Like [`Self::grant`], this does not consult an earlier rejection of
-    /// a target: the port can read pending requests only.
+    /// The policy is pushed live once, after the transaction.
     pub async fn grant_preset(
         &self,
         ws: &WorkspaceId,
         preset: NetworkPreset,
     ) -> Result<PresetGrant, SandboxError> {
-        let targets = preset.targets();
-        let mut grants = Vec::with_capacity(targets.len());
-        for target in &targets {
-            let grant = self.new_grant(ws, target, GrantSource::Owner);
-            match self.repo.insert_grant(&grant).await {
-                Ok(stored) => grants.push(stored),
-                Err(err) => {
-                    if !grants.is_empty() {
-                        // Best effort: the insert error is the one to report.
-                        let _ = self.apply_live(ws).await;
-                    }
-                    return Err(err.into());
-                }
-            }
-        }
+        let grants: Vec<NetworkGrant> = preset
+            .targets()
+            .iter()
+            .map(|target| self.new_grant(ws, target, GrantSource::Owner))
+            .collect();
+        let outcome = self.repo.insert_owner_grants(ws, &grants).await?;
         self.apply_live(ws).await?;
-        Ok(PresetGrant::new(preset, grants))
+        Ok(PresetGrant::new(preset, outcome))
     }
 
     /// The presets [`Self::grant_preset`] accepts, in a fixed order.
@@ -145,6 +140,21 @@ impl WorkspaceService {
         let mut pending = self.repo.list_pending_requests(ws).await?;
         pending.truncate(PENDING_REQUESTS_MAX);
         Ok(pending)
+    }
+
+    /// Requests of `ws` the owner rejected, oldest first, at most
+    /// `REJECTED_REQUESTS_LISTED_MAX`: the targets a preset leaves out until
+    /// the owner grants them one by one. Rejections are never settled, so
+    /// the stored list only grows (one row per distinct target); the cap
+    /// keeps a caller's answer bounded. The preset check itself reads every
+    /// rejection inside the repository transaction, not this list.
+    pub async fn rejected_requests(
+        &self,
+        ws: &WorkspaceId,
+    ) -> Result<Vec<NetworkRequest>, SandboxError> {
+        let mut rejected = self.repo.list_rejected_requests(ws).await?;
+        rejected.truncate(REJECTED_REQUESTS_LISTED_MAX);
+        Ok(rejected)
     }
 
     fn new_grant(&self, ws: &WorkspaceId, target: &HostPort, source: GrantSource) -> NetworkGrant {

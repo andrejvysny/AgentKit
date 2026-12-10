@@ -1,6 +1,7 @@
 //! Network presets: one owner call grants exactly a preset's hosts, live,
-//! and nothing else; granting it again changes nothing; it leaves other
-//! hosts' requests and rejections as they were.
+//! and nothing else; granting it again changes nothing; it skips a host the
+//! owner rejected, settles the pending requests of the hosts it grants, and
+//! leaves other hosts' requests and rejections as they were.
 
 mod support;
 
@@ -15,6 +16,8 @@ use support::{CURL, SUCCEEDED, TRUE, World, ctx, exec, home, settled};
 
 /// Connects to crates.io:443.
 const CURL_CRATES: &str = "curl https://crates.io/";
+/// Connects to crates.io:80.
+const CURL_CRATES_PLAIN: &str = "curl http://crates.io/";
 /// Connects to crates.io:443 after 5 s and exits 0 after 6 s.
 const CURL_CRATES_LATER: &str = "sleep 5; curl https://crates.io/";
 /// Connects to the address of no preset on port 443.
@@ -248,4 +251,141 @@ async fn a_preset_for_an_unknown_workspace_is_refused() {
             NetworkPreset::Github
         ]
     );
+}
+
+/// A preset never overrides an owner rejection: the rejected host is
+/// skipped and reported, stays denied and stays rejected, and the rest of
+/// the preset is granted. An explicit grant of that one host still works.
+#[tokio::test]
+async fn a_preset_skips_a_host_the_owner_rejected() {
+    let world = World::new();
+    world
+        .fake
+        .script(CURL_CRATES, Program::connect("crates.io", 443));
+    let (svc, _) = world.service();
+    let binding = home("a1");
+    svc.exec(&ctx("op-0", "a1"), &binding, exec(CURL_CRATES))
+        .await
+        .unwrap();
+    let ws = world.workspace(&binding).await;
+    let request = svc.pending_requests(&ws.id).await.unwrap().remove(0);
+    let rejected = svc
+        .decide_request(&ws.id, &request.id, NetworkDecision::Reject)
+        .await
+        .unwrap()
+        .request;
+
+    let granted = svc
+        .grant_preset(&ws.id, NetworkPreset::Cargo)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        granted
+            .grants
+            .iter()
+            .map(|grant| grant.target.to_string())
+            .collect::<Vec<_>>(),
+        ["index.crates.io:443", "static.crates.io:443"]
+    );
+    assert_eq!(granted.skipped, vec![rejected.clone()]);
+    assert!(granted.settled.is_empty());
+    assert!(!active(&world, &ws.id).await.contains("crates.io:443"));
+    let again = svc
+        .exec(&ctx("op-1", "a1"), &binding, exec(CURL_CRATES))
+        .await
+        .unwrap();
+    assert_eq!(again.network_denied.len(), 1);
+    assert!(svc.pending_requests(&ws.id).await.unwrap().is_empty());
+    let standing = svc.rejected_requests(&ws.id).await.unwrap();
+    assert_eq!(standing.len(), 1);
+    assert_eq!(
+        (&standing[0].id, standing[0].state),
+        (&rejected.id, RequestState::Rejected)
+    );
+
+    // The owner can still grant the one host explicitly.
+    let target = rejected.target.clone();
+    svc.grant(&ws.id, &target, GrantSource::Owner)
+        .await
+        .unwrap();
+    let allowed = svc
+        .exec(&ctx("op-2", "a1"), &binding, exec(CURL_CRATES))
+        .await
+        .unwrap();
+    assert!(allowed.network_denied.is_empty());
+    let whole = svc
+        .grant_preset(&ws.id, NetworkPreset::Cargo)
+        .await
+        .unwrap();
+    assert_eq!(whole.grants.len(), 3);
+    assert!(whole.skipped.is_empty());
+}
+
+/// Granting a preset settles the pending request of exactly each target it
+/// grants, as an owner approval; other hosts and other ports stay pending.
+#[tokio::test]
+async fn a_preset_settles_the_pending_requests_of_its_hosts() {
+    let world = World::new();
+    world
+        .fake
+        .script(CURL_CRATES, Program::connect("crates.io", 443))
+        .script(CURL_CRATES_PLAIN, Program::connect("crates.io", 80));
+    let (svc, _) = world.service();
+    let binding = home("a1");
+    for (op, command) in [
+        ("op-0", CURL_CRATES),
+        ("op-1", CURL_CRATES_PLAIN),
+        ("op-2", CURL),
+    ] {
+        svc.exec(&ctx(op, "a1"), &binding, exec(command))
+            .await
+            .unwrap();
+    }
+    let ws = world.workspace(&binding).await;
+    let pending = svc.pending_requests(&ws.id).await.unwrap();
+    assert_eq!(pending.len(), 3);
+    let crates = pending
+        .iter()
+        .find(|request| request.target.to_string() == "crates.io:443")
+        .unwrap()
+        .clone();
+
+    let granted = svc
+        .grant_preset(&ws.id, NetworkPreset::Cargo)
+        .await
+        .unwrap();
+
+    assert_eq!(granted.settled.len(), 1);
+    assert_eq!(granted.settled[0].id, crates.id);
+    assert_eq!(granted.settled[0].state, RequestState::Approved);
+    let left: BTreeSet<String> = svc
+        .pending_requests(&ws.id)
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| request.target.to_string())
+        .collect();
+    let expected: BTreeSet<String> = ["crates.io:80", "example.com:443"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(left, expected);
+    let decided = svc
+        .decide_request(&ws.id, &crates.id, NetworkDecision::Reject)
+        .await;
+    assert!(
+        matches!(
+            decided,
+            Err(SandboxError::Repository(RepositoryError::RequestNotFound(
+                _
+            )))
+        ),
+        "{decided:?}"
+    );
+    let allowed = svc
+        .exec(&ctx("op-3", "a1"), &binding, exec(CURL_CRATES))
+        .await
+        .unwrap();
+    assert!(allowed.network_denied.is_empty());
 }

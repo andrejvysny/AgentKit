@@ -19,8 +19,9 @@ use crate::{SqliteStore, transaction::atomic};
 use agentkit_workspaces::{
     AgentId, CloneRecord, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo,
     LeaseToken, Member, NetworkGrant, NetworkRequest, NewWorkspace, ObjectId, Operation,
-    OperationId, OperationUpdate, RelPath, RepositoryError, RequestDecided, RequestDecision,
-    RequestId, Workspace, WorkspaceId, WorkspaceKey, WorkspaceRepository, WorkspaceUpsert,
+    OperationId, OperationUpdate, OwnerGrants, RelPath, RepositoryError, RequestDecided,
+    RequestDecision, RequestId, RequestState, Workspace, WorkspaceId, WorkspaceKey,
+    WorkspaceRepository, WorkspaceUpsert,
 };
 use async_trait::async_trait;
 use rusqlite::Connection;
@@ -327,6 +328,16 @@ impl WorkspaceRepository for SqliteWorkspaceRepository {
         self.run(move |db| network::active_grants(db, &id)).await
     }
 
+    async fn insert_owner_grants(
+        &self,
+        workspace_id: &WorkspaceId,
+        grants: &[NetworkGrant],
+    ) -> Outcome<OwnerGrants> {
+        let (id, grants) = (workspace_id.clone(), grants.to_vec());
+        self.run(move |db| network::insert_owner_grants(db, &id, &grants))
+            .await
+    }
+
     async fn record_denial(&self, denial: &DenialRecord) -> Outcome<NetworkRequest> {
         let denial = denial.clone();
         self.run(move |db| network::record_denial(db, &denial))
@@ -348,7 +359,17 @@ impl WorkspaceRepository for SqliteWorkspaceRepository {
         workspace_id: &WorkspaceId,
     ) -> Outcome<Vec<NetworkRequest>> {
         let id = workspace_id.clone();
-        self.run(move |db| network::pending_requests(db, &id)).await
+        self.run(move |db| network::requests(db, &id, RequestState::Pending))
+            .await
+    }
+
+    async fn list_rejected_requests(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Outcome<Vec<NetworkRequest>> {
+        let id = workspace_id.clone();
+        self.run(move |db| network::requests(db, &id, RequestState::Rejected))
+            .await
     }
 
     async fn insert_clone(

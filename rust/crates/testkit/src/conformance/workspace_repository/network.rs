@@ -19,7 +19,13 @@ fn member(workspace: &Workspace, agent: &str, added_at: i64) -> Member {
     }
 }
 
-fn denial(id: &str, workspace: &WorkspaceId, host: &str, port: u16, seen_at: i64) -> DenialRecord {
+pub(super) fn denial(
+    id: &str,
+    workspace: &WorkspaceId,
+    host: &str,
+    port: u16,
+    seen_at: i64,
+) -> DenialRecord {
     DenialRecord {
         id: RequestId::new(id),
         workspace_id: workspace.clone(),
@@ -38,7 +44,10 @@ fn approve(grant: NetworkGrant) -> RequestDecision {
     RequestDecision::Approve { grant }
 }
 
-async fn record<T: WorkspaceRepository>(repo: &T, denial: &DenialRecord) -> NetworkRequest {
+pub(super) async fn record<T: WorkspaceRepository>(
+    repo: &T,
+    denial: &DenialRecord,
+) -> NetworkRequest {
     port(repo.record_denial(denial).await)
 }
 

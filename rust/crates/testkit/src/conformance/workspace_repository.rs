@@ -20,6 +20,7 @@ use super::case_support::port;
 mod clones;
 mod network;
 mod operations;
+mod owner_grants;
 mod recovery;
 mod states;
 
@@ -39,6 +40,9 @@ use operations::{
     insert_operation_replays_and_conflicts, insert_operation_turns_ready_into_busy,
     operations_list_newest_first_and_open_only, update_operation_checks_lease_then_row,
     update_operation_follows_phase_rules, update_operation_keeps_unset_fields,
+};
+use owner_grants::{
+    owner_grants_are_all_or_nothing, owner_grants_skip_rejections_and_settle_pending,
 };
 use recovery::{
     advance_and_unfence_moves_past_the_fence_at_once, advance_and_unfence_needs_no_open_operation,
@@ -95,6 +99,8 @@ suite!(
     denial_after_approval_opens_a_new_request,
     approve_inserts_the_grant_with_the_decision,
     decide_refuses_unknown_decided_and_mismatched,
+    owner_grants_skip_rejections_and_settle_pending,
+    owner_grants_are_all_or_nothing,
     insert_clone_writes_once_and_replays_the_same_clone,
     insert_clone_checks_lease_then_workspace,
     advance_clone_compares_and_swaps_the_export_base,

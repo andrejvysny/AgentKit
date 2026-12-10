@@ -53,7 +53,8 @@ pub use machine::{
 pub use network::{
     DEFAULT_GRANTS, Denial, DenialBatch, DenialRecord, GrantSource, HOST_MAX_BYTES, HostPort,
     HostPortError, NetworkGrant, NetworkPolicy, NetworkPreset, NetworkPresetError, NetworkRequest,
-    PRESET_PORT, PresetGrant, RequestDecided, RequestDecision, RequestState, default_grants,
+    OwnerGrants, PRESET_PORT, PresetGrant, RequestDecided, RequestDecision, RequestState,
+    default_grants,
 };
 pub use operation::{
     ArchiveBytes, ArchiveSource, ByteSource, EXIT_NO_SPACE, EXIT_STALE, EXIT_UNPACK_REFUSED,
