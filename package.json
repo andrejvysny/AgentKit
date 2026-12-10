@@ -46,6 +46,8 @@
     "test:arch": "node --test rust/scripts/check-arch.test.mjs",
     "merge:check": "node scripts/merge.mjs",
     "test:merge": "node --test scripts/merge.test.mjs",
+    "snapshot:note": "node scripts/snapshot-note.mjs",
+    "test:snapshot-note": "node --test scripts/snapshot-note.test.mjs",
     "prepare": "node scripts/install-hooks.mjs",
     "check:deny": "cd rust && cargo deny check",
     "check:machete": "cd rust && cargo machete",

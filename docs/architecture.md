@@ -339,6 +339,16 @@ from `rust/` with cargo. See
   `bun install` only in a git checkout whose top level is this package and
   only when no `core.hooksPath` or custom hook is set. `bun run test:merge`
   runs its tests. `node scripts/gates.mjs` stays the full battery.
+- `bun run snapshot:note <from>..<to>` — the consumer note for a snapshot
+  OneMind vendors (AK-G.4, `scripts/snapshot-note.mjs`). From the files
+  committed at the two ends of the range it prints markdown with the
+  public-API diff per crate (the `rust/api/<package>.txt` baselines that
+  `rust/scripts/public-api.mjs --update` writes; no nightly needed), the
+  ADRs added or amended, and the changed wire-contract files (contracts DTOs,
+  `schema_bundle.json`, `packages/contracts`). It also lists crates whose
+  source changed while their baseline did not, because a baseline diff cannot
+  tell an unchanged API from a baseline nobody refreshed. `--json` gives the
+  same data as JSON; `bun run test:snapshot-note` runs its tests.
 - `bun run check:arch` — ADR 0021 rules over `cargo metadata`
   (`rust/scripts/check-arch.mjs`, allowlist
   `rust/scripts/arch-allowlist.json`). `node rust/scripts/check-arch.mjs
