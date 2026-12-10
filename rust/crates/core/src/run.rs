@@ -19,7 +19,6 @@ use tokio_util::sync::CancellationToken;
 mod cleanup;
 #[path = "run_hooks.rs"]
 mod hooks;
-#[path = "run_parallel.rs"]
 mod parallel;
 
 #[async_trait::async_trait]
