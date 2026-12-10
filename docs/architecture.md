@@ -353,10 +353,12 @@ This file describes the tree; ADRs in [`docs/adr/`](adr) record decisions;
 the plan, work packages and milestones are in the
 [AgentKit Target Architecture](architecture/AgentKit_Target_Architecture.html)
 and the Plane project `AGENTKIT` ([`docs/roadmap.md`](roadmap.md) only points
-there). Feature specs are historical once their ADRs land and are not status
-sources: the workspace specs kept outside this repository and spec 10
-(unified agent, `agent-codebase-analysis/specs/10-unified-agent-spec.html`),
-replaced by ADRs 0015–0019, 0031, 0033 and 0044.
+there). Feature specs are not status sources; a spec is historical once the
+ADRs for it land (target architecture AK-PR8, AK-D8). No such spec is tracked
+in this repository. ADRs cite spec 10 (unified agent,
+`agent-codebase-analysis/specs/10-unified-agent-spec.html`), which
+[ADR 0044](adr/0044-shell-command-analysis.md) revises (U5), and spec 06,
+whose indirect mode [ADR 0031](adr/0031-deferred-tools.md) adopts.
 
 ## Further reading
 
