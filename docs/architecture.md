@@ -37,7 +37,7 @@ rules (R1–R13) over `cargo metadata`; violations live in
 | 1 | `agentkit-kernel` | SHA-256 hex, canonical JSON, and the single `Runtime` clock/identity port shared by every layer |
 | 1 | `agentkit-contracts` | Wire DTOs, JSON Schema bundle with offline validation, REST route table, identity hashing |
 | 1 | `agentkit-sandbox-proto` | Track B sandbox wire protocol: frame codec, guest and launcher messages ([ADR 0039](adr/0039-sandbox-track-b-server-backend.md)); no async runtime |
-| 2 | `agentkit-core` | Model/tool loop and its ports: provider streams, bounded tool execution, budgets, the advisor `Consultant` port and its harness triggers ([ADR 0042](adr/0042-advisor-consult.md)) |
+| 2 | `agentkit-core` | Model/tool loop and its ports: provider streams, bounded tool execution, budgets, the advisor `Consultant` port and its harness triggers ([ADR 0042](adr/0042-advisor-consult.md)), the `ToolContributor` contract and the tool classification table ([ADR 0050](adr/0050-tool-contributor.md)) |
 | 2 | `agentkit-governance` | Ports only: tool guards, approvals, execution authority, receipts, proposals |
 | 2 | `agentkit-native` | Versioned execution contracts, capability policy and injected ports for vendor agent runtimes ([ADR 0025](adr/0025-claude-code-native-backend-contracts.md)); also declares the native-lane ports `AttemptBrokerHandle`, `NativeRunRepository` (ADR 0024 addendum) and `NativeAdmissionRepository` (AGENTKIT-197) |
 | 3 | `agentkit-engine` | Generic durable task execution: `AgentHost`, worker, retry, subscription, the `TaskRepository` port and the task/lease/attempt model |
