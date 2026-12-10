@@ -30,7 +30,9 @@
 //! A create is refused (`runtime_failed`, nothing created or recorded)
 //! while the launcher holds `max_containers` containers in any state, and
 //! when the state directory or the socket host directory (or one above
-//! either) no longer passes the startup checks.
+//! either) no longer passes the startup checks, or when the runtime cannot
+//! be identified as Docker or Podman (the seccomp profile's delivery
+//! depends on it).
 
 use agentkit_sandbox_proto::launcher::Tier;
 
@@ -114,6 +116,7 @@ impl Service {
         let slot = self.creating.lock().await;
         self.refuse_at_capacity().await?;
         self.check_state_dir()?;
+        let seccomp = self.seccomp_delivery().await?;
         // Nothing of the workspace exists (see `decide`), so nothing mounts
         // the directory of the generation created last.
         let previous = fence.created_through;
@@ -141,6 +144,7 @@ impl Service {
             image,
             socket_dir: &socket_dir,
             channel_token: &channel_token,
+            seccomp: &seccomp,
         };
         let body = container_body(&self.config, machine);
         let name = self.names.container(ws, generation);

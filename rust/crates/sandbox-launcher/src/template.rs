@@ -7,13 +7,16 @@
 //! (Podman maps 0 to 1); `MemorySwap` equal to `Memory`; `Init` false;
 //! explicit `noexec` tmpfs for `/tmp` and `/var/tmp`; volumes with the
 //! default copy-up, never `NoCopy`; no restart policy and no auto-remove,
-//! so `stop` can prove absence itself.
+//! so `stop` can prove absence itself. The seccomp profile is pinned
+//! ([`crate::seccomp`]) rather than left to the runtime's default, and the
+//! OCI runtime is sent only when configured.
 
 use agentkit_sandbox_proto::launcher::Tier;
 use serde_json::{Value, json};
 
 use crate::config::{Config, ImageRef};
 use crate::naming::{Names, WorkspaceId, container_labels};
+use crate::seccomp;
 use crate::token::TOKEN_ENV;
 
 /// The supervisor, PID 1 of every sandbox container.
@@ -37,6 +40,8 @@ pub(crate) struct Machine<'a> {
     pub socket_dir: &'a str,
     /// The container's channel token, placed in its environment.
     pub channel_token: &'a str,
+    /// How the pinned seccomp profile reaches the runtime.
+    pub seccomp: &'a seccomp::Delivery,
 }
 
 /// The create body for `machine`.
@@ -66,10 +71,10 @@ fn environment(machine: Machine<'_>) -> Vec<String> {
 fn host_config(config: &Config, machine: Machine<'_>) -> Value {
     let tier = machine.tier;
     let names = Names::new(&config.name_prefix);
-    json!({
+    let mut host = json!({
         "NetworkMode": "none",
         "CapDrop": ["ALL"],
-        "SecurityOpt": ["no-new-privileges"],
+        "SecurityOpt": ["no-new-privileges", seccomp::security_opt(machine.seccomp)],
         "Privileged": false,
         "ReadonlyRootfs": true,
         "Tmpfs": {
@@ -101,7 +106,11 @@ fn host_config(config: &Config, machine: Machine<'_>) -> Value {
                 "ReadOnly": true,
             },
         ],
-    })
+    });
+    if let (Some(runtime), Some(fields)) = (config.oci_runtime, host.as_object_mut()) {
+        fields.insert("Runtime".into(), runtime.name().into());
+    }
+    host
 }
 
 fn tmpfs_options(size_bytes: u64) -> String {

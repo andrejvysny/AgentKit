@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::runtime::{
-    ContainerSummary, CreatedContainer, Removal, RuntimeApi, RuntimeError, VolumeInfo,
+    ContainerSummary, CreatedContainer, Engine, Removal, RuntimeApi, RuntimeError, VolumeInfo,
 };
 
 #[derive(Debug, Clone)]
@@ -37,6 +37,10 @@ pub(crate) struct FakeState {
     pub down: bool,
     /// `list_containers` ignores its label filter.
     pub ignore_filter: bool,
+    /// `engine` answers Podman (default: Docker).
+    pub podman: bool,
+    /// `engine` fails as a malformed answer.
+    pub unknown_engine: bool,
 }
 
 #[derive(Debug, Default)]
@@ -100,6 +104,15 @@ fn labels_of(body: &Value) -> BTreeMap<String, String> {
 
 #[async_trait]
 impl RuntimeApi for FakeRuntime {
+    async fn engine(&self) -> Result<Engine, RuntimeError> {
+        let s = self.enter("engine".into())?;
+        match (s.unknown_engine, s.podman) {
+            (true, _) => Err(RuntimeError::Malformed("unknown engine".into())),
+            (false, true) => Ok(Engine::Podman),
+            (false, false) => Ok(Engine::Docker),
+        }
+    }
+
     async fn list_containers(&self, filter: &str) -> Result<Vec<ContainerSummary>, RuntimeError> {
         let s = self.enter(format!("list {filter}"))?;
         let (key, value) = filter.split_once('=').unwrap_or((filter, ""));

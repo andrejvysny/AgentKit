@@ -144,7 +144,7 @@ impl StateStore {
         let bytes = serde_json::to_vec_pretty(&file)
             .map_err(|error| StateError::Invalid(error.to_string()))?;
         let dir = self.dir.clone();
-        tokio::task::spawn_blocking(move || write_atomic(&dir, &bytes))
+        tokio::task::spawn_blocking(move || write_atomic(&dir, TEMP_NAME, FILE_NAME, &bytes))
             .await
             .map_err(|error| StateError::Io(io::Error::other(error.to_string())))??;
         *fences = file.workspaces;
@@ -191,20 +191,20 @@ fn read_file(file: std::fs::File) -> Result<BTreeMap<String, Fence>, StateError>
     Ok(state.workspaces)
 }
 
-/// Write `bytes` as the state file: a fresh temp file (a leftover from a
-/// crash is unlinked first, never followed), `fsync`, rename over the
-/// state file, `fsync` of the directory.
-fn write_atomic(dir: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Write `bytes` as the file `name` in `dir` (mode 0600): a fresh temp
+/// file `temp` (a leftover from a crash is unlinked first, never followed),
+/// `fsync`, rename over `name`, `fsync` of the directory.
+pub(crate) fn write_atomic(dir: &Path, temp: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
     let anchor = agentkit_sys::open_dir_nofollow(dir)?;
-    match agentkit_sys::unlink_at(&anchor, TEMP_NAME) {
+    match agentkit_sys::unlink_at(&anchor, temp) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    let mut file = agentkit_sys::create_new_rw_file_at(&anchor, TEMP_NAME, 0o600)?;
+    let mut file = agentkit_sys::create_new_rw_file_at(&anchor, temp, 0o600)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    agentkit_sys::rename_at(&anchor, TEMP_NAME, FILE_NAME)?;
+    agentkit_sys::rename_at(&anchor, temp, name)?;
     agentkit_sys::sync_dir(&anchor)
 }
 

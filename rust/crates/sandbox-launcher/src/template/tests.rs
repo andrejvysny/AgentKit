@@ -3,14 +3,24 @@ use std::path::Path;
 use serde_json::json;
 
 use super::*;
+use crate::config::OciRuntime;
 use crate::fake::{DIGEST, test_config};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
 fn body() -> Value {
+    body_with(None)
+}
+
+fn body_with(oci_runtime: Option<OciRuntime>) -> Value {
+    body_for(oci_runtime, &seccomp::Delivery::Inline)
+}
+
+fn body_for(oci_runtime: Option<OciRuntime>, delivery: &seccomp::Delivery) -> Value {
     let config = test_config(&std::fs::canonicalize(std::env::temp_dir()).unwrap());
     let config = Config {
         socket_host_dir: Path::new("/run/aks").into(),
+        oci_runtime,
         ..config
     };
     let ws = WorkspaceId::parse("ws-1").unwrap();
@@ -26,6 +36,7 @@ fn body() -> Value {
         image: config.image(DIGEST).expect("the configured image"),
         socket_dir: "/run/aks/m0123456789abcdef0123456",
         channel_token: TOKEN,
+        seccomp: delivery,
     };
     container_body(&config, machine)
 }
@@ -55,7 +66,10 @@ fn create_body_snapshot() {
         "HostConfig": {
             "NetworkMode": "none",
             "CapDrop": ["ALL"],
-            "SecurityOpt": ["no-new-privileges"],
+            "SecurityOpt": [
+                "no-new-privileges",
+                format!("seccomp={}", crate::seccomp::PROFILE),
+            ],
             "Privileged": false,
             "ReadonlyRootfs": true,
             "Tmpfs": {
@@ -94,6 +108,21 @@ fn create_body_keeps_the_security_properties() {
     assert_eq!(host["CapDrop"], json!(["ALL"]));
     assert_eq!(host["ReadonlyRootfs"], true);
     assert_eq!(host["Privileged"], false);
+    let options: Vec<&str> = host["SecurityOpt"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|option| option.as_str().unwrap())
+        .collect();
+    assert!(options.contains(&"no-new-privileges"));
+    let seccomp: Vec<&str> = options
+        .iter()
+        .filter_map(|option| option.strip_prefix("seccomp="))
+        .collect();
+    assert_eq!(seccomp.len(), 1, "exactly one seccomp option");
+    let profile: Value = serde_json::from_str(seccomp[0]).unwrap();
+    assert_eq!(profile["defaultAction"], "SCMP_ACT_ERRNO");
+    assert!(!seccomp[0].contains("unconfined"));
     assert_eq!(host["Init"], false);
     assert_eq!(host["AutoRemove"], false);
     assert!(host["PidsLimit"].as_u64().unwrap() > 0);
@@ -121,4 +150,48 @@ fn create_body_keeps_the_security_properties() {
     ] {
         assert!(!text.contains(absent), "{absent} in {text}");
     }
+}
+
+/// An unset OCI runtime sends no `Runtime`, so the container runtime's own
+/// default applies as before.
+#[test]
+fn unset_oci_runtime_omits_the_field() {
+    let body = body();
+    assert!(body["HostConfig"].get("Runtime").is_none());
+}
+
+#[test]
+fn configured_oci_runtime_is_sent_by_name() {
+    for (runtime, name) in [
+        (OciRuntime::Runc, "runc"),
+        (OciRuntime::Crun, "crun"),
+        (OciRuntime::Runsc, "runsc"),
+    ] {
+        let body = body_with(Some(runtime));
+        assert_eq!(body["HostConfig"]["Runtime"], name);
+        // Everything else is the default template.
+        let mut without = body.clone();
+        without["HostConfig"]
+            .as_object_mut()
+            .unwrap()
+            .remove("Runtime");
+        assert_eq!(without, self::body());
+    }
+}
+
+/// Podman gets the profile as a file path: the same body with only the
+/// seccomp option changed, and no inline JSON anywhere.
+#[test]
+fn podman_delivery_sends_the_profile_path() {
+    let path = "/var/lib/aks-launcher/seccomp-profile.json";
+    let body = body_for(None, &seccomp::Delivery::File(path.into()));
+    let options = &body["HostConfig"]["SecurityOpt"];
+    assert_eq!(
+        options,
+        &json!(["no-new-privileges", format!("seccomp={path}")])
+    );
+    assert!(!body.to_string().contains("SCMP_ACT_ERRNO"));
+    let mut inline = body.clone();
+    inline["HostConfig"]["SecurityOpt"] = self::body()["HostConfig"]["SecurityOpt"].clone();
+    assert_eq!(inline, self::body());
 }

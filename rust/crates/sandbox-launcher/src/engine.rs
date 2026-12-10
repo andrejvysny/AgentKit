@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::error::bounded;
 use crate::runtime::{
-    ContainerSummary, CreatedContainer, Removal, RuntimeApi, RuntimeError, VolumeInfo,
+    ContainerSummary, CreatedContainer, Engine, Removal, RuntimeApi, RuntimeError, VolumeInfo,
 };
 use crate::transport::{Response, Transport, encode_query};
 
@@ -55,6 +55,33 @@ impl EngineApi {
     ) -> Result<Response, RuntimeError> {
         let body = body.map(|value| value.to_string().into_bytes());
         self.transport.call(method, path, body, timeout).await
+    }
+}
+
+#[derive(Deserialize)]
+struct VersionJson {
+    #[serde(rename = "Components", default)]
+    components: Option<Vec<ComponentJson>>,
+}
+
+#[derive(Deserialize)]
+struct ComponentJson {
+    #[serde(rename = "Name", default)]
+    name: String,
+}
+
+/// The runtime a `/version` answer names: Podman's compatible service lists
+/// a component `Podman Engine`, Docker one named `Engine`. Both, or
+/// neither, is refused.
+fn engine_of(version: VersionJson) -> Result<Engine, RuntimeError> {
+    let components = version.components.unwrap_or_default();
+    let has = |name: &str| components.iter().any(|c| c.name == name);
+    match (has("Podman Engine"), has("Engine")) {
+        (true, false) => Ok(Engine::Podman),
+        (false, true) => Ok(Engine::Docker),
+        _ => Err(RuntimeError::Malformed(
+            "the version answer names neither Docker nor Podman".into(),
+        )),
     }
 }
 
@@ -120,6 +147,13 @@ struct UsageDataJson {
 
 #[async_trait]
 impl RuntimeApi for EngineApi {
+    async fn engine(&self) -> Result<Engine, RuntimeError> {
+        let path = format!("{API}/version");
+        let response = self.call(Method::GET, &path, None, CALL_TIMEOUT).await?;
+        expect(&response, &[200])?;
+        engine_of(parse(&response)?)
+    }
+
     async fn list_containers(&self, filter: &str) -> Result<Vec<ContainerSummary>, RuntimeError> {
         let filters = json!({ "label": [filter] }).to_string();
         let path = format!(

@@ -615,3 +615,90 @@ async fn a_retained_image_still_starts_containers() {
         .await;
     assert_eq!(code(&refused), LauncherErrorCode::ImageMismatch);
 }
+
+/// Seccomp delivery follows the runtime: inline JSON for Docker, a file
+/// in the state directory holding exactly the profile for Podman. The
+/// runtime is asked once.
+#[tokio::test]
+async fn seccomp_profile_reaches_docker_inline_and_podman_as_a_file() {
+    let body_of = |h: &Harness, id: &str| {
+        h.fake.with(|s| {
+            s.containers
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.body.clone())
+                .unwrap()
+        })
+    };
+    let seccomp_option = |body: &serde_json::Value| {
+        body["HostConfig"]["SecurityOpt"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|o| o.as_str()?.strip_prefix("seccomp=").map(str::to_string))
+            .collect::<Vec<_>>()
+    };
+
+    let docker = Harness::new();
+    let first = ensured(docker.ensure("ws-1", 1).await);
+    let second = ensured(docker.ensure("ws-2", 1).await);
+    for id in [first, second] {
+        assert_eq!(
+            seccomp_option(&body_of(&docker, &id)),
+            [crate::seccomp::PROFILE]
+        );
+    }
+    assert_eq!(docker.fake.count("engine"), 1);
+    assert!(
+        !docker
+            .root
+            .join("state")
+            .join(crate::seccomp::FILE_NAME)
+            .exists()
+    );
+
+    let podman = Harness::new();
+    podman.fake.with(|s| s.podman = true);
+    let id = ensured(podman.ensure("ws-1", 1).await);
+    let path = podman.root.join("state").join(crate::seccomp::FILE_NAME);
+    assert_eq!(
+        seccomp_option(&body_of(&podman, &id)),
+        [path.to_str().unwrap()]
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        crate::seccomp::PROFILE
+    );
+    // Changed between creates: written again before the next one.
+    std::fs::write(&path, "{}").unwrap();
+    ensured(podman.ensure("ws-2", 1).await);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        crate::seccomp::PROFILE
+    );
+    assert_eq!(podman.fake.count("engine"), 1);
+}
+
+/// A runtime that is neither Docker nor Podman, or that cannot say,
+/// refuses the create before anything is recorded or created; a later
+/// answer is not blocked by the failed one.
+#[tokio::test]
+async fn unknown_runtime_refuses_the_create() {
+    let h = Harness::new();
+    h.fake.with(|s| s.unknown_engine = true);
+    let reply = h.ensure("ws-1", 1).await;
+    assert_eq!(code(&reply), LauncherErrorCode::RuntimeFailed);
+    assert_eq!(h.fake.count("create "), 0);
+    assert_eq!(h.fake.count("inspect_volume"), 0, "{:?}", h.fake.calls());
+    assert!(h.fake.with(|s| s.volumes.is_empty()));
+    assert_eq!(
+        h.launcher()
+            .state
+            .get(&WorkspaceId::parse("ws-1").unwrap())
+            .await,
+        crate::state::Fence::default()
+    );
+    h.fake.with(|s| s.unknown_engine = false);
+    ensured(h.ensure("ws-1", 1).await);
+    assert_eq!(h.fake.count("engine"), 2);
+}

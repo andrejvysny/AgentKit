@@ -25,7 +25,8 @@ use crate::naming::{
     LABEL_GENERATION, LABEL_IMAGE, LABEL_WORKSPACE, Names, WorkspaceId, managed_filter,
     parse_generation_label, workspace_filter,
 };
-use crate::runtime::{ContainerSummary, RuntimeApi, RuntimeError};
+use crate::runtime::{ContainerSummary, Engine, RuntimeApi, RuntimeError};
+use crate::seccomp::{self, Delivery};
 use crate::state::StateStore;
 use crate::trust::TrustRoot;
 use crate::usage::UsageCache;
@@ -44,6 +45,9 @@ pub(crate) struct Service {
     /// Held from the capacity count to the create, so two workspaces never
     /// both take the last of `max_containers`.
     creating: tokio::sync::Mutex<()>,
+    /// The runtime on the socket, read before the first create. Only a
+    /// successful answer is kept.
+    engine: tokio::sync::OnceCell<Engine>,
 }
 
 /// One container of a workspace, as the launcher reads it.
@@ -99,6 +103,7 @@ impl Service {
             names,
             trust,
             creating: tokio::sync::Mutex::new(()),
+            engine: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -112,6 +117,29 @@ impl Service {
             .open_checked(&self.config.state_dir, own_uid)
             .map(drop)
             .map_err(|error| ServiceError::Local(format!("state directory refused: {error}")))
+    }
+
+    /// How the pinned seccomp profile reaches this runtime: inline for
+    /// Docker; for Podman a file in the state directory, written again
+    /// before every create. Call after [`Service::check_state_dir`]. An
+    /// unknown or unreachable runtime refuses the create.
+    async fn seccomp_delivery(&self) -> Result<Delivery, ServiceError> {
+        let engine = *self
+            .engine
+            .get_or_try_init(|| self.runtime.engine())
+            .await?;
+        match engine {
+            Engine::Docker => Ok(Delivery::Inline),
+            Engine::Podman => {
+                let dir = self.config.state_dir.clone();
+                tokio::task::spawn_blocking(move || seccomp::write_profile(&dir))
+                    .await
+                    .map_err(|error| ServiceError::Local(error.to_string()))?
+                    .map_err(|error| {
+                        ServiceError::Local(format!("cannot write the seccomp profile: {error}"))
+                    })
+            }
+        }
     }
 
     /// Answer one request. Never panics on request content; every failure

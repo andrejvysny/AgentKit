@@ -281,3 +281,44 @@ async fn container_env_reads_the_inspected_config() {
         "{gone}"
     );
 }
+
+/// `/version` tells Docker from Podman by its components; anything else
+/// is refused, never guessed.
+#[tokio::test]
+async fn version_identifies_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let (api, socket) = api(&dir);
+    let docker = r#"{"Version":"29.0.0","Components":[{"Name":"Engine","Version":"29.0.0"},
+                    {"Name":"containerd","Version":"2.1"},{"Name":"runc","Version":"1.3"}]}"#;
+    let podman = r#"{"Version":"5.4.0","Components":[{"Name":"Podman Engine","Version":"5.4.0"},
+                    {"Name":"Conmon","Version":"2.1"},{"Name":"OCI Runtime (crun)","Version":"1.20"}]}"#;
+    let both = r#"{"Components":[{"Name":"Podman Engine"},{"Name":"Engine"}]}"#;
+    let mut requests = server(
+        &socket,
+        vec![
+            reply("200 OK", docker),
+            reply("200 OK", podman),
+            reply("200 OK", r#"{"Version":"1.0"}"#),
+            reply("200 OK", both),
+            reply("200 OK", "not json"),
+            reply("500 Internal Server Error", r#"{"message":"down"}"#),
+        ],
+    );
+    assert_eq!(api.engine().await.unwrap(), Engine::Docker);
+    let request = requests.recv().await.unwrap();
+    assert!(
+        request.starts_with("GET /v1.41/version HTTP/1.1\r\n"),
+        "{request}"
+    );
+    assert_eq!(api.engine().await.unwrap(), Engine::Podman);
+    for _ in 0..3 {
+        assert!(matches!(
+            api.engine().await,
+            Err(RuntimeError::Malformed(_))
+        ));
+    }
+    assert!(matches!(
+        api.engine().await,
+        Err(RuntimeError::Status { status: 500, .. })
+    ));
+}

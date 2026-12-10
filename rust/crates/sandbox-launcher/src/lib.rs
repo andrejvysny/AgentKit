@@ -25,6 +25,10 @@
 //! - Channel token: each created container gets a fresh random token in
 //!   its environment, answered in `ensured`; the guest repeats it in
 //!   `hello`. Never logged.
+//! - Syscalls: every container gets the pinned seccomp profile (the moby
+//!   default less namespace, BPF, perf, io_uring, userfaultfd and keyring
+//!   calls), never the runtime's own default. An optional `oci_runtime`
+//!   (`runc`, `crun` or `runsc`) picks the OCI runtime by name.
 //! - Startup changes nothing in the runtime; it counts the launcher's
 //!   containers by label.
 //!
@@ -42,6 +46,7 @@ mod listen;
 mod locks;
 mod naming;
 mod runtime;
+mod seccomp;
 mod server;
 mod service;
 mod state;
@@ -56,7 +61,7 @@ mod fake;
 
 use std::sync::Arc;
 
-pub use config::Config;
+pub use config::{Config, OciRuntime};
 pub use error::{ConfigError, StartupError};
 
 use crate::dirs::SocketDirs;

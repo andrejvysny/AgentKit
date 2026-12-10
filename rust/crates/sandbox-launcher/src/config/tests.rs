@@ -49,6 +49,7 @@ fn minimal_config_takes_the_defaults() {
     assert_eq!(config.stop_grace_max_ms, 30_000);
     assert_eq!(config.max_connections, 32);
     assert_eq!(config.max_containers, 8);
+    assert_eq!(config.oci_runtime, None);
     let default = Tier {
         cpus_milli: 2000,
         memory_bytes: 2 << 30,
@@ -140,5 +141,35 @@ fn other_bounds_and_unknown_fields_are_refused() {
     ];
     for case in &cases {
         assert!(load(case).is_err(), "{case}");
+    }
+}
+
+#[test]
+fn oci_runtime_takes_only_the_known_names() {
+    for (name, runtime) in [
+        ("runc", OciRuntime::Runc),
+        ("crun", OciRuntime::Crun),
+        ("runsc", OciRuntime::Runsc),
+    ] {
+        let config = load(&with("oci_runtime", json!(name))).unwrap();
+        assert_eq!(config.oci_runtime, Some(runtime));
+        assert_eq!(runtime.name(), name);
+    }
+    assert_eq!(
+        load(&with("oci_runtime", Value::Null)).unwrap().oci_runtime,
+        None
+    );
+    for value in [
+        json!(""),
+        json!("RUNSC"),
+        json!("kata"),
+        json!("io.containerd.runsc.v1"),
+        json!("/usr/bin/runsc"),
+        json!("runc --root=/tmp"),
+        json!(1),
+        json!(["runsc"]),
+    ] {
+        let problem = refused(&with("oci_runtime", value.clone()));
+        assert!(problem.contains("not valid"), "{value}: {problem}");
     }
 }

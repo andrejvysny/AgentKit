@@ -42,6 +42,34 @@ pub struct RetainedImage {
     pub image_digest: String,
 }
 
+/// The OCI runtime containers are created with, by the name the container
+/// runtime registers it under (`HostConfig.Runtime`). A closed set: the
+/// configuration cannot name any other runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OciRuntime {
+    /// `runc`, Docker's built-in default.
+    Runc,
+    /// `crun`, Podman's usual default.
+    Crun,
+    /// `runsc`, gVisor's user-space kernel. It must be registered with the
+    /// container runtime under that name. gVisor's own boundary applies;
+    /// whether runsc also enforces the pinned seccomp profile depends on
+    /// its configuration (not verified with a real runsc).
+    Runsc,
+}
+
+impl OciRuntime {
+    /// The name sent as `HostConfig.Runtime`.
+    pub fn name(self) -> &'static str {
+        match self {
+            OciRuntime::Runc => "runc",
+            OciRuntime::Crun => "crun",
+            OciRuntime::Runsc => "runsc",
+        }
+    }
+}
+
 /// The image one container is created from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ImageRef<'a> {
@@ -125,6 +153,12 @@ pub struct Config {
     /// refused (`runtime_failed`: retry later, nothing was created).
     #[serde(default = "default_max_containers")]
     pub max_containers: usize,
+    /// OCI runtime of new containers: `"runc"`, `"crun"` or `"runsc"`
+    /// (gVisor). Unset (default): no `HostConfig.Runtime` is sent and the
+    /// container runtime uses its own default. Existing containers keep the
+    /// runtime they were created with.
+    #[serde(default)]
+    pub oci_runtime: Option<OciRuntime>,
 }
 
 fn default_listen_mode() -> u32 {
