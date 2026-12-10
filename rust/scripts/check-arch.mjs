@@ -66,6 +66,13 @@ function parseArgs(argv) {
   return options;
 }
 
+// Deployables (ADR 0053, AK-X.2) are the Track B processes that run with
+// their own privileges and release cadence. They sit outside the numbered
+// layers: R14 lets a deployable depend only on layer-1 crates and
+// `agentkit-sys`, and no library crate (layers 1-6 or testkit) may depend on
+// a deployable. Dev-only edges are exempt, as for every graph rule, so tests
+// may still run a deployable in-process.
+const DEPLOYABLE = "deployable";
 const LAYERS = {
   "agentkit-kernel": 1,
   "agentkit-contracts": 1,
@@ -94,9 +101,9 @@ const LAYERS = {
   "agentkit-sys": 4,
   "agentkit-native-broker": 4,
   "agentkit-claude": 4,
-  "agentkit-sandboxd": 4,
-  "agentkit-egress": 4,
-  "agentkit-sandbox-launcher": 4,
+  "agentkit-sandboxd": DEPLOYABLE,
+  "agentkit-egress": DEPLOYABLE,
+  "agentkit-sandbox-launcher": DEPLOYABLE,
   "agentkit-sandbox-container": 4,
   "agentkit-sandbox-microvm": 4,
   "agentkit-runtime": 5,
@@ -107,6 +114,7 @@ const LAYERS = {
   "agentkit-eval": 6,
 };
 const TESTKIT = "agentkit-testkit";
+const SYS = "agentkit-sys";
 const BANNED_INNER = new Set([
   "axum",
   "napi",
@@ -193,16 +201,39 @@ function isExample(pkg) {
   return path.includes("/examples/");
 }
 
+// R14: the deployable boundary. Returns the finding for one non-dev edge,
+// or undefined.
+function deployableViolation(from, to) {
+  const fromLayer = from === TESTKIT ? "testkit" : LAYERS[from];
+  const toLayer = to === TESTKIT ? "testkit" : LAYERS[to];
+  if (fromLayer === undefined || toLayer === undefined) return undefined;
+  if (fromLayer === DEPLOYABLE) {
+    if (toLayer === 1 || to === SYS) return undefined;
+    return `R14 ${from} -> ${to}`;
+  }
+  if (toLayer === DEPLOYABLE) return `R14 ${from} -> ${to}`;
+  return undefined;
+}
+
 function graphViolations(metadata, crates) {
   const violations = new Set();
   const byId = new Map(metadata.packages.map((pkg) => [pkg.id, pkg]));
   const nodes = new Map(metadata.resolve.nodes.map((node) => [node.id, node]));
-  for (const crate of crates) {
+  // testkit is not layered, but as a library it may not reach a deployable.
+  const testkit = metadata.packages.find(
+    (pkg) =>
+      pkg.name === TESTKIT && metadata.workspace_members.includes(pkg.id),
+  );
+  for (const crate of testkit ? [...crates, testkit] : crates) {
     const from = crate.name;
     const layer = LAYERS[from];
     for (const dep of nodes.get(crate.id).deps) {
       if (!dep.dep_kinds.some((kind) => kind.kind !== "dev")) continue;
       const to = byId.get(dep.pkg).name;
+      const deployable = deployableViolation(from, to);
+      if (deployable) violations.add(deployable);
+      if (from === TESTKIT) continue;
+      if (layer === DEPLOYABLE || LAYERS[to] === DEPLOYABLE) continue;
       if (to === TESTKIT) violations.add(`R3 ${from} -> ${to}`);
       if (layer <= 3 && BANNED_INNER.has(to))
         violations.add(`R1 ${from} -> ${to}`);
@@ -472,6 +503,7 @@ const RULES = [
   "R8",
   "R11",
   "R12",
+  "R14",
 ];
 
 function ruleOf(id) {

@@ -27,11 +27,15 @@ disagrees with the script, the script wins.
 | 1 foundation | `kernel`, `contracts`, `sandbox-proto` |
 | 2 execution-owner ports | `core` (model/tool loop), `native` (vendor runtime ports) |
 | 3 contexts | `engine`, `governance`, `sessions`, `chat`, `agents`, `memory`, `native-exec`, `workspaces` |
-| 4 driven adapters | `store`, `providers`, `toolpacks-coding`, `toolpacks-web`, `lsp`, `mcp`, `connections`, `embed-local`, `sys`, `native-broker`, `claude`, `toolpacks-sandbox`, `sandboxd`, `egress`, `sandbox-launcher`, `sandbox-container`, `sandbox-microvm` |
+| 4 driven adapters | `store`, `providers`, `toolpacks-coding`, `toolpacks-web`, `lsp`, `mcp`, `connections`, `embed-local`, `sys`, `native-broker`, `claude`, `toolpacks-sandbox`, `sandbox-container`, `sandbox-microvm` |
 | 5 composition | `runtime` |
 | 6 driving adapters | `napi`, `http`, `client`, `eval`, and the facade `agentkit-rust` (in `crates/agentkit`) |
+| deployable (no layer) | `sandboxd`, `egress`, `sandbox-launcher` (Track B processes, ADR 0053) |
 
 `testkit` is a dev-dependency only.
+
+A deployable depends only on layer-1 crates and `sys`, and no library crate
+(layers 1–6, `testkit`) depends on a deployable outside dev-dependencies (R14).
 
 Rules from ADR 0021, 0024, 0026 and 0027. `bun run check:arch` enforces the
 dependency, `#[path]`, static and file-size rules. The rest are review rules.

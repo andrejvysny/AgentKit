@@ -177,3 +177,64 @@ test("without --changed the allowlist mode still reports the unlisted finding", 
 function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+// R14 (AK-X.2, ADR 0053): deployables depend only on layer 1 and
+// agentkit-sys, and no library crate (layers 1-6, testkit) depends on a
+// deployable. Dev-only edges are exempt.
+test("the deployable rule checks both directions of the boundary", () => {
+  const root = mkdtempSync(join(tmpdir(), "check-arch-deployable-"));
+  try {
+    const crates = {
+      "agentkit-kernel": ["kernel", ""],
+      "agentkit-sys": ["sys", ""],
+      "agentkit-core": [
+        "core",
+        'agentkit-kernel = { path = "../kernel" }\nagentkit-sandboxd = { path = "../sandboxd" }\n\n[dev-dependencies]\nagentkit-sandbox-launcher = { path = "../sandbox-launcher" }\n',
+      ],
+      "agentkit-sandboxd": [
+        "sandboxd",
+        'agentkit-kernel = { path = "../kernel" }\nagentkit-sys = { path = "../sys" }\n',
+      ],
+      "agentkit-sandbox-launcher": [
+        "sandbox-launcher",
+        'agentkit-kernel = { path = "../kernel" }\n',
+      ],
+      "agentkit-egress": ["egress", 'agentkit-core = { path = "../core" }\n'],
+      "agentkit-testkit": [
+        "testkit",
+        'agentkit-sandbox-launcher = { path = "../sandbox-launcher" }\n',
+      ],
+    };
+    const dirs = Object.values(crates).map(([dir]) => `"crates/${dir}"`);
+    write(
+      root,
+      "Cargo.toml",
+      `[workspace]\nresolver = "2"\nmembers = [${dirs.join(", ")}]\n`,
+    );
+    for (const [name, [dir, deps]] of Object.entries(crates)) {
+      write(root, `crates/${dir}/Cargo.toml`, crateManifest(name, deps));
+      write(root, `crates/${dir}/src/lib.rs`, "pub fn f() {}\n");
+    }
+    write(
+      root,
+      "scripts/arch-allowlist.json",
+      `${JSON.stringify({ comment: "fixture", violations: [] })}\n`,
+    );
+    run("cargo", ["generate-lockfile", "--offline"], root);
+    const result = spawnSync(
+      process.execPath,
+      [checker, "--root", root, "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(report.new, [
+      "R14 agentkit-core -> agentkit-sandboxd",
+      "R14 agentkit-egress -> agentkit-core",
+      "R14 agentkit-testkit -> agentkit-sandbox-launcher",
+    ]);
+    assert.deepEqual(report.candidate.rules, { R14: 3 });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

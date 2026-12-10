@@ -28,9 +28,18 @@ release-readiness claim.
 
 Six layers; dependencies point inward only. The layer numbers below are the
 `LAYERS` table in `rust/scripts/check-arch.mjs`, which enforces the ADR 0021
-rules (R1–R13) over `cargo metadata`; violations live in
+rules (R1–R13) and R14 over `cargo metadata`; violations live in
 `rust/scripts/arch-allowlist.json` and may only shrink
-(`bun run check:arch`).
+(`bun run check:arch`). `D` in the table marks the deployable group.
+
+The Track B processes `agentkit-sandboxd`, `agentkit-egress` and
+`agentkit-sandbox-launcher` form a `deployable` group outside the numbered
+layers ([ADR 0053](adr/0053-deployable-group-for-track-b-binaries.md),
+proposed). R14: a deployable depends only on layer-1 crates and
+`agentkit-sys`, and no library crate (layers 1–6, `agentkit-testkit`)
+depends on a deployable outside dev-dependencies. Today one edge breaks it
+and is not allowlisted: `agentkit-sandbox-container` runs the egress proxy
+in-process and depends on `agentkit-egress` (owner decision in ADR 0053).
 
 | L | Crate | Responsibility |
 |---|---|---|
@@ -51,9 +60,9 @@ rules (R1–R13) over `cargo metadata`; violations live in
 | 4 | `agentkit-providers` | Concrete LLM provider adapters and provider HTTP plumbing |
 | 4 | `agentkit-toolpacks-coding` | Confined coding tools: filesystem read/search/edit, read-only git, sandboxed commands |
 | 4 | `agentkit-toolpacks-sandbox` | Sandbox tool pack over `agentkit-workspaces`: the six `sandbox` tools, their guide and `SandboxPermissionGuard`, with the host ports `SandboxBindingResolver` and `SandboxExportSink` ([ADR 0038](adr/0038-agent-sandbox-workspaces.md)) |
-| 4 | `agentkit-sandboxd` | Guest supervisor binary (PID 1 of a sandbox container): commands, file operations, process sweep, egress shim ([ADR 0039](adr/0039-sandbox-track-b-server-backend.md)) |
-| 4 | `agentkit-egress` | Host-side CONNECT proxy, one unix socket per sandbox machine, grants by host and port, public-address rules from `agentkit-kernel` (ADR 0039) |
-| 4 | `agentkit-sandbox-launcher` | Fixed-template container launcher service; the only holder of the Docker or Podman socket (ADR 0039) |
+| D | `agentkit-sandboxd` | Guest supervisor binary (PID 1 of a sandbox container): commands, file operations, process sweep, egress shim ([ADR 0039](adr/0039-sandbox-track-b-server-backend.md)) |
+| D | `agentkit-egress` | Host-side CONNECT proxy, one unix socket per sandbox machine, grants by host and port, public-address rules from `agentkit-kernel` (ADR 0039) |
+| D | `agentkit-sandbox-launcher` | Fixed-template container launcher service; the only holder of the Docker or Podman socket (ADR 0039) |
 | 4 | `agentkit-sandbox-container` | Track B server `SandboxBackend` over the launcher, the guest channel and the egress proxy (ADR 0039) |
 | 4 | `agentkit-sandbox-microvm` | Track B macOS launcher: the launcher protocol over one Virtualization.framework helper process (`agentkit-sandbox-vmhelper`) per machine, composed with `agentkit-sandbox-container` ([ADR 0040](adr/0040-sandbox-macos-microvm-backend.md)) |
 | 4 | `agentkit-lsp` | LSP client, language-server lifecycle, code-intelligence tools |
@@ -300,7 +309,8 @@ from `rust/` with cargo. See
   `rust/scripts/arch-allowlist.json`). `node rust/scripts/check-arch.mjs
   --changed <rev>` compares finding identities with the merge base of `<rev>`
   and fails only on identities new to the working tree; `--json` prints the
-  report. `bun run test:arch` runs its fixture test.
+  report. `bun run test:arch` runs its fixture test. The success line counts
+  findings per rule, including R14 (deployable boundary, ADR 0053).
 - `bun run check:deny` / `bun run check:machete` — cargo-deny and unused
   dependencies.
 - `bun run contracts:check` — the TypeScript contract mirror equals the Rust
