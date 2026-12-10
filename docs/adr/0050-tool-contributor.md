@@ -108,11 +108,15 @@ work package:
 | `WebToolContributor` | `toolpacks-web` | AK-T.2 |
 | `SandboxToolPack` | `toolpacks-sandbox` | AK-T.3 |
 | `CodingToolPack`, `toolsets.rs` | `toolpacks-coding` | AK-T.4 |
-| MCP tool set, `StaticToolContributor`'s governance impl, the governance trait | `mcp`, `governance` | AK-T.5 |
+| `StaticToolContributor`'s governance impl, the governance trait (the MCP tool set has no contributor yet and gains a core one) | `mcp`, `governance` | AK-T.5 |
 | `IntrospectionLaneContributor`, `OutputLaneContributor`, `LspLaneContributor`, `SubagentLaneContributor`, `MemoryLaneContributor`, `AdvisorLaneContributor`, `CodingLaneContributor` | `runtime` | not yet assigned |
 | `SubagentContributor`, `AdvisorContributor` | `agents` | not yet assigned |
 | `JsToolContributor` | `napi` | not yet assigned |
 | `SwitchableContributor` (fixture) | `testkit` | with AK-T.5 |
+| `Contributor` (HTTP fixture example) | `runtime/examples/http_fixture` | not yet assigned |
+
+Test-only implementors (in the `governance`, `chat`, `toolpacks-coding`
+and `eval` test suites) move with AK-T.5, when the governance trait goes.
 
 Governance staging (`stage_tools`) keeps its own assembly until AK-T.5; it
 then builds its registry with `ToolAssembly::into_registry`, with its
