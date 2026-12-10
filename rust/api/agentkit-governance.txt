@@ -169,6 +169,11 @@ impl agentkit_governance::StaticToolContributor
 pub fn agentkit_governance::StaticToolContributor::new(alloc::rcs::arc::Arc<agentkit_core::registry::ToolRegistry>) -> Self
 pub fn agentkit_governance::StaticToolContributor::proposal_only(alloc::rcs::arc::Arc<agentkit_core::registry::ToolRegistry>) -> Self
 pub fn agentkit_governance::StaticToolContributor::skipped_write_names(&self) -> alloc::vec::Vec<alloc::string::String>
+impl agentkit_core::contribution::ToolContributor for agentkit_governance::StaticToolContributor
+pub fn agentkit_governance::StaticToolContributor::legacy_names(&self) -> alloc::vec::Vec<agentkit_core::legacy_name::LegacyName>
+pub fn agentkit_governance::StaticToolContributor::namespace(&self) -> &str
+pub fn agentkit_governance::StaticToolContributor::tool_specs<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_core::contribution::AvailabilityContext) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_core::contribution::ToolSpec>, agentkit_core::contribution::ContributionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_governance::StaticToolContributor::toolsets(&self) -> alloc::vec::Vec<agentkit_core::toolset::Toolset>
 impl agentkit_governance::ToolContributor for agentkit_governance::StaticToolContributor
 pub fn agentkit_governance::StaticToolContributor::can_join_late(&self) -> bool
 pub fn agentkit_governance::StaticToolContributor::contribute<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_governance::ToolContributionContext) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = agentkit_governance::GovernanceResult<alloc::vec::Vec<agentkit_governance::ContributedTool>>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait

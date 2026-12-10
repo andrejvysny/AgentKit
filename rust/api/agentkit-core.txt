@@ -67,6 +67,14 @@ pub fn agentkit_core::permission::role_ceiling_allows(agentkit_core::permission:
 pub enum agentkit_core::AuthKind
 pub agentkit_core::AuthKind::ApiKey
 pub agentkit_core::AuthKind::ChatGptAccount
+pub enum agentkit_core::Availability
+pub agentkit_core::Availability::Always
+pub agentkit_core::Availability::When(alloc::rcs::arc::Arc<(dyn core::ops::function::Fn(&agentkit_core::AvailabilityContext) -> bool + core::marker::Send + core::marker::Sync)>)
+pub agentkit_core::Availability::WithBinding
+impl agentkit_core::Availability
+pub fn agentkit_core::Availability::admits(&self, &agentkit_core::AvailabilityContext) -> bool
+impl core::fmt::Debug for agentkit_core::Availability
+pub fn agentkit_core::Availability::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum agentkit_core::BreakpointAt
 pub agentkit_core::BreakpointAt::AfterMessage(usize)
 pub agentkit_core::BreakpointAt::EndOfSegment(agentkit_core::Segment)
@@ -114,11 +122,27 @@ pub agentkit_core::ConsultFailure::TimedOut
 pub agentkit_core::ConsultFailure::Unavailable(alloc::string::String)
 impl agentkit_core::ConsultFailure
 pub fn agentkit_core::ConsultFailure::code(&self) -> &'static str
+pub enum agentkit_core::ContributionError
+pub agentkit_core::ContributionError::DuplicateName
+pub agentkit_core::ContributionError::DuplicateName::first: alloc::string::String
+pub agentkit_core::ContributionError::DuplicateName::name: alloc::string::String
+pub agentkit_core::ContributionError::DuplicateName::second: alloc::string::String
+pub agentkit_core::ContributionError::Failed
+pub agentkit_core::ContributionError::Failed::namespace: alloc::string::String
+pub agentkit_core::ContributionError::Failed::reason: alloc::string::String
+pub agentkit_core::ContributionError::UnknownEffect
+pub agentkit_core::ContributionError::UnknownEffect::effect: alloc::string::String
+pub agentkit_core::ContributionError::UnknownEffect::name: alloc::string::String
 pub enum agentkit_core::DirectSet
 pub agentkit_core::DirectSet::Names(alloc::collections::btree::set::BTreeSet<alloc::string::String>)
 pub agentkit_core::DirectSet::Unspecified
 impl agentkit_core::DirectSet
 pub fn agentkit_core::DirectSet::names<I, S>(I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::Into<alloc::string::String>
+pub enum agentkit_core::EffectClass
+pub agentkit_core::EffectClass::Read
+pub agentkit_core::EffectClass::Write
+impl agentkit_core::EffectClass
+pub fn agentkit_core::EffectClass::as_str(self) -> &'static str
 pub enum agentkit_core::ExampleLane
 pub agentkit_core::ExampleLane::Anthropic
 pub agentkit_core::ExampleLane::AnthropicNative
@@ -140,6 +164,12 @@ pub agentkit_core::LayoutError::OutOfOrder::segment: &'static str
 pub enum agentkit_core::LoadMode
 pub agentkit_core::LoadMode::Indirect
 pub agentkit_core::LoadMode::Promote
+pub enum agentkit_core::NetClass
+pub agentkit_core::NetClass::Connected
+pub agentkit_core::NetClass::Local
+pub agentkit_core::NetClass::Public
+impl agentkit_core::NetClass
+pub fn agentkit_core::NetClass::as_str(self) -> &'static str
 pub enum agentkit_core::OutputError
 pub agentkit_core::OutputError::Integrity(alloc::string::String)
 pub agentkit_core::OutputError::Invalid(alloc::string::String)
@@ -214,6 +244,12 @@ pub agentkit_core::ToolChoice::Required
 pub enum agentkit_core::ToolLane
 pub agentkit_core::ToolLane::ChatCompletions
 pub agentkit_core::ToolLane::Responses
+pub enum agentkit_core::ToolLoadMode
+pub agentkit_core::ToolLoadMode::Deferred
+pub agentkit_core::ToolLoadMode::Direct
+pub agentkit_core::ToolLoadMode::Toolset(alloc::string::String)
+impl agentkit_core::ToolLoadMode
+pub fn agentkit_core::ToolLoadMode::loading(&self) -> agentkit_core::ToolLoading
 pub enum agentkit_core::ToolLoading
 pub agentkit_core::ToolLoading::Deferred
 pub agentkit_core::ToolLoading::Direct
@@ -246,6 +282,11 @@ pub fn agentkit_core::AliasTable::empty() -> Self
 pub fn agentkit_core::AliasTable::standard() -> Self
 impl core::default::Default for agentkit_core::AliasTable
 pub fn agentkit_core::AliasTable::default() -> Self
+pub struct agentkit_core::AssembledTool
+pub agentkit_core::AssembledTool::namespace: alloc::string::String
+pub agentkit_core::AssembledTool::spec: agentkit_core::ToolSpec
+pub struct agentkit_core::AvailabilityContext
+pub agentkit_core::AvailabilityContext::has_primary_binding: bool
 pub struct agentkit_core::Breakpoint
 pub agentkit_core::Breakpoint::at: agentkit_core::BreakpointAt
 pub agentkit_core::Breakpoint::ttl: agentkit_core::CacheTtl
@@ -689,6 +730,15 @@ pub fn agentkit_core::SuspendSlot::set(&self, agentkit_core::HumanRequestSpec)
 pub struct agentkit_core::SystemBlock
 pub agentkit_core::SystemBlock::segment: agentkit_core::Segment
 pub agentkit_core::SystemBlock::text: alloc::string::String
+pub struct agentkit_core::ToolAssembly
+pub agentkit_core::ToolAssembly::can_join_late: bool
+pub agentkit_core::ToolAssembly::legacy_names: alloc::vec::Vec<agentkit_core::LegacyName>
+pub agentkit_core::ToolAssembly::tools: alloc::vec::Vec<agentkit_core::AssembledTool>
+pub agentkit_core::ToolAssembly::toolsets: alloc::vec::Vec<agentkit_core::Toolset>
+pub agentkit_core::ToolAssembly::unavailable: alloc::vec::Vec<agentkit_core::AssembledTool>
+impl agentkit_core::ToolAssembly
+pub fn agentkit_core::ToolAssembly::into_registry<F>(self, F) -> core::result::Result<agentkit_core::ToolRegistry, agentkit_core::RegistryError> where F: core::ops::function::Fn(&agentkit_core::AssembledTool) -> alloc::rcs::arc::Arc<dyn agentkit_core::Tool>
+pub fn agentkit_core::ToolAssembly::names(&self) -> alloc::vec::Vec<alloc::string::String>
 pub struct agentkit_core::ToolCall
 pub agentkit_core::ToolCall::arguments_json: alloc::string::String
 pub agentkit_core::ToolCall::id: alloc::string::String
@@ -728,6 +778,10 @@ pub agentkit_core::ToolDefinition::version: alloc::string::String
 pub struct agentkit_core::ToolForm
 pub agentkit_core::ToolForm::canonical: alloc::string::String
 pub agentkit_core::ToolForm::wires: alloc::vec::Vec<agentkit_core::WireTool>
+pub struct agentkit_core::ToolIdentity
+pub agentkit_core::ToolIdentity::name: alloc::string::String
+pub agentkit_core::ToolIdentity::namespace: alloc::string::String
+pub agentkit_core::ToolIdentity::version: alloc::string::String
 pub struct agentkit_core::ToolLimits
 pub agentkit_core::ToolLimits::max_bytes: usize
 pub agentkit_core::ToolLimits::max_items: core::option::Option<usize>
@@ -795,6 +849,20 @@ pub agentkit_core::ToolResult::truncated: bool
 pub agentkit_core::ToolResult::warnings: alloc::vec::Vec<alloc::string::String>
 impl agentkit_core::ToolResult
 pub fn agentkit_core::ToolResult::serialize_data<T: serde_core::ser::Serialize>(&str, &T) -> core::result::Result<serde_json::value::Value, agentkit_core::CoreError>
+pub struct agentkit_core::ToolSpec
+impl agentkit_core::ToolSpec
+pub fn agentkit_core::ToolSpec::availability(&self) -> &agentkit_core::Availability
+pub fn agentkit_core::ToolSpec::effect(&self) -> agentkit_core::EffectClass
+pub fn agentkit_core::ToolSpec::identity(&self, &str) -> agentkit_core::ToolIdentity
+pub fn agentkit_core::ToolSpec::load(&self) -> &agentkit_core::ToolLoadMode
+pub fn agentkit_core::ToolSpec::name(&self) -> &str
+pub fn agentkit_core::ToolSpec::net(&self) -> agentkit_core::NetClass
+pub fn agentkit_core::ToolSpec::new(alloc::rcs::arc::Arc<dyn agentkit_core::Tool>) -> core::result::Result<Self, agentkit_core::ContributionError>
+pub fn agentkit_core::ToolSpec::schema(&self) -> &serde_json::value::Value
+pub fn agentkit_core::ToolSpec::tool(&self) -> &alloc::rcs::arc::Arc<dyn agentkit_core::Tool>
+pub fn agentkit_core::ToolSpec::with_availability(self, agentkit_core::Availability) -> Self
+impl core::fmt::Debug for agentkit_core::ToolSpec
+pub fn agentkit_core::ToolSpec::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct agentkit_core::ToolSurface
 pub agentkit_core::ToolSurface::added: alloc::vec::Vec<alloc::string::String>
 pub agentkit_core::ToolSurface::deferred: alloc::vec::Vec<agentkit_core::ToolDefinition>
@@ -872,8 +940,10 @@ pub const agentkit_core::BUILTIN_TOOL_KEY: &str
 pub const agentkit_core::CHILD_CACHE_SEED_KEY: &str
 pub const agentkit_core::COMMON_DIALECT_ID: &str
 pub const agentkit_core::COMMON_DIALECT_VERSION: &str
+pub const agentkit_core::CONNECTED_TOOL_PREFIX: &str
 pub const agentkit_core::CONSULT_CAPABILITY: &str
 pub const agentkit_core::DEFAULT_INLINE_LIMIT: usize
+pub const agentkit_core::EFFECT_TABLE: &[(&str, agentkit_core::EffectClass)]
 pub const agentkit_core::GENERIC_PROFILE_ID: &str
 pub const agentkit_core::LIVE_READS_METADATA_KEY: &str
 pub const agentkit_core::MAX_QUESTION_CHARS: usize
@@ -1005,6 +1075,12 @@ pub fn agentkit_core::AdvisorTool::loading(&self) -> agentkit_core::ToolLoading
 pub fn agentkit_core::AdvisorTool::record_schema_refusal<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_core::ToolContext, &'life2 serde_json::value::Value, &'life3 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_core::AdvisorTool::records_command_start(&self) -> bool
 pub fn agentkit_core::AdvisorTool::toolset(&self) -> core::option::Option<&str>
+pub trait agentkit_core::ToolContributor: core::marker::Send + core::marker::Sync
+pub fn agentkit_core::ToolContributor::can_join_late(&self) -> bool
+pub fn agentkit_core::ToolContributor::legacy_names(&self) -> alloc::vec::Vec<agentkit_core::LegacyName>
+pub fn agentkit_core::ToolContributor::namespace(&self) -> &str
+pub fn agentkit_core::ToolContributor::tool_specs<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_core::AvailabilityContext) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_core::ToolSpec>, agentkit_core::ContributionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_core::ToolContributor::toolsets(&self) -> alloc::vec::Vec<agentkit_core::Toolset>
 pub trait agentkit_core::ToolsetScorer: core::marker::Send + core::marker::Sync
 pub fn agentkit_core::ToolsetScorer::role(&self) -> agentkit_core::ScoreRole
 pub fn agentkit_core::ToolsetScorer::score(&self, &str, &[agentkit_core::ToolsetDoc]) -> alloc::vec::Vec<f64>
@@ -1023,12 +1099,14 @@ pub fn agentkit_core::InMemoryUsage::record_ok(&self, &str, &str)
 pub fn agentkit_core::advisor_tool_definition() -> agentkit_core::ToolDefinition
 pub fn agentkit_core::anthropic_dialect() -> agentkit_core::Dialect
 pub fn agentkit_core::apply_message_rules(alloc::vec::Vec<agentkit_core::ChatMessage>, &agentkit_contracts::dto::ai_model_tool_profile::AiModelToolProfile) -> (alloc::vec::Vec<agentkit_core::ChatMessage>, alloc::vec::Vec<agentkit_core::ProfileNote>)
+pub async fn agentkit_core::assemble_tools(&[alloc::rcs::arc::Arc<dyn agentkit_core::ToolContributor>], &agentkit_core::AvailabilityContext) -> core::result::Result<agentkit_core::ToolAssembly, agentkit_core::ContributionError>
 pub fn agentkit_core::builtin_profile(&str) -> core::option::Option<agentkit_contracts::dto::ai_model_tool_profile::AiModelToolProfile>
 pub fn agentkit_core::builtin_tool_type(&agentkit_core::ToolDefinition) -> core::option::Option<&str>
 pub fn agentkit_core::cache_key(&str, &str, u64) -> alloc::string::String
 pub fn agentkit_core::catalog_index(&[agentkit_core::ToolDefinition]) -> core::option::Option<alloc::string::String>
 pub fn agentkit_core::child_cache_key(&str, u64) -> alloc::string::String
 pub fn agentkit_core::child_cache_seed(&str, &str, &[alloc::string::String]) -> alloc::string::String
+pub fn agentkit_core::classification_table_markdown() -> alloc::string::String
 pub fn agentkit_core::closest_names(&str, &[alloc::string::String], usize) -> alloc::vec::Vec<alloc::string::String>
 pub fn agentkit_core::common_dialect() -> agentkit_core::Dialect
 pub fn agentkit_core::consult_question(&agentkit_core::ToolCall) -> core::option::Option<alloc::string::String>
@@ -1038,6 +1116,7 @@ pub fn agentkit_core::count_lines(&[u8]) -> u64
 pub fn agentkit_core::dedupe_tool_call_ids(&mut [agentkit_core::ToolCall]) -> alloc::vec::Vec<alloc::string::String>
 pub fn agentkit_core::docs_from_view(&agentkit_core::ToolsetView, &[agentkit_core::ToolDefinition]) -> alloc::vec::Vec<agentkit_core::ToolsetDoc>
 pub fn agentkit_core::drop_null_arguments(&mut serde_json::value::Value, &serde_json::value::Value) -> bool
+pub fn agentkit_core::effect_class(&str) -> core::option::Option<agentkit_core::EffectClass>
 pub fn agentkit_core::escape_tool_response_tags(&str) -> core::option::Option<alloc::string::String>
 pub fn agentkit_core::escape_turn_context(&str) -> alloc::string::String
 pub fn agentkit_core::fold_selected_content(&[agentkit_core::ChatMessage], &[agentkit_core::ChatMessage]) -> alloc::vec::Vec<agentkit_core::ChatMessage>
@@ -1049,12 +1128,14 @@ pub fn agentkit_core::is_meta_tool(&str) -> bool
 pub fn agentkit_core::is_sensitive_key(&str) -> bool
 pub fn agentkit_core::is_strict_compliant(&serde_json::value::Value) -> bool
 pub fn agentkit_core::is_turn_context_text(&str) -> bool
+pub fn agentkit_core::load_mode(agentkit_core::ToolLoading, core::option::Option<&str>) -> agentkit_core::ToolLoadMode
 pub fn agentkit_core::lookup_dialect(&str, &str) -> core::option::Option<agentkit_core::Dialect>
 pub fn agentkit_core::manifest_hash(&[agentkit_core::ToolDefinition]) -> alloc::string::String
 pub fn agentkit_core::meta_definitions() -> alloc::vec::Vec<agentkit_core::ToolDefinition>
 pub fn agentkit_core::meta_toolset() -> agentkit_core::Toolset
 pub fn agentkit_core::model_profile_digest(&agentkit_contracts::dto::ai_model_tool_profile::AiModelToolProfile) -> alloc::string::String
 pub fn agentkit_core::namespace_of(&agentkit_core::ToolDefinition) -> alloc::string::String
+pub fn agentkit_core::net_class(&agentkit_core::ToolDefinition) -> agentkit_core::NetClass
 pub fn agentkit_core::neutralize_subagent_tags(&str) -> alloc::string::String
 pub fn agentkit_core::normalise(&agentkit_core::AliasTable, &str, &serde_json::value::Value, serde_json::value::Value) -> agentkit_core::Normalised
 pub fn agentkit_core::nudge_after_announced_call(&agentkit_contracts::dto::ai_model_tool_profile::AiModelToolProfile, &str) -> core::option::Option<alloc::string::String>
