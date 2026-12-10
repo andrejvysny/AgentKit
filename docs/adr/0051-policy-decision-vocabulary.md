@@ -217,8 +217,10 @@ typed error; it does not silently relax the ceiling and does not fall back
 to another owner unless the consumer asked for one. The capability class
 vocabulary lives in `kernel` (layer 1), so `native` (layer 2) can declare
 against it without depending on governance; `runtime` (layer 5) runs the
-check, because only it sees both the ceiling and the owner. This needs no
-layer rule change.
+check, because only it sees both the ceiling and the owner. `native`
+depends on no AgentKit crate today, so AK-P.4 adds the inward edge
+`native` → `kernel`. That edge is allowed by `LAYERS` and ADR 0025 ("depends
+on nothing above it"), so this needs no layer rule change.
 
 ### 6. Unattended approvals (owner decision)
 
