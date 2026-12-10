@@ -127,7 +127,14 @@ actor binding is expressed in a spec is decided with AK-T.5.
   `StaticToolContributor`) is called through a path-qualified trait.
 - The classification has one source; the coding pack's toolset table folds
   into it with AK-T.4.
-- The conformance suite is the acceptance test for each pack migration.
+- The suite's fixture (`ContributorFixture::contributor(tools)`) fits
+  contributors that accept tools from outside (the static contributor, the
+  web contributor). Packs that build their own tools (coding, sandbox) need
+  a fixture variant that lists the tools the contributor offers and lets
+  the suite observe their runs; that variant comes with AK-T.3 and AK-T.4.
+- The parity cases check core's `into_registry` with the suite's own
+  wrapper. Parity through governance's `GuardedTool` stays covered by CE-08
+  in `chat/tests/deferred_tools.rs` until staging moves onto the assembly.
 - Public API of `agentkit-core` grows (the contract types and
   `assemble_tools`); the public-API baseline needs a nightly toolchain to
   regenerate.
