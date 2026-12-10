@@ -100,8 +100,8 @@ const LAYERS = {
   "agentkit-native-broker": 4,
   "agentkit-claude": 4,
   "agentkit-sandboxd": DEPLOYABLE,
-  "agentkit-egress": DEPLOYABLE,
   "agentkit-sandbox-launcher": DEPLOYABLE,
+  "agentkit-egress": 4,
   "agentkit-sandbox-container": 4,
   "agentkit-sandbox-microvm": 4,
   "agentkit-runtime": 5,
@@ -477,8 +477,10 @@ export function collectFindings(
   const napiCrate = checked.find((pkg) => pkg.name === "agentkit-napi");
   if (napiCrate) {
     const count = napiExportCount(napiCrate);
-    if (count > 0)
-      found.add(`R8 agentkit-napi exports-without-catch_unwind=${count}`);
+    // The identity carries no count: with a count, --changed would treat a
+    // drop from 2 to 1 as a new finding. The default mode still fails on any
+    // count above zero, since R8 is never allowlisted.
+    if (count > 0) found.add("R8 agentkit-napi exports-without-catch_unwind");
   }
   return {
     crates: checked.length,

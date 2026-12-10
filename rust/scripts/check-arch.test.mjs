@@ -197,9 +197,8 @@ test("the deployable rule checks both directions of the boundary", () => {
       ],
       "agentkit-sandbox-launcher": [
         "sandbox-launcher",
-        'agentkit-kernel = { path = "../kernel" }\n',
+        'agentkit-kernel = { path = "../kernel" }\nagentkit-core = { path = "../core" }\n',
       ],
-      "agentkit-egress": ["egress", 'agentkit-core = { path = "../core" }\n'],
       "agentkit-testkit": [
         "testkit",
         'agentkit-sandbox-launcher = { path = "../sandbox-launcher" }\n',
@@ -230,7 +229,7 @@ test("the deployable rule checks both directions of the boundary", () => {
     const report = JSON.parse(result.stdout);
     assert.deepEqual(report.new, [
       "R14 agentkit-core -> agentkit-sandboxd",
-      "R14 agentkit-egress -> agentkit-core",
+      "R14 agentkit-sandbox-launcher -> agentkit-core",
       "R14 agentkit-testkit -> agentkit-sandbox-launcher",
     ]);
     assert.deepEqual(report.candidate.rules, { R14: 3 });

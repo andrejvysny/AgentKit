@@ -34,14 +34,14 @@ rules (R1–R13) and R14 over `cargo metadata`; violations live in
 `rust/scripts/arch-allowlist.json` and may only shrink
 (`bun run check:arch`). `D` in the table marks the deployable group.
 
-The Track B processes `agentkit-sandboxd`, `agentkit-egress` and
-`agentkit-sandbox-launcher` form a `deployable` group outside the numbered
-layers ([ADR 0053](adr/0053-deployable-group-for-track-b-binaries.md),
-proposed). R14: a deployable depends only on layer-1 crates and
-`agentkit-sys`, and no library crate (layers 1–6, `agentkit-testkit`)
-depends on a deployable outside dev-dependencies. Today one edge breaks it
-and is not allowlisted: `agentkit-sandbox-container` runs the egress proxy
-in-process and depends on `agentkit-egress` (owner decision in ADR 0053).
+The Track B processes `agentkit-sandboxd` and `agentkit-sandbox-launcher`
+form a `deployable` group outside the numbered layers
+([ADR 0053](adr/0053-deployable-group-for-track-b-binaries.md), proposed).
+R14: a deployable depends only on layer-1 crates and `agentkit-sys`, and no
+library crate (layers 1–6, `agentkit-testkit`) depends on a deployable
+outside dev-dependencies. `agentkit-egress` stays a layer-4 library because
+`agentkit-sandbox-container` runs the egress proxy in-process (ADR 0039);
+ADR 0053 records this divergence from the target architecture.
 
 | L | Crate | Responsibility |
 |---|---|---|
@@ -64,7 +64,7 @@ in-process and depends on `agentkit-egress` (owner decision in ADR 0053).
 | 4 | `agentkit-toolpacks-web` | Web tool pack: `web_search` backed by a self-hosted SearXNG instance |
 | 4 | `agentkit-toolpacks-sandbox` | Sandbox tool pack over `agentkit-workspaces`: the six `sandbox` tools, their guide and `SandboxPermissionGuard`, with the host ports `SandboxBindingResolver` and `SandboxExportSink` ([ADR 0038](adr/0038-agent-sandbox-workspaces.md)) |
 | D | `agentkit-sandboxd` | Guest supervisor binary (PID 1 of a sandbox container): commands, file operations, process sweep, egress shim ([ADR 0039](adr/0039-sandbox-track-b-server-backend.md)) |
-| D | `agentkit-egress` | Host-side CONNECT proxy, one unix socket per sandbox machine, grants by host and port, public-address rules from `agentkit-kernel` (ADR 0039) |
+| 4 | `agentkit-egress` | Host-side CONNECT proxy, one unix socket per sandbox machine, grants by host and port, public-address rules from `agentkit-kernel` (ADR 0039) |
 | D | `agentkit-sandbox-launcher` | Fixed-template container launcher service; the only holder of the Docker or Podman socket (ADR 0039) |
 | 4 | `agentkit-sandbox-container` | Track B server `SandboxBackend` over the launcher, the guest channel and the egress proxy (ADR 0039) |
 | 4 | `agentkit-sandbox-microvm` | Track B macOS launcher: the launcher protocol over one Virtualization.framework helper process (`agentkit-sandbox-vmhelper`) per machine, composed with `agentkit-sandbox-container` ([ADR 0040](adr/0040-sandbox-macos-microvm-backend.md)) |

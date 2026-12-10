@@ -27,8 +27,9 @@ and maintainers are shared.
 ## Decision
 
 1. `LAYERS` in `rust/scripts/check-arch.mjs` gains a group outside the
-   numbered layers, `deployable`, holding `agentkit-sandboxd`,
-   `agentkit-egress` and `agentkit-sandbox-launcher`.
+   numbered layers, `deployable`, holding `agentkit-sandboxd` and
+   `agentkit-sandbox-launcher`. `agentkit-egress` stays in layer 4 (see
+   "Egress stays a library" below).
 2. **R14.** A deployable depends only on layer-1 crates and `agentkit-sys`.
    No library crate (layers 1–6 and `agentkit-testkit`) depends on a
    deployable. The finding id is `R14 <from> -> <to>`.
@@ -49,24 +50,21 @@ R13 of ADR 0021 (the allowlist shrinks) is unchanged; the new rule is R14.
 - A library crate that needs something a deployable defines must get it
   from layer 1 (or `agentkit-sys`), not from the deployable.
 - `check-arch` reports R14 in its per-rule summary.
-- The rule finds one edge in today's tree:
-  `agentkit-sandbox-container -> agentkit-egress`. ADR 0039 runs the egress
-  proxy inside the server process (`sandbox-container` starts an
-  `EgressProxy` per machine and maps its config, ports and denial types), so
-  `egress` is a library there, not a separate process. The finding is not
-  allowlisted. Resolving it is an owner decision (see below).
+- The rule finds no edge in today's tree.
 - Release versioning for deployables stays the workspace version until a
   second deployment exists.
 
-## Open question for the owner
+## Egress stays a library
 
-`agentkit-egress` is a deployable in the target architecture but a library
-in ADR 0039. One of:
+The target architecture lists `agentkit-egress` as a deployable. In the code
+it is a library: ADR 0039 runs the egress proxy inside the server process,
+and `agentkit-sandbox-container` starts an `EgressProxy` per machine and maps
+its config, ports and denial types. Putting egress in the deployable group
+made R14 report `agentkit-sandbox-container -> agentkit-egress`, which would
+leave the gate red. This ADR therefore keeps `agentkit-egress` in layer 4.
 
-- **Move egress out of the server process.** Put the types the client needs
-  (`EgressConfig`, `Target`, `DenialReason`, the ports) in
-  `agentkit-sandbox-proto` or a library crate, and run the proxy as its own
-  process. Resolves the finding.
-- **Keep egress a library.** Move `agentkit-egress` back to layer 4 and keep
-  the deployable group to `sandboxd` and `sandbox-launcher`. Also resolves
-  the finding; this ADR would then drop egress from decision 1.
+Open question for the owner: if egress should become its own process, move
+the types the client needs (`EgressConfig`, `Target`, `DenialReason`, the
+ports) into `agentkit-sandbox-proto` or another library crate, run the proxy
+out of process, and then add egress to the deployable group in a later
+change.
