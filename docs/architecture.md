@@ -3,7 +3,8 @@
 This document describes the tree as it is today. Behaviour that is not
 stated here is specified in the [ADRs](adr) and in [`docs/rust/`](rust).
 
-The production backend runs entirely in Rust (`rust/crates/`, 24 crates,
+The production backend runs entirely in Rust (`rust/crates/`, 37 crates: 36
+classified in `LAYERS` plus the dev-only `agentkit-testkit`,
 [ADR 0021](adr/0021-layered-crate-architecture.md)). TypeScript is the API
 surface around it:
 
@@ -27,10 +28,20 @@ release-readiness claim.
 ## Layers and crates
 
 Six layers; dependencies point inward only. The layer numbers below are the
-`LAYERS` table in `rust/scripts/check-arch.mjs`, which enforces the ADR 0021
-rules (R1–R13) over `cargo metadata`; violations live in
+`LAYERS` table in `rust/scripts/check-arch.mjs`. Where this file and the
+script disagree, the script wins. It enforces the ADR 0021
+rules (R1–R13) and R14 over `cargo metadata`; violations live in
 `rust/scripts/arch-allowlist.json` and may only shrink
-(`bun run check:arch`).
+(`bun run check:arch`). `D` in the table marks the deployable group.
+
+The Track B processes `agentkit-sandboxd` and `agentkit-sandbox-launcher`
+form a `deployable` group outside the numbered layers
+([ADR 0053](adr/0053-deployable-group-for-track-b-binaries.md), proposed).
+R14: a deployable depends only on layer-1 crates and `agentkit-sys`, and no
+library crate (layers 1–6, `agentkit-testkit`) depends on a deployable
+outside dev-dependencies. `agentkit-egress` stays a layer-4 library because
+`agentkit-sandbox-container` runs the egress proxy in-process (ADR 0039);
+ADR 0053 records this divergence from the target architecture.
 
 | L | Crate | Responsibility |
 |---|---|---|
@@ -38,9 +49,9 @@ rules (R1–R13) over `cargo metadata`; violations live in
 | 1 | `agentkit-contracts` | Wire DTOs, JSON Schema bundle with offline validation, REST route table, identity hashing |
 | 1 | `agentkit-sandbox-proto` | Track B sandbox wire protocol: frame codec, guest and launcher messages ([ADR 0039](adr/0039-sandbox-track-b-server-backend.md)); no async runtime |
 | 2 | `agentkit-core` | Model/tool loop and its ports: provider streams, bounded tool execution, budgets, the advisor `Consultant` port and its harness triggers ([ADR 0042](adr/0042-advisor-consult.md)), the `ToolContributor` contract and the tool classification table ([ADR 0050](adr/0050-tool-contributor.md)) |
-| 2 | `agentkit-governance` | Ports only: tool guards, approvals, execution authority, receipts, proposals |
 | 2 | `agentkit-native` | Versioned execution contracts, capability policy and injected ports for vendor agent runtimes ([ADR 0025](adr/0025-claude-code-native-backend-contracts.md)); also declares the native-lane ports `AttemptBrokerHandle`, `NativeRunRepository` (ADR 0024 addendum) and `NativeAdmissionRepository` (AGENTKIT-197) |
 | 3 | `agentkit-engine` | Generic durable task execution: `AgentHost`, worker, retry, subscription, the `TaskRepository` port and the task/lease/attempt model |
+| 3 | `agentkit-governance` | Governed effects for both execution owners ([ADR 0027](adr/0027-governance-as-execution-context.md)): tool contribution, guards, approvals and session-authority traits, staging, execution receipts, write policy, the proposal service and the native command drain |
 | 3 | `agentkit-sessions` | Durable agent-session service, agent/run profiles, run-content freezing |
 | 3 | `agentkit-chat` | Chat execution and governance: `AgentExecutor`, compaction, correction passes, proposals, project instructions, the advisor consult (`ChatConsultant`, ADR 0042) |
 | 3 | `agentkit-agents` | Agent definitions, teammates, subagents and the review advisor (`advisor_review`, Watchdog) |
@@ -50,10 +61,11 @@ rules (R1–R13) over `cargo metadata`; violations live in
 | 4 | `agentkit-store` | SQLite actor: tasks, attempts, leases, event log, conversations, sessions, native ledgers; the TypeScript-database importer lives inside it behind the `ts-import` feature ([ADR 0024](adr/0024-repository-ports.md)) |
 | 4 | `agentkit-providers` | Concrete LLM provider adapters and provider HTTP plumbing |
 | 4 | `agentkit-toolpacks-coding` | Confined coding tools: filesystem read/search/edit, read-only git, sandboxed commands |
+| 4 | `agentkit-toolpacks-web` | Web tool pack: `web_search` backed by a self-hosted SearXNG instance |
 | 4 | `agentkit-toolpacks-sandbox` | Sandbox tool pack over `agentkit-workspaces`: the six `sandbox` tools, their guide and `SandboxPermissionGuard`, with the host ports `SandboxBindingResolver` and `SandboxExportSink` ([ADR 0038](adr/0038-agent-sandbox-workspaces.md)) |
-| 4 | `agentkit-sandboxd` | Guest supervisor binary (PID 1 of a sandbox container): commands, file operations, process sweep, egress shim ([ADR 0039](adr/0039-sandbox-track-b-server-backend.md)) |
+| D | `agentkit-sandboxd` | Guest supervisor binary (PID 1 of a sandbox container): commands, file operations, process sweep, egress shim ([ADR 0039](adr/0039-sandbox-track-b-server-backend.md)) |
 | 4 | `agentkit-egress` | Host-side CONNECT proxy, one unix socket per sandbox machine, grants by host and port, public-address rules from `agentkit-kernel` (ADR 0039) |
-| 4 | `agentkit-sandbox-launcher` | Fixed-template container launcher service; the only holder of the Docker or Podman socket (ADR 0039) |
+| D | `agentkit-sandbox-launcher` | Fixed-template container launcher service; the only holder of the Docker or Podman socket (ADR 0039) |
 | 4 | `agentkit-sandbox-container` | Track B server `SandboxBackend` over the launcher, the guest channel and the egress proxy (ADR 0039) |
 | 4 | `agentkit-sandbox-microvm` | Track B macOS launcher: the launcher protocol over one Virtualization.framework helper process (`agentkit-sandbox-vmhelper`) per machine, composed with `agentkit-sandbox-container` ([ADR 0040](adr/0040-sandbox-macos-microvm-backend.md)) |
 | 4 | `agentkit-lsp` | LSP client, language-server lifecycle, code-intelligence tools |
@@ -61,16 +73,35 @@ rules (R1–R13) over `cargo metadata`; violations live in
 | 4 | `agentkit-connections` | App-scoped connections, consent, secret-store and network ports |
 | 4 | `agentkit-native-broker` | One governed loopback MCP endpoint per live native attempt |
 | 4 | `agentkit-claude` | Official Claude Code driver for native general Chat (ADR 0025) |
+| 4 | `agentkit-embed-local` | Local embedder: an ONNX Runtime model run in process behind the memory context's `Embedder` port (ADR 0035) |
+| 4 | `agentkit-sys` | OS process-group and private-file primitives; the only crate allowed to hold platform `unsafe` and process-global state (ADR 0021 R9) |
 | 5 | `agentkit-runtime` | Composition: `AgentRuntime::builder()`, lane adapters, authority; the only crate that names concrete adapters |
 | 6 | `agentkit-napi` | Node-API binding behind `@agentkit/native` |
 | 6 | `agentkit-http` | Axum REST v1 + SSE over a `Backend` trait, and the `DesktopBackend` serving it |
 | 6 | `agentkit-client` | Typed Rust HTTP and event-stream client |
+| 6 | `agentkit-eval` | Deterministic harness-correctness evaluation: invariant suites and a three-valued trace grader; test-only, no model, no network |
 | 6 | `agentkit-rust` (`crates/agentkit`) | Feature-selected SDK facade; contracts only by default; the `claude` feature carries the standalone one-turn native chat facade |
 
 `agentkit-testkit` is dev-only: fakes, in-memory repositories and one
-conformance suite per repository port (ADR 0024). The `LAYERS` table also
-classifies reserved slots that do not exist under `rust/crates/` yet: three
-Hybrid contexts at layer 3 and the platform-adapter slot at layer 4.
+conformance suite per repository port (ADR 0024). `LAYERS` holds no reserved
+slots: every entry is a crate under `rust/crates/`, and a new context needs
+an ADR that adds it.
+
+Layer-3 contexts may depend only on the contexts `CONTEXT_DEPS` lists (R2):
+
+| Context | May depend on |
+|---|---|
+| `agentkit-engine` | none |
+| `agentkit-governance` | engine |
+| `agentkit-sessions` | engine, governance |
+| `agentkit-chat` | engine, governance, sessions |
+| `agentkit-agents` | engine, governance, sessions, chat |
+| `agentkit-memory`, `agentkit-native-exec` | engine, sessions |
+| `agentkit-workspaces` | engine |
+
+In the tree today governance and sessions both depend on engine only
+(governance uses sessions as a dev-dependency); chat and agents depend on
+governance and sessions.
 
 ## Two execution owners
 
@@ -130,7 +161,7 @@ In-process (Node/Bun)                 Out-of-process
    ▼                                     │ DesktopBackend (holds AgentHost)
   agentkit-runtime ───────────────────────┤
                                           ▼
-              contexts (engine ← sessions ← chat ← agents)
+     contexts (engine ← governance, sessions ← chat ← agents)
                      │ repository ports (ADR 0024)
                                           ▼
               agentkit-store (SQLite actor, leases, event log)
@@ -158,12 +189,12 @@ Persistence is reached only through the repository ports each context owns
 (ADR 0024): `agentkit_engine::TaskRepository` and the session, chat and agent
 ports, implemented by the SQLite actor in `agentkit-store`. Adapters depend
 on the context crates, never the reverse. Remaining named exceptions, each
-allowlisted with the phase that removes it:
+in `rust/scripts/arch-allowlist.json`:
 
-- the contexts `agentkit-sessions`, `agentkit-chat` and `agentkit-agents`
-  still depend on `agentkit-store` directly (R1b entries, removed by P5e);
-- among driven adapters only `agentkit-napi` may depend on the store (R11);
-  `agentkit-http` and `agentkit-mcp` are allowlisted at intake.
+- the contexts `agentkit-governance`, `agentkit-chat` and `agentkit-agents`
+  still depend on `agentkit-store` directly (R1b entries);
+- among the adapters in layers 4 and 6 only `agentkit-napi` may depend on the
+  store (R11); `agentkit-http` is allowlisted.
 
 With the allowlists empty, `agentkit-runtime` and `agentkit-napi` are the only
 crates naming the concrete store.
@@ -295,9 +326,36 @@ from `rust/` with cargo. See
 [`DEVELOPING.md`](../DEVELOPING.md#local-gates-no-hosted-ci) for
 `bun run qualify:local` and the individual checks.
 
+- `node scripts/merge.mjs [--base <rev>]` — the merge gate (AK-G.3). On the
+  committed HEAD against the merge base with `<rev>` (default
+  `origin/master`) it runs `cargo fmt --check`, clippy (`-D warnings`) and
+  `cargo test` for the crates the diff touches (the whole workspace when
+  `rust/Cargo.toml`, `Cargo.lock`, the toolchain or another non-member input
+  changed), and `check-arch --changed <rev>`. It runs every step, prints a
+  summary and exits 1 when any step is red; it refuses a dirty working tree
+  (exit 2). `--dependents` adds reverse dependents; `--fast` keeps fmt and
+  arch. `scripts/hooks/pre-push` runs `--fast`; the root `prepare` script
+  (`scripts/install-hooks.mjs`) sets `core.hooksPath` to `scripts/hooks` on
+  `bun install` only in a git checkout whose top level is this package and
+  only when no `core.hooksPath` or custom hook is set. `bun run test:merge`
+  runs its tests. `node scripts/gates.mjs` stays the full battery.
+- `bun run snapshot:note <from>..<to>` — the consumer note for a snapshot
+  OneMind vendors (AK-G.4, `scripts/snapshot-note.mjs`). From the files
+  committed at the two ends of the range it prints markdown with the
+  public-API diff per crate (the `rust/api/<package>.txt` baselines that
+  `rust/scripts/public-api.mjs --update` writes; no nightly needed), the
+  ADRs added or amended, and the changed wire-contract files (contracts DTOs,
+  `schema_bundle.json`, `packages/contracts`). It also lists crates whose
+  source changed while their baseline did not, because a baseline diff cannot
+  tell an unchanged API from a baseline nobody refreshed. `--json` gives the
+  same data as JSON; `bun run test:snapshot-note` runs its tests.
 - `bun run check:arch` — ADR 0021 rules over `cargo metadata`
   (`rust/scripts/check-arch.mjs`, allowlist
-  `rust/scripts/arch-allowlist.json`).
+  `rust/scripts/arch-allowlist.json`). `node rust/scripts/check-arch.mjs
+  --changed <rev>` compares finding identities with the merge base of `<rev>`
+  and fails only on identities new to the working tree; `--json` prints the
+  report. `bun run test:arch` runs its fixture test. The success line counts
+  findings per rule, including R14 (deployable boundary, ADR 0053).
 - `bun run check:deny` / `bun run check:machete` — cargo-deny and unused
   dependencies.
 - `bun run contracts:check` — the TypeScript contract mirror equals the Rust
@@ -311,6 +369,19 @@ from `rust/` with cargo. See
 - `bun run smoke:node` / `smoke:pack` / `smoke:umbrella`,
   `bun run qualify:local` / `qualify:cold` — packaging and cold-install
   verification.
+
+## Status sources
+
+This file describes the tree; ADRs in [`docs/adr/`](adr) record decisions;
+the plan, work packages and milestones are in the
+[AgentKit Target Architecture](architecture/AgentKit_Target_Architecture.html)
+and the Plane project `AGENTKIT` ([`docs/roadmap.md`](roadmap.md) only points
+there). Feature specs are not status sources; a spec is historical once the
+ADRs for it land (target architecture AK-PR8, AK-D8). No such spec is tracked
+in this repository. ADRs cite spec 10 (unified agent,
+`agent-codebase-analysis/specs/10-unified-agent-spec.html`), which
+[ADR 0044](adr/0044-shell-command-analysis.md) revises (U5), and spec 06,
+whose indirect mode [ADR 0031](adr/0031-deferred-tools.md) adopts.
 
 ## Further reading
 
@@ -332,7 +403,6 @@ from `rust/` with cargo. See
   `native-binding-milestone.md`, `provider-authority.md`,
   `numeric-event-cursors.md`.
 - [`docs/contracts.md`](contracts.md), [`docs/ports.md`](ports.md) (port catalog;
-  TypeScript reference implementations deleted in 0.8.0), [`docs/non-goals.md`](non-goals.md),
-  [`docs/roadmap.md`](roadmap.md).
+  TypeScript reference implementations deleted in 0.8.0), [`docs/non-goals.md`](non-goals.md).
 - [`rust/README.md`](../rust/README.md): embedding, connections and consent,
   verification commands.

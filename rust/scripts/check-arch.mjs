@@ -1,16 +1,78 @@
 #!/usr/bin/env node
 // Enforce docs/adr/0021-layered-crate-architecture.md over `cargo metadata`.
 // Existing violations live in arch-allowlist.json, which may only shrink.
+//
+// A finding's identity is its id string ("R5 agentkit-core src/run.rs
+// #[path] run_parallel.rs"): rule, crate, file and symbol or edge, the same
+// form arch-allowlist.json stores.
+//
+//   node rust/scripts/check-arch.mjs                 # findings vs allowlist
+//   node rust/scripts/check-arch.mjs --changed <rev> # findings vs merge base
+//   node rust/scripts/check-arch.mjs --json          # machine-readable report
+//   node rust/scripts/check-arch.mjs --update-allowlist
+//
+// --changed <rev> takes the merge base of <rev> and HEAD, exports its rust
+// tree to a temporary directory with `git archive`, runs these same rules
+// over it, and fails only on identities the working tree has and the merge
+// base lacks (DLV-1, AK-G.2). An unrelated fix elsewhere cannot hide a new
+// violation, because totals are not compared. The allowlist is not consulted
+// in this mode. --root <dir> points the checker at another rust workspace
+// (used by the fixture test, check-arch.test.mjs).
+//
+// Exit status: 0 clean, 1 findings (new or stale), 2 usage, git or cargo
+// error.
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
-const rustRoot = resolve(scriptDir, "..");
-const allowlistPath = join(scriptDir, "arch-allowlist.json");
-const update = process.argv.includes("--update-allowlist");
 
+class CheckError extends Error {}
+
+function parseArgs(argv) {
+  const options = {
+    update: false,
+    json: false,
+    changed: undefined,
+    root: realpathSync(resolve(scriptDir, "..")),
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const valued = (name) => {
+      if (arg.startsWith(`${name}=`)) return arg.slice(name.length + 1);
+      if (i + 1 >= argv.length) throw new CheckError(`${name} needs a value`);
+      i += 1;
+      return argv[i];
+    };
+    if (arg === "--update-allowlist") options.update = true;
+    else if (arg === "--json") options.json = true;
+    else if (arg === "--changed" || arg.startsWith("--changed="))
+      options.changed = valued("--changed");
+    else if (arg === "--root" || arg.startsWith("--root="))
+      options.root = realpathSync(resolve(valued("--root")));
+    else throw new CheckError(`unknown argument ${arg}`);
+  }
+  if (options.update && options.changed !== undefined)
+    throw new CheckError("--update-allowlist and --changed do not combine");
+  return options;
+}
+
+// Deployables (ADR 0053, AK-X.2) are the Track B processes that run with
+// their own privileges and release cadence. They sit outside the numbered
+// layers: R14 lets a deployable depend only on layer-1 crates and
+// `agentkit-sys`, and no library crate (layers 1-6 or testkit) may depend on
+// a deployable. Dev-only edges are exempt, as for every graph rule, so tests
+// may still run a deployable in-process.
+const DEPLOYABLE = "deployable";
 const LAYERS = {
   "agentkit-kernel": 1,
   "agentkit-contracts": 1,
@@ -23,8 +85,6 @@ const LAYERS = {
   "agentkit-chat": 3,
   "agentkit-agents": 3,
   "agentkit-memory": 3,
-  "agentkit-automation": 3,
-  "agentkit-remote": 3,
   "agentkit-native-exec": 3,
   "agentkit-workspaces": 3,
   "agentkit-store": 4,
@@ -39,9 +99,9 @@ const LAYERS = {
   "agentkit-sys": 4,
   "agentkit-native-broker": 4,
   "agentkit-claude": 4,
-  "agentkit-sandboxd": 4,
+  "agentkit-sandboxd": DEPLOYABLE,
+  "agentkit-sandbox-launcher": DEPLOYABLE,
   "agentkit-egress": 4,
-  "agentkit-sandbox-launcher": 4,
   "agentkit-sandbox-container": 4,
   "agentkit-sandbox-microvm": 4,
   "agentkit-runtime": 5,
@@ -52,6 +112,7 @@ const LAYERS = {
   "agentkit-eval": 6,
 };
 const TESTKIT = "agentkit-testkit";
+const SYS = "agentkit-sys";
 const BANNED_INNER = new Set([
   "axum",
   "napi",
@@ -78,8 +139,6 @@ const CONTEXT_DEPS = {
     "agentkit-governance",
   ],
   "agentkit-memory": ["agentkit-engine", "agentkit-sessions"],
-  "agentkit-automation": ["agentkit-engine", "agentkit-sessions"],
-  "agentkit-remote": ["agentkit-engine", "agentkit-sessions"],
   "agentkit-native-exec": ["agentkit-engine", "agentkit-sessions"],
   "agentkit-workspaces": ["agentkit-engine"],
 };
@@ -112,11 +171,10 @@ const THREAD_LOCAL_RE = /\bthread_local\s*!\s*\{/;
 const R12_LIMIT = 1000;
 
 function fail(message) {
-  process.stderr.write(`check-arch: ${message}\n`);
-  process.exit(1);
+  throw new CheckError(message);
 }
 
-function loadMetadata() {
+function loadMetadata(rustRoot) {
   const result = spawnSync(
     "cargo",
     [
@@ -139,16 +197,39 @@ function isExample(pkg) {
   return path.includes("/examples/");
 }
 
+// R14: the deployable boundary. Returns the finding for one non-dev edge,
+// or undefined.
+function deployableViolation(from, to) {
+  const fromLayer = from === TESTKIT ? "testkit" : LAYERS[from];
+  const toLayer = to === TESTKIT ? "testkit" : LAYERS[to];
+  if (fromLayer === undefined || toLayer === undefined) return undefined;
+  if (fromLayer === DEPLOYABLE) {
+    if (toLayer === 1 || to === SYS) return undefined;
+    return `R14 ${from} -> ${to}`;
+  }
+  if (toLayer === DEPLOYABLE) return `R14 ${from} -> ${to}`;
+  return undefined;
+}
+
 function graphViolations(metadata, crates) {
   const violations = new Set();
   const byId = new Map(metadata.packages.map((pkg) => [pkg.id, pkg]));
   const nodes = new Map(metadata.resolve.nodes.map((node) => [node.id, node]));
-  for (const crate of crates) {
+  // testkit is not layered, but as a library it may not reach a deployable.
+  const testkit = metadata.packages.find(
+    (pkg) =>
+      pkg.name === TESTKIT && metadata.workspace_members.includes(pkg.id),
+  );
+  for (const crate of testkit ? [...crates, testkit] : crates) {
     const from = crate.name;
     const layer = LAYERS[from];
     for (const dep of nodes.get(crate.id).deps) {
       if (!dep.dep_kinds.some((kind) => kind.kind !== "dev")) continue;
       const to = byId.get(dep.pkg).name;
+      const deployable = deployableViolation(from, to);
+      if (deployable) violations.add(deployable);
+      if (from === TESTKIT) continue;
+      if (layer === DEPLOYABLE || LAYERS[to] === DEPLOYABLE) continue;
       if (to === TESTKIT) violations.add(`R3 ${from} -> ${to}`);
       if (layer <= 3 && BANNED_INNER.has(to))
         violations.add(`R1 ${from} -> ${to}`);
@@ -333,7 +414,7 @@ function napiExportCount(crate) {
   return count;
 }
 
-function sourceViolations(crates) {
+function sourceViolations(rustRoot, crates) {
   const violations = new Set();
   for (const crate of crates) {
     const root = dirname(crate.manifest_path);
@@ -362,74 +443,261 @@ function sourceViolations(crates) {
   return violations;
 }
 
-const metadata = loadMetadata();
-const members = new Set(metadata.workspace_members);
-const crates = metadata.packages.filter(
-  (pkg) => members.has(pkg.id) && !isExample(pkg),
-);
-const unclassified = crates.filter(
-  (pkg) => LAYERS[pkg.name] === undefined && pkg.name !== TESTKIT,
-);
-if (unclassified.length > 0)
-  fail(
-    unclassified
-      .map((pkg) => `unclassified crate ${pkg.name}; add it to LAYERS`)
-      .join("\n"),
+// Every finding identity for the rust workspace at `rustRoot`. With
+// `tolerateUnclassified` (the merge-base tree, checked with this script's
+// rules) a crate missing from LAYERS is skipped rather than fatal: it may
+// have been renamed or removed since.
+export function collectFindings(
+  rustRoot,
+  { tolerateUnclassified = false } = {},
+) {
+  const metadata = loadMetadata(rustRoot);
+  const members = new Set(metadata.workspace_members);
+  const crates = metadata.packages.filter(
+    (pkg) => members.has(pkg.id) && !isExample(pkg),
   );
-const checked = crates.filter((pkg) => pkg.name !== TESTKIT);
-
-const found = new Set([
-  ...graphViolations(metadata, checked),
-  ...sourceViolations(checked),
-]);
-
-const napiCrate = checked.find((pkg) => pkg.name === "agentkit-napi");
-if (napiCrate) {
-  const count = napiExportCount(napiCrate);
-  if (count > 0)
-    found.add(`R8 agentkit-napi exports-without-catch_unwind=${count}`);
-}
-
-if (update) {
-  const comment =
-    "Existing architecture violations (see docs/adr/0021). Only shrinks; remove entries as migration phases resolve them.";
-  writeFileSync(
-    allowlistPath,
-    `${JSON.stringify({ comment, violations: [...found].sort() }, null, 2)}\n`,
+  const unclassified = crates.filter(
+    (pkg) => LAYERS[pkg.name] === undefined && pkg.name !== TESTKIT,
   );
-  process.stdout.write(`check-arch: wrote ${found.size} violations\n`);
-  process.exit(0);
+  if (unclassified.length > 0 && !tolerateUnclassified)
+    fail(
+      unclassified
+        .map((pkg) => `unclassified crate ${pkg.name}; add it to LAYERS`)
+        .join("\n"),
+    );
+  const checked = crates.filter(
+    (pkg) => pkg.name !== TESTKIT && LAYERS[pkg.name] !== undefined,
+  );
+
+  const found = new Set([
+    ...graphViolations(metadata, checked),
+    ...sourceViolations(rustRoot, checked),
+  ]);
+
+  const napiCrate = checked.find((pkg) => pkg.name === "agentkit-napi");
+  if (napiCrate) {
+    const count = napiExportCount(napiCrate);
+    // The identity carries no count: with a count, --changed would treat a
+    // drop from 2 to 1 as a new finding. The default mode still fails on any
+    // count above zero, since R8 is never allowlisted.
+    if (count > 0) found.add("R8 agentkit-napi exports-without-catch_unwind");
+  }
+  return {
+    crates: checked.length,
+    skipped: unclassified.map((pkg) => pkg.name).sort(),
+    findings: [...found].sort(),
+  };
 }
 
-const allowed = new Set(
-  JSON.parse(readFileSync(allowlistPath, "utf8")).violations,
-);
-const added = [...found].filter((id) => !allowed.has(id)).sort();
-const stale = [...allowed].filter((id) => !found.has(id)).sort();
-if (added.length > 0 || stale.length > 0) {
-  const lines = [
-    ...added.map((id) => `violation: ${id}`),
-    ...stale.map((id) => `stale allowlist entry, remove it: ${id}`),
-  ];
-  fail(`${lines.length} problem(s)\n  ${lines.join("\n  ")}`);
-}
 // Per-rule report, counted by id prefix.
-const RULES = ["R1b", "R5-glob", "R5-path", "R5-static", "R8", "R11", "R12"];
-const counts = new Map(RULES.map((rule) => [rule, 0]));
-for (const id of found) {
-  let key;
-  if (id.startsWith("R1b ")) key = "R1b";
-  else if (id.startsWith("R5 ") && id.includes(" pub use ")) key = "R5-glob";
-  else if (id.startsWith("R5 ") && id.includes(" #[path] ")) key = "R5-path";
-  else if (id.startsWith("R5 ") && id.includes(" static ")) key = "R5-static";
-  else if (id.startsWith("R8 ")) key = "R8";
-  else if (id.startsWith("R11 ")) key = "R11";
-  else if (id.startsWith("R12 ")) key = "R12";
-  if (key) counts.set(key, counts.get(key) + 1);
+const RULES = [
+  "R1",
+  "R1b",
+  "R2",
+  "R3",
+  "R5-glob",
+  "R5-path",
+  "R5-static",
+  "R8",
+  "R11",
+  "R12",
+  "R14",
+];
+
+function ruleOf(id) {
+  if (id.startsWith("R5 ") && id.includes(" pub use ")) return "R5-glob";
+  if (id.startsWith("R5 ") && id.includes(" #[path] ")) return "R5-path";
+  if (id.startsWith("R5 ") && id.includes(" static ")) return "R5-static";
+  const rule = id.split(" ", 1)[0];
+  return RULES.includes(rule) ? rule : undefined;
 }
-const report = RULES.filter((rule) => counts.get(rule) > 0).map(
-  (rule) => `${rule} ${counts.get(rule)}`,
-);
-process.stdout.write(
-  `check-arch: ok (${checked.length} crates; ${report.join(", ")})\n`,
-);
+
+function ruleCounts(findings) {
+  const counts = new Map(RULES.map((rule) => [rule, 0]));
+  for (const id of findings) {
+    const key = ruleOf(id);
+    if (key) counts.set(key, counts.get(key) + 1);
+  }
+  return Object.fromEntries(
+    RULES.filter((rule) => counts.get(rule) > 0).map((rule) => [
+      rule,
+      counts.get(rule),
+    ]),
+  );
+}
+
+function summary(counts) {
+  return Object.entries(counts)
+    .map(([rule, count]) => `${rule} ${count}`)
+    .join(", ");
+}
+
+function git(cwd, args, options = {}) {
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: options.encoding ?? "utf8",
+    maxBuffer: 1024 * 1024 * 1024,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0)
+    fail(`git ${args.join(" ")} failed\n${result.stderr}`);
+  return result.stdout;
+}
+
+// Findings of the merge base of `base` and HEAD, from a `git archive` export
+// of its rust tree, checked with this script's rules so that both sides are
+// measured by the same definitions.
+function baseFindings(rustRoot, base) {
+  const top = git(rustRoot, ["rev-parse", "--show-toplevel"]).trim();
+  const mergeBase = git(rustRoot, ["merge-base", base, "HEAD"]).trim();
+  const prefix = relative(top, rustRoot).split(sep).join("/");
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "check-arch-base-")));
+  try {
+    const archive = git(
+      top,
+      ["archive", "--format=tar", mergeBase, ...(prefix ? [prefix] : [])],
+      { encoding: "buffer" },
+    );
+    const untar = spawnSync("tar", ["-x", "-C", scratch], { input: archive });
+    if (untar.error) throw untar.error;
+    if (untar.status !== 0)
+      fail(`tar failed extracting ${mergeBase}\n${untar.stderr}`);
+    const result = collectFindings(join(scratch, prefix), {
+      tolerateUnclassified: true,
+    });
+    return { rev: base, mergeBase, ...result };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function changedReport(rustRoot, base) {
+  const candidate = collectFindings(rustRoot);
+  const merged = baseFindings(rustRoot, base);
+  const before = new Set(merged.findings);
+  const after = new Set(candidate.findings);
+  const added = candidate.findings.filter((id) => !before.has(id));
+  const resolved = merged.findings.filter((id) => !after.has(id));
+  return {
+    mode: "changed",
+    ok: added.length === 0,
+    base: {
+      rev: merged.rev,
+      mergeBase: merged.mergeBase,
+      crates: merged.crates,
+      skipped: merged.skipped,
+      total: merged.findings.length,
+      rules: ruleCounts(merged.findings),
+      findings: merged.findings,
+    },
+    candidate: {
+      crates: candidate.crates,
+      total: candidate.findings.length,
+      rules: ruleCounts(candidate.findings),
+      findings: candidate.findings,
+    },
+    new: added,
+    resolved,
+  };
+}
+
+function allowlistReport(rustRoot) {
+  const candidate = collectFindings(rustRoot);
+  const allowlistPath = join(rustRoot, "scripts", "arch-allowlist.json");
+  const allowed = new Set(
+    JSON.parse(readFileSync(allowlistPath, "utf8")).violations,
+  );
+  const found = new Set(candidate.findings);
+  const added = candidate.findings.filter((id) => !allowed.has(id));
+  const stale = [...allowed].filter((id) => !found.has(id)).sort();
+  return {
+    mode: "allowlist",
+    ok: added.length === 0 && stale.length === 0,
+    candidate: {
+      crates: candidate.crates,
+      total: candidate.findings.length,
+      rules: ruleCounts(candidate.findings),
+      findings: candidate.findings,
+    },
+    new: added,
+    stale,
+  };
+}
+
+function printChanged(report) {
+  const { base, candidate } = report;
+  const lines = [
+    `check-arch: merge base ${base.mergeBase.slice(0, 12)} (${base.rev}): ${base.total} finding(s)${base.total ? ` (${summary(base.rules)})` : ""}`,
+    `check-arch: candidate: ${candidate.total} finding(s)${candidate.total ? ` (${summary(candidate.rules)})` : ""}`,
+  ];
+  for (const name of base.skipped)
+    lines.push(
+      `check-arch: merge base crate ${name} is not in LAYERS; skipped`,
+    );
+  for (const id of report.resolved) lines.push(`resolved: ${id}`);
+  if (report.ok) {
+    lines.push(
+      `check-arch: ok (${candidate.crates} crates; no new finding relative to the merge base)`,
+    );
+    process.stdout.write(`${lines.join("\n")}\n`);
+  } else {
+    process.stdout.write(`${lines.join("\n")}\n`);
+    process.stderr.write(
+      `check-arch: ${report.new.length} new finding(s) relative to the merge base\n  ${report.new.map((id) => `violation: ${id}`).join("\n  ")}\n`,
+    );
+  }
+}
+
+function printAllowlist(report) {
+  if (!report.ok) {
+    const lines = [
+      ...report.new.map((id) => `violation: ${id}`),
+      ...report.stale.map((id) => `stale allowlist entry, remove it: ${id}`),
+    ];
+    process.stderr.write(
+      `check-arch: ${lines.length} problem(s)\n  ${lines.join("\n  ")}\n`,
+    );
+    return;
+  }
+  process.stdout.write(
+    `check-arch: ok (${report.candidate.crates} crates; ${summary(report.candidate.rules)})\n`,
+  );
+}
+
+function main() {
+  const options = parseArgs(process.argv.slice(2));
+  if (options.update) {
+    const allowlistPath = join(options.root, "scripts", "arch-allowlist.json");
+    const { findings } = collectFindings(options.root);
+    const comment =
+      "Existing architecture violations (see docs/adr/0021). Only shrinks; remove entries as migration phases resolve them.";
+    writeFileSync(
+      allowlistPath,
+      `${JSON.stringify({ comment, violations: findings }, null, 2)}\n`,
+    );
+    process.stdout.write(`check-arch: wrote ${findings.length} violations\n`);
+    return 0;
+  }
+  const report =
+    options.changed === undefined
+      ? allowlistReport(options.root)
+      : changedReport(options.root, options.changed);
+  if (options.json)
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  else if (report.mode === "changed") printChanged(report);
+  else printAllowlist(report);
+  return report.ok ? 0 : 1;
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  try {
+    process.exitCode = main();
+  } catch (error) {
+    if (!(error instanceof CheckError)) throw error;
+    process.stderr.write(`check-arch: ${error.message}\n`);
+    process.exitCode = 2;
+  }
+}

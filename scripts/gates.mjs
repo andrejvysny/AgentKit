@@ -85,6 +85,16 @@ const steps = [
     cwd: RUST,
   },
   { name: "arch", cmd: ["node", "rust/scripts/check-arch.mjs"] },
+  {
+    name: "scripttests",
+    cmd: [
+      "node",
+      "--test",
+      "rust/scripts/check-arch.test.mjs",
+      "scripts/merge.test.mjs",
+      "scripts/snapshot-note.test.mjs",
+    ],
+  },
   { name: "api", cmd: ["node", "rust/scripts/public-api.mjs"] },
   { name: "buildfix", cmd: ["bun", "run", "build:fixture"] },
   {

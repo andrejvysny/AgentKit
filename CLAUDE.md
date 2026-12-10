@@ -27,11 +27,15 @@ disagrees with the script, the script wins.
 | 1 foundation | `kernel`, `contracts`, `sandbox-proto` |
 | 2 execution-owner ports | `core` (model/tool loop), `native` (vendor runtime ports) |
 | 3 contexts | `engine`, `governance`, `sessions`, `chat`, `agents`, `memory`, `native-exec`, `workspaces` |
-| 4 driven adapters | `store`, `providers`, `toolpacks-coding`, `toolpacks-web`, `lsp`, `mcp`, `connections`, `embed-local`, `sys`, `native-broker`, `claude`, `toolpacks-sandbox`, `sandboxd`, `egress`, `sandbox-launcher`, `sandbox-container`, `sandbox-microvm` |
+| 4 driven adapters | `store`, `providers`, `toolpacks-coding`, `toolpacks-web`, `lsp`, `mcp`, `connections`, `embed-local`, `sys`, `native-broker`, `claude`, `toolpacks-sandbox`, `egress`, `sandbox-container`, `sandbox-microvm` |
 | 5 composition | `runtime` |
 | 6 driving adapters | `napi`, `http`, `client`, `eval`, and the facade `agentkit-rust` (in `crates/agentkit`) |
+| deployable (no layer) | `sandboxd`, `sandbox-launcher` (Track B processes, ADR 0053) |
 
 `testkit` is a dev-dependency only.
+
+A deployable depends only on layer-1 crates and `sys`, and no library crate
+(layers 1–6, `testkit`) depends on a deployable outside dev-dependencies (R14).
 
 Rules from ADR 0021, 0024, 0026 and 0027. `bun run check:arch` enforces the
 dependency, `#[path]`, static and file-size rules. The rest are review rules.
@@ -83,6 +87,8 @@ There is no hosted CI. A gate counts only when it ran on the tree you are
 reporting. Say which gates ran and which did not.
 
 - Full battery: `node scripts/gates.mjs`. Logs go to `.gate-logs/<step>.log`. It builds and tests everything, so run it before calling a change done, not in the edit loop. Subsets: `--only=fmt,clippy,test,arch`, `--skip=api`.
+- Merge gate: `node scripts/merge.mjs --base <rev>` (default `origin/master`) on a committed, clean tree. It runs `cargo fmt --check`, clippy and `cargo test` for the crates changed since the merge base, plus `check-arch --changed`, and exits 1 on any red step. Run it before merging a branch and report its summary line. It does not build reverse dependents unless `--dependents` is given.
+- The pre-push hook (`scripts/hooks/pre-push`) runs `merge.mjs --fast` (fmt and arch). `bun install` installs it through the `prepare` script, which sets `core.hooksPath` only in a git checkout without a custom hooks setup. That setting lives in the repository config that linked worktrees share; use `bun install --ignore-scripts` where that matters.
 - While iterating on Rust, from `rust/`: `cargo test --locked -p agentkit-<crate>`, then `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`.
 - After editing any `.rs` file, run `cargo fmt -p agentkit-<crate>` from `rust/` for each crate you touched. The global auto-format hook runs bare `rustfmt`, which ignores the workspace edition and leaves a style that fails the `fmt` gate.
 - Other agents may be working in the same tree. Avoid `cargo fmt --all` and the `update:*` baseline scripts then, because they rewrite files in crates you did not touch. Stage only your own changes and re-check your edits before committing.
