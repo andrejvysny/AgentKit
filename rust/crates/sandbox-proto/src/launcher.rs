@@ -85,7 +85,8 @@ pub const DESCRIBE_UNMET_MAX: usize = 16;
 
 /// The isolation boundary of a launcher's machines (ADR 0052 §5.4),
 /// weakest first. A value this crate does not know reads as
-/// [`Boundary::Unknown`]; the adapter treats it as the weakest.
+/// [`Boundary::Unknown`]; the adapter refuses it, which keeps the sandbox
+/// off (ADR 0052 C-24).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Boundary {
