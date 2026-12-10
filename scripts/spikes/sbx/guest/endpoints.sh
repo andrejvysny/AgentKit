@@ -16,8 +16,11 @@ if [ -n "$SSH_AUTH_SOCK" ]; then
   if have ssh-add; then
     timeout 5 ssh-add -l >/dev/null 2>&1
     rc=$?
+    # 0 and 1 mean an agent answered; 124-127 mean timeout or ssh-add
+    # could not run, which must not read as "no agent".
     case $rc in
       0 | 1) r ssh-agent allowed "ssh-add rc=$rc (an agent answered)" ;;
+      124 | 125 | 126 | 127) r ssh-agent not-run "ssh-add rc=$rc" ;;
       *) r ssh-agent denied "ssh-add rc=$rc" ;;
     esac
   else

@@ -79,18 +79,25 @@ function refuseIf(problems) {
   }
 }
 
-// Creates (or adopts) `out` as a private directory. Throws Refused.
+// Creates `out` as a private directory, or adopts an existing one that
+// already is (mode 0700, ours, not a symlink); an existing directory is
+// never chmodded. The directories above it are checked before anything
+// is created under them. Throws Refused.
 export function preparePrivateDir(out, uid = currentUid()) {
   const parent = dirname(out);
+  let existing = parent;
+  while (!existsSync(existing)) existing = dirname(existing);
+  const chain = (dir) =>
+    ancestors(dir).flatMap((p) => ancestorProblems(p, statSync(p), uid));
+  refuseIf(chain(existing));
   mkdirSync(parent, { recursive: true, mode: 0o700 });
-  refuseIf(
-    ancestors(parent).flatMap((p) => ancestorProblems(p, statSync(p), uid)),
-  );
+  refuseIf(chain(parent));
   if (existsSync(out) || isLink(out)) {
-    refuseIf(leafProblems(out, lstatSync(out), uid, { mode: false }));
-  } else {
-    mkdirSync(out, { mode: 0o700 });
+    refuseIf(leafProblems(out, lstatSync(out), uid));
+    return out;
   }
+  mkdirSync(out, { mode: 0o700 });
+  // mkdir's mode is masked by the umask; this directory is our own.
   chmodSync(out, 0o700);
   refuseIf(leafProblems(out, lstatSync(out), uid));
   return out;

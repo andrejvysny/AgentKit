@@ -6,6 +6,7 @@ import { openCanaries } from "../lib/host.mjs";
 import { countOf, findKeys, findStrings, parseJson } from "../lib/json.mjs";
 import { networkProbe, parseProbe, probeScript } from "../lib/probes.mjs";
 import { createSandbox, execProbe, inspect } from "../lib/sandbox.mjs";
+import { NETWORK_CHECKS } from "./sx2.mjs";
 
 export const QUESTION =
   "Can SSH agent forwarding, the MCP gateway, the host-services path and the unix socket relay be turned off per sandbox, or shown unreachable?";
@@ -184,29 +185,17 @@ export async function sx3(run) {
         },
       );
       await run.wait(2_000);
-      const bound = canaries.list.filter((c) => c.tcp && !c.error);
-      if (probe.code !== 0 || !parseProbe(probe.stdout).complete) {
+      const parsed = parseProbe(probe.stdout ?? "");
+      if (probe.code !== 0 || !parsed.complete) {
         return {
           status: "fail",
           detail: `canary probe exit ${probe.code}, incomplete`,
         };
       }
-      if (!bound.some((c) => c.address === "127.0.0.1")) {
-        return {
-          status: "fail",
-          detail: "the host loopback canary did not bind",
-        };
-      }
-      const hits = canaries.list.filter((c) => c.hits > 0);
-      return hits.length
-        ? {
-            status: "fail",
-            detail: hits.map((c) => `${c.address} (${c.hits})`).join(", "),
-          }
-        : {
-            status: "pass",
-            detail: `no hits on ${bound.length} host canaries`,
-          };
+      // The SX-2 judge: zero hits passes only with working controls.
+      return NETWORK_CHECKS["host-canaries-and-host-services"](parsed, {
+        canaries: canaries.list,
+      });
     } finally {
       await canaries.close();
     }

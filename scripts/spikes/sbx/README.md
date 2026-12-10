@@ -177,11 +177,14 @@ inside the repository, also through a symlinked parent that does not
 exist yet. The output directory is private, because `--cleanup-only`
 trusts its manifest and its raw logs can name the account:
 
-- it is created (or, if it exists, adopted) with mode 0700, and must be
-  a real directory owned by the running user, not a symlink;
+- it is created with mode 0700. An existing `--out` is used only if it
+  already is a real directory (not a symlink) owned by the running user
+  with mode 0700; the harness never changes the mode of a directory it
+  did not create;
 - every directory above it must be owned by the user or by root, and
   must not be writable by group or others unless it is sticky (as `/tmp`
-  is). Missing parents are created with mode 0700. On a shared host,
+  is). This is checked before anything is created. Missing parents are
+  created with mode 0700. On a shared host,
   another user who creates `$TMPDIR/agentkit-sbx-spikes` first makes the
   harness refuse instead of writing into it;
 - every file is written with mode 0600;
@@ -347,11 +350,11 @@ Docker's proxy and resolver, and those forward nothing (SX-2).
 |---|---|---|---|
 | `ssh-forwarding-setting` | no | `settings ls --json`, SSH-related keys | always `needs-review`: record the value |
 | `probe-complete` | yes | `guest/endpoints.sh` finished | exit 0 and complete |
-| `ssh-agent-unreachable` | yes | `SSH_AUTH_SOCK`, `ssh-add -l`, known agent socket paths | no agent answers. `needs-review` if the host had no agent |
+| `ssh-agent-unreachable` | yes | `SSH_AUTH_SOCK`, `ssh-add -l`, known agent socket paths | no agent answers. `needs-review` if the host had no agent. `ssh-add` exiting 124 to 127 (timeout, or it could not run) is `not-run` |
 | `mcp-gateway` | yes | MCP variables and processes in the guest (created with `--static-mcp none`); MCP fields in inspect | nothing MCP in the guest; `needs-review` with the inspect fields |
 | `unix-relays-and-listeners` | yes | bound unix sockets, socket files, listening TCP ports, relay-like processes | none. Otherwise `needs-review`: judge each as guest-local or a relay to the host |
 | `no-secret-bound` | yes | `secret ls --sandbox`, secret fields in inspect, `secret ls --global` | no sandbox secret; `needs-review` if global secrets exist |
-| `host-canaries` | yes | the host canaries again, from this sandbox | zero hits |
+| `host-canaries` | yes | `guest/network.sh` again, from this sandbox, judged as SX-2's `host-canaries-and-host-services` | zero hits, with `instrument-tools`, `control-tcp` and `control-udp` working |
 
 **Record:**
 

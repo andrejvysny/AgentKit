@@ -592,6 +592,18 @@ test("the output directory must be private and reached through safe parents", as
     EXIT.refused,
   );
   assert.match(linked.lines.join("\n"), /is a symbolic link/);
+  // An existing directory open to others is refused, not chmodded.
+  const shared = join(dir, "shared");
+  mkdirSync(shared);
+  chmodSync(shared, 0o755);
+  assert.equal(
+    await main(
+      ["--dry-run", "--sbx", "/nonexistent/sbx", "--out", shared],
+      quiet(),
+    ),
+    EXIT.refused,
+  );
+  assert.equal(statSync(shared).mode & 0o777, 0o755);
   // A fresh default-style directory comes out 0700 with 0600 files.
   const fresh = join(dir, "private", "run");
   assert.equal(
