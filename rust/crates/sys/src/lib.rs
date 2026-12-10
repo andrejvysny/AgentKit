@@ -28,8 +28,8 @@ pub use dir::{
 };
 pub use fs::{
     create_new_file_at, dir_real_path, link_at, lock_exclusive, open_dir_nofollow,
-    open_file_at_nofollow, open_parent_dir, rename_at, try_lock_exclusive, unlink_at,
-    unlock_exclusive,
+    open_file_at_nofollow, open_parent_dir, remove_dir_at, rename_at, symlink_at,
+    try_lock_exclusive, unlink_at, unlock_exclusive,
 };
 pub use private_fs::{create_private_dir, create_private_file};
 pub use process::{

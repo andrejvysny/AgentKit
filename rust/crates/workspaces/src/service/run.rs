@@ -210,6 +210,7 @@ impl WorkspaceService {
         let marks_user_files = matches!(plan, Plan::CopyIn { .. });
         let folder = binding.folder.as_ref();
         let staged = self.stage(ctx, folder, plan, &handle, lease).await?;
+        self.check_guest_protocol(&handle, &staged.kind).await?;
         self.apply_policy(&workspace, &handle).await?;
         // The steps above may have waited long: the commit writes below
         // start on a fresh lease, and a quit stops the call here.
@@ -233,6 +234,25 @@ impl WorkspaceService {
         }
         // From here on the call answers an outcome, never an error.
         Ok(self.launch(ctx, lease, &handle, &row, staged).await)
+    }
+
+    /// Refuse, before any row is written, an operation the machine's guest
+    /// is too old for (`sandbox_image_outdated`).
+    async fn check_guest_protocol(
+        &self,
+        handle: &MachineHandle,
+        kind: &OperationKind,
+    ) -> Result<(), SandboxError> {
+        let required = kind.guest_protocol();
+        if required <= 1 {
+            return Ok(());
+        }
+        let call = self.backend.guest_protocol(handle);
+        let protocol = self.bounded("guest_protocol", call).await?;
+        if protocol < required {
+            return Err(SandboxError::ImageOutdated { protocol, required });
+        }
+        Ok(())
     }
 
     /// This call's own operation already has a row (delivered again, or

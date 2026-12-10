@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use agentkit_workspaces::{
     BackendDescriptor, Denial, Generation, MachineHandle, MachineSpec, NetworkPolicy, OperationId,
-    PathRoot, ResourceLimits, SandboxError, StopProof, StorageUsage, WorkspaceId,
+    PathRoot, ResourceLimits, SandboxBoundary, SandboxError, StopProof, StorageUsage, WorkspaceId,
 };
 
 use super::guest::{Env, FakeOp};
@@ -109,6 +109,8 @@ pub(super) struct State {
     pub(super) faults: Faults,
     pub(super) counters: Counters,
     pub(super) observe_max_bytes: u64,
+    /// The guest protocol every machine speaks.
+    pub(super) guest_protocol: u32,
 }
 
 impl Default for State {
@@ -118,6 +120,9 @@ impl Default for State {
                 kind: "fake".to_owned(),
                 supports_status_after_host_loss: false,
                 enforces_disk_quota: false,
+                boundary: SandboxBoundary::SharedKernel,
+                boundary_verified: false,
+                unmet: Vec::new(),
             },
             scripts: HashMap::new(),
             workspaces: HashMap::new(),
@@ -125,6 +130,7 @@ impl Default for State {
             faults: Faults::default(),
             counters: Counters::default(),
             observe_max_bytes: 64 * 1024,
+            guest_protocol: 2,
         }
     }
 }

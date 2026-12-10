@@ -11,7 +11,8 @@ use std::sync::atomic::Ordering::SeqCst;
 
 use agentkit_workspaces::{
     AgentId, BackendDescriptor, FileRef, Generation, OperationId, OperationPhase, OperationState,
-    SandboxError, Settlement, WorkspaceRepository, WorkspaceService, WorkspaceState,
+    SandboxBackend, SandboxError, Settlement, WorkspaceRepository, WorkspaceService,
+    WorkspaceState,
 };
 use support::hooks::Hooked;
 use support::{
@@ -177,6 +178,7 @@ async fn exited_command_after_host_death_depends_on_status_support() {
             kind: "fake".into(),
             supports_status_after_host_loss: status_after_loss,
             enforces_disk_quota: false,
+            ..world.fake.describe()
         });
         let (svc, _) = world.service();
         let task = spawn_exec(&svc, "op-1", SLOW);

@@ -6,9 +6,10 @@
 use agentkit_egress::DenialReason;
 use agentkit_sandbox_proto::launcher::Request;
 use agentkit_workspaces::{
-    BackendDescriptor, BackendResource, Denial, DenialBatch, DispatchAck, FileChunk, Generation,
-    ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy, Observation, OperationId,
-    OperationRequest, ReadFile, SandboxBackend, SandboxError, StopProof, StorageUsage, WorkspaceId,
+    BackendDescriptor, BackendResource, Denial, DenialBatch, DispatchAck, FileChunk, FindFiles,
+    FoundFiles, Generation, ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy,
+    Observation, OperationId, OperationRequest, ReadFile, SandboxBackend, SandboxBoundary,
+    SandboxError, SearchFiles, SearchOutput, StopProof, StorageUsage, WorkspaceId,
 };
 use async_trait::async_trait;
 
@@ -20,8 +21,10 @@ const KIND: &str = "container";
 /// The family it reports over the microVM launcher (ADR 0040).
 const MICROVM_KIND: &str = "microvm";
 
-/// What the backend reports: a microVM's disks are a hard quota; a
-/// container's volume is not, so the service checks usage.
+/// What the backend reports before its launcher described itself (or when
+/// it cannot): a microVM's disks are a hard quota; a container's volume is
+/// not, so the service checks usage. The boundary is assumed to be the
+/// weakest, unverified, so it is never overstated (ADR 0052 §5.1).
 pub(crate) fn descriptor(microvm_disk_bytes: Option<u64>) -> BackendDescriptor {
     BackendDescriptor {
         kind: if microvm_disk_bytes.is_some() {
@@ -32,13 +35,18 @@ pub(crate) fn descriptor(microvm_disk_bytes: Option<u64>) -> BackendDescriptor {
         .to_owned(),
         supports_status_after_host_loss: false,
         enforces_disk_quota: microvm_disk_bytes.is_some(),
+        boundary: SandboxBoundary::SharedKernel,
+        boundary_verified: false,
+        unmet: Vec::new(),
     }
 }
 
 #[async_trait]
 impl SandboxBackend for ContainerBackend {
     fn describe(&self) -> BackendDescriptor {
-        descriptor(self.inner.config.microvm_disk_bytes)
+        self.inner
+            .described()
+            .unwrap_or_else(|| descriptor(self.inner.config.microvm_disk_bytes))
     }
 
     async fn ensure_machine(&self, spec: &MachineSpec) -> Result<MachineHandle, SandboxError> {
@@ -100,6 +108,22 @@ impl SandboxBackend for ContainerBackend {
 
     async fn list(&self, m: &MachineHandle, req: &ListEntries) -> Result<Listing, SandboxError> {
         self.inner.registry.machine(m)?.list(req).await
+    }
+
+    async fn guest_protocol(&self, m: &MachineHandle) -> Result<u32, SandboxError> {
+        Ok(self.inner.registry.machine(m)?.protocol)
+    }
+
+    async fn find(&self, m: &MachineHandle, req: &FindFiles) -> Result<FoundFiles, SandboxError> {
+        self.inner.registry.machine(m)?.find(req).await
+    }
+
+    async fn search(
+        &self,
+        m: &MachineHandle,
+        req: &SearchFiles,
+    ) -> Result<SearchOutput, SandboxError> {
+        self.inner.registry.machine(m)?.search(req).await
     }
 
     async fn stop_machine(

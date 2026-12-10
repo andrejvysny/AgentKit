@@ -4,13 +4,16 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use agentkit_sandbox_proto::tar::TarBuilder;
 use agentkit_testkit::{
-    CONNECT_REFUSED_EXIT, DISK_FULL_EXIT, FakeSandboxBackend, ManualClock, Program, UNSCRIPTED_EXIT,
+    CONNECT_REFUSED_EXIT, DISK_FULL_EXIT, FakeSandboxBackend, ManualClock, MemoryArchive, Program,
+    UNSCRIPTED_EXIT,
 };
 use agentkit_workspaces::{
-    BackendDescriptor, ByteSource, FileMode, Generation, MachineHandle, MachineSpec, NetworkPolicy,
-    OperationId, OperationKind, OperationRequest, OperationState, OutputLimit, PathRoot, ReadFile,
-    RelPath, ResourceLimits, SandboxBackend, SandboxError, Sha256, StopProof, WorkspaceId,
+    BackendDescriptor, ByteSource, FileMode, FindFiles, Generation, MachineHandle, MachineSpec,
+    NetworkPolicy, OperationId, OperationKind, OperationRequest, OperationState, OutputLimit,
+    PathRoot, ReadFile, RelPath, ResourceLimits, SEARCH_MAX_BYTES, SandboxBackend, SandboxError,
+    SearchFiles, SearchMode, Sha256, StopProof, WorkspaceId,
 };
 
 fn ws() -> WorkspaceId {
@@ -69,6 +72,7 @@ fn write(
             sha256: Sha256::of(bytes),
             bytes: ByteSource::Inline(bytes.to_vec()),
             mode,
+            expected_sha256: None,
         },
     }
 }
@@ -283,6 +287,7 @@ async fn full_disk_fails_commands_and_writes_and_reports_exhausted() {
         kind: "fake".into(),
         supports_status_after_host_loss: false,
         enforces_disk_quota: true,
+        ..FakeSandboxBackend::new().describe()
     });
     let refused = fake.dispatch(&m, &exec("op-3", &m, "hi")).await;
     assert!(
@@ -431,4 +436,76 @@ async fn stop_and_usage_let_finished_programs_land_first() {
         Ok(StopProof::Stopped)
     );
     assert_eq!(fake.volume_file(&ws(), "b"), Some(bytes.to_vec()));
+}
+
+#[tokio::test]
+async fn a_protocol_one_guest_refuses_what_protocol_two_adds_and_starts_nothing() {
+    let fake = FakeSandboxBackend::new();
+    fake.set_guest_protocol(1);
+    let m = fake.ensure_machine(&spec(1)).await.unwrap();
+    assert_eq!(fake.guest_protocol(&m).await.unwrap(), 1);
+    let outdated = |outcome: &Result<_, SandboxError>| {
+        matches!(
+            outcome,
+            Err(SandboxError::ImageOutdated {
+                protocol: 1,
+                required: 2
+            })
+        )
+    };
+    let find = FindFiles {
+        root: PathRoot::Workspace,
+        path: RelPath::root(),
+        pattern: "*".into(),
+        max_results: 10,
+    };
+    assert!(outdated(&fake.find(&m, &find).await.map(|_| ())));
+    let search = SearchFiles {
+        root: PathRoot::Workspace,
+        path: RelPath::root(),
+        pattern: "x".into(),
+        glob: None,
+        file_type: None,
+        mode: SearchMode::Content,
+        case_insensitive: false,
+        before_context: 0,
+        after_context: 0,
+        multiline: false,
+        line_numbers: true,
+        offset: 0,
+        head_limit: None,
+        max_bytes: SEARCH_MAX_BYTES,
+    };
+    assert!(outdated(&fake.search(&m, &search).await.map(|_| ())));
+    let mut cas = write("op-cas", &m, "a", b"a", FileMode::REGULAR);
+    if let OperationKind::WriteFile {
+        expected_sha256, ..
+    } = &mut cas.kind
+    {
+        *expected_sha256 = Some(Sha256::of(b"old"));
+    }
+    assert!(outdated(&fake.dispatch(&m, &cas).await.map(|_| ())));
+    let archive = TarBuilder::new().file("f", false, b"f").finish();
+    let unpack = OperationRequest {
+        kind: OperationKind::Unpack {
+            root: PathRoot::Workspace,
+            path: RelPath::parse("clone").unwrap(),
+            sha256: Sha256::of(&archive),
+            size: archive.len() as u64,
+            source: MemoryArchive::source(archive),
+        },
+        ..exec("op-unpack", &m, "unused")
+    };
+    assert!(outdated(&fake.dispatch(&m, &unpack).await.map(|_| ())));
+    assert_eq!(fake.dispatch_calls_total(), 2, "counted, never started");
+    assert_eq!(state(&fake, &m, "op-cas").await, OperationState::Unknown);
+    assert_eq!(state(&fake, &m, "op-unpack").await, OperationState::Unknown);
+    // A plain write still runs.
+    fake.dispatch(&m, &write("op-plain", &m, "a", b"a", FileMode::REGULAR))
+        .await
+        .unwrap();
+    assert_eq!(
+        state(&fake, &m, "op-plain").await,
+        OperationState::Succeeded { exit: 0 }
+    );
 }

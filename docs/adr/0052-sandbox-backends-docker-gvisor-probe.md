@@ -1239,3 +1239,29 @@ are recorded.
   registration passes it either way.
 - **gVisor's KVM platform.** Not planned. A host with KVM gets the
   microVM.
+
+## Implementation notes (2026-12-10, `describe`)
+
+Where the first implementation of sections 5.1, 5.4 and 7 differs from the
+text above. The decision text is unchanged.
+
+- **`boundary_verified`.** `BackendDescriptor` gains a third field beside
+  `boundary` and `unmet`: false when the boundary was assumed rather than
+  checked (no probe yet, a launcher that predates `describe`, or an unmet
+  item this server does not know). The assumed boundary is always
+  `SharedKernel`.
+- **Unknown values.** Section 5.1 reads an unknown boundary as
+  `SharedKernel`; C-24 keeps the sandbox off. The code follows C-24, the
+  stricter rule: an unknown boundary, an oversized string, too many unmet
+  items or an image digest the server does not accept make
+  `ContainerBackend::probe()` fail with `sandbox_unavailable`. An unknown
+  unmet item reads as `SharedKernel`, unverified.
+- **A failed probe drops the earlier answer.** After any probe error,
+  `describe` reports the fallback (`SharedKernel`, unverified) rather than
+  a boundary an earlier probe recorded.
+- **Runtime fields.** `runtime` and `runtime_version` are not descriptor
+  fields; `probe()` returns them beside the descriptor for the banner.
+- **Launchers.** The container and microVM launchers answer `Describe` with
+  `invalid_request` for now (the "predates `describe`" path). Nothing calls
+  `probe()` yet, so every backend reports `SharedKernel`, unverified, until
+  the host-side checks and the caller land.

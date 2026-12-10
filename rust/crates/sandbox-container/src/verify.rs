@@ -46,8 +46,15 @@ pub(crate) struct ReadAsked {
 }
 
 /// `file_data`: no bytes of a binary file unless raw, no bytes past the
-/// end of the file, no file larger than the request allows.
-pub(crate) fn file(asked: ReadAsked, header: &FileData) -> Result<(), Broken> {
+/// end of the file, no file larger than the request allows; a mode, when
+/// there is one, of permission bits only, and always one from a guest of
+/// protocol 2.
+pub(crate) fn file(asked: ReadAsked, protocol: u32, header: &FileData) -> Result<(), Broken> {
+    match header.mode {
+        Some(mode) if mode > 0o777 => return Err("a file mode with bits outside 0o777"),
+        None if protocol >= 2 => return Err("a file without its mode"),
+        _ => {}
+    }
     if header.binary && !asked.raw && header.len > 0 {
         return Err("bytes of a binary file for a text read");
     }
@@ -95,6 +102,31 @@ pub(crate) fn entries(
                 kind,
                 size: entry.size,
             })
+        })
+        .collect()
+}
+
+/// The paths of `found` for a find below `dir` of at most `max`: each a
+/// normalised relative path strictly below `dir`, none twice.
+pub(crate) fn found(dir: &RelPath, max: u32, paths: Vec<String>) -> Result<Vec<RelPath>, Broken> {
+    if paths.len() > max as usize {
+        return Err("more paths than the find allows");
+    }
+    let mut seen = std::collections::HashSet::new();
+    paths
+        .into_iter()
+        .map(|text| {
+            let path = RelPath::parse(&text).map_err(|_| "a found path is not relative")?;
+            if path.as_str() != text {
+                return Err("a found path is not normalised");
+            }
+            if path == *dir || !path.starts_with(dir) {
+                return Err("a found path lies outside the searched directory");
+            }
+            if !seen.insert(text) {
+                return Err("a path found twice");
+            }
+            Ok(path)
         })
         .collect()
 }

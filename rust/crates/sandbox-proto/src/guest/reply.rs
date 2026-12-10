@@ -62,6 +62,19 @@ pub enum Reply {
         /// The host must then not trust the figures for a quota check.
         complete: bool,
     },
+    /// Answer to `find`.
+    Found {
+        /// How the search ended: `matched`, `no_match`, `invalid_pattern`
+        /// (ripgrep refused the glob; no paths) or `timed_out`.
+        status: SearchStatus,
+        /// Paths below the request's root, newest modification first, at
+        /// most the requested count.
+        paths: Vec<String>,
+        /// True when paths were left out.
+        truncated: bool,
+    },
+    /// Answer to `search`; `len` bytes follow as a data stream.
+    Searched(SearchData),
     /// Answer to `shutdown`; the guest exits after it.
     Bye,
     /// The request failed. The code's fields sit beside `code` and
@@ -83,6 +96,38 @@ pub struct FileData {
     pub binary: bool,
     /// True when the read reached the end of the file.
     pub eof: bool,
+    /// Bytes in the data stream that follows.
+    pub len: u64,
+    /// Permission bits of the file, at most `0o777` (protocol 2; absent
+    /// from a protocol 1 guest).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
+}
+
+/// How a search ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchStatus {
+    /// Something matched; the stream holds the output lines.
+    Matched,
+    /// Nothing matched; the stream is empty.
+    NoMatch,
+    /// ripgrep refused the pattern, glob or type; the stream holds its
+    /// message (at most [`super::SEARCH_ERROR_MAX_BYTES`]).
+    InvalidPattern,
+    /// The search passed its deadline; the stream holds what was printed
+    /// before it.
+    TimedOut,
+}
+
+/// Header of a search answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchData {
+    /// How the search ended.
+    pub status: SearchStatus,
+    /// True when output was left out: past `head_limit`, the byte cap or
+    /// the guest's read bound.
+    pub truncated: bool,
     /// Bytes in the data stream that follows.
     pub len: u64,
 }
@@ -143,6 +188,9 @@ pub enum GuestErrorCode {
     NoSpace,
     /// The guest cannot take the request now.
     Busy,
+    /// A conditional write found content other than its
+    /// `expected_sha256` (or no file); nothing was written (protocol 2).
+    Stale,
     /// Any other failure inside the guest.
     Internal,
 }

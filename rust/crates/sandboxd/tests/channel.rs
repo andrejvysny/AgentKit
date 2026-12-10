@@ -32,6 +32,7 @@ async fn hello_with_another_generation_is_refused_and_closed() {
         .request(Request::Hello {
             protocol: PROTOCOL_VERSION,
             generation: GENERATION + 1,
+            max_protocol: None,
         })
         .await;
     assert_eq!(error_code(&reply), GuestErrorCode::GenerationMismatch);
@@ -53,6 +54,7 @@ async fn hello_with_another_protocol_is_refused() {
         .request(Request::Hello {
             protocol: PROTOCOL_VERSION + 1,
             generation: GENERATION,
+            max_protocol: None,
         })
         .await;
     assert_eq!(error_code(&reply), GuestErrorCode::ProtocolMismatch);
@@ -82,6 +84,7 @@ async fn a_second_hello_and_unknown_messages_are_invalid_requests() {
         .request(Request::Hello {
             protocol: PROTOCOL_VERSION,
             generation: GENERATION,
+            max_protocol: None,
         })
         .await;
     assert_eq!(error_code(&again), GuestErrorCode::InvalidRequest);
@@ -177,6 +180,7 @@ async fn run_keeps_dialing_until_the_host_listens() {
     let hello = Request::Hello {
         protocol: PROTOCOL_VERSION,
         generation: GENERATION,
+        max_protocol: None,
     };
     assert!(matches!(
         exchange(&mut stream, 1, hello).await,

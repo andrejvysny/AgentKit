@@ -740,6 +740,7 @@ dependencies = [
  "agentkit-memory",
  "agentkit-native",
  "agentkit-providers",
+ "agentkit-sandbox-proto",
  "agentkit-sessions",
  "agentkit-workspaces",
  "async-trait",

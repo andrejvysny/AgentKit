@@ -4,12 +4,12 @@
 
 use agentkit_egress::Target;
 use agentkit_sandbox_proto::guest::{
-    self, ExecRequest, GuestError, GuestErrorCode, Request, WriteRequest,
+    self, ExecRequest, GuestError, GuestErrorCode, Request, UnpackRequest, WriteRequest,
 };
 use agentkit_sandbox_proto::launcher::{LauncherError, LauncherErrorCode, Tier};
 use agentkit_workspaces::{
-    ByteSource, EXPORT_FILE_MAX_BYTES, Generation, NetworkPolicy, OperationKind, OperationRequest,
-    OperationState, OutputLimit, PathRoot, RelPath, ResourceLimits, SandboxError,
+    ArchiveSource, ByteSource, EXPORT_FILE_MAX_BYTES, Generation, NetworkPolicy, OperationKind,
+    OperationRequest, OperationState, OutputLimit, PathRoot, RelPath, ResourceLimits, SandboxError,
 };
 
 use crate::launcher::LauncherFailure;
@@ -46,8 +46,21 @@ fn output_limit(limit: OutputLimit) -> guest::OutputLimit {
     }
 }
 
-/// The guest request of `op`, and the bytes of a write.
-pub(crate) fn dispatch_request(op: &OperationRequest) -> (Request, Option<Vec<u8>>) {
+/// What follows a dispatch as its data stream.
+pub(crate) enum Payload {
+    /// A write's bytes.
+    Bytes(Vec<u8>),
+    /// An unpack's tar stream, read from its source while it is sent.
+    Archive {
+        /// The stream.
+        source: ArchiveSource,
+        /// Its announced length.
+        size: u64,
+    },
+}
+
+/// The guest request of `op`, and the data stream of a write or unpack.
+pub(crate) fn dispatch_request(op: &OperationRequest) -> (Request, Option<Payload>) {
     let id = op.id.as_str().to_owned();
     let args_sha256 = op.args_sha256.as_str().to_owned();
     match &op.kind {
@@ -74,6 +87,7 @@ pub(crate) fn dispatch_request(op: &OperationRequest) -> (Request, Option<Vec<u8
             sha256,
             bytes: ByteSource::Inline(bytes),
             mode,
+            expected_sha256,
         } => {
             let write = WriteRequest {
                 op: id,
@@ -83,8 +97,32 @@ pub(crate) fn dispatch_request(op: &OperationRequest) -> (Request, Option<Vec<u8
                 sha256: sha256.as_str().to_owned(),
                 size: bytes.len() as u64,
                 mode: mode.bits(),
+                expected_sha256: expected_sha256
+                    .as_ref()
+                    .map(|digest| digest.as_str().to_owned()),
             };
-            (Request::Write(write), Some(bytes.clone()))
+            (Request::Write(write), Some(Payload::Bytes(bytes.clone())))
+        }
+        OperationKind::Unpack {
+            root: tree,
+            path,
+            sha256,
+            size,
+            source,
+        } => {
+            let unpack = UnpackRequest {
+                op: id,
+                args_sha256,
+                root: root(*tree),
+                path: path.as_str().to_owned(),
+                sha256: sha256.as_str().to_owned(),
+                size: *size,
+            };
+            let payload = Payload::Archive {
+                source: source.clone(),
+                size: *size,
+            };
+            (Request::Unpack(unpack), Some(payload))
         }
     }
 }
@@ -135,6 +173,7 @@ pub(crate) fn code_name(code: GuestErrorCode) -> &'static str {
         GuestErrorCode::NoSpace => "no_space",
         GuestErrorCode::Busy => "busy",
         GuestErrorCode::Internal => "internal",
+        GuestErrorCode::Stale => "stale",
     }
 }
 

@@ -213,6 +213,42 @@ pub fn unlink_at(_dir: &File, _name: &str) -> io::Result<()> {
     Err(unsupported())
 }
 
+/// `unlinkat(2)` with `AT_REMOVEDIR`: remove the empty directory `name`
+/// below the open directory `dir`; a link of that name is refused
+/// (`ENOTDIR`), never followed.
+#[cfg(unix)]
+pub fn remove_dir_at(dir: &File, name: &str) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let name = cstr(name)?;
+    // SAFETY: `dir` is an open descriptor kept alive by the borrow and
+    // `name` is a valid NUL-terminated string that outlives the call.
+    check(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) })
+}
+
+/// See [`remove_dir_at`].
+#[cfg(not(unix))]
+pub fn remove_dir_at(_dir: &File, _name: &str) -> io::Result<()> {
+    Err(unsupported())
+}
+
+/// `symlinkat(2)`: create the link `name` below the open directory `dir`
+/// pointing at `target`. The target is stored as given and not resolved;
+/// an existing `name` is refused (`EEXIST`).
+#[cfg(unix)]
+pub fn symlink_at(target: &str, dir: &File, name: &str) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let (target, name) = (cstr(target)?, cstr(name)?);
+    // SAFETY: `dir` is an open descriptor kept alive by the borrow and both
+    // strings are valid NUL-terminated strings that outlive the call.
+    check(unsafe { libc::symlinkat(target.as_ptr(), dir.as_raw_fd(), name.as_ptr()) })
+}
+
+/// See [`symlink_at`].
+#[cfg(not(unix))]
+pub fn symlink_at(_target: &str, _dir: &File, _name: &str) -> io::Result<()> {
+    Err(unsupported())
+}
+
 /// The real filesystem location of an open DIRECTORY descriptor; `None`
 /// where the platform offers no way to ask. Callers that get `None` (or a
 /// path spelled differently than the root) must decide containment by
@@ -458,5 +494,27 @@ mod tests {
         unlock_exclusive(&holder).unwrap();
         assert!(try_lock_exclusive(&rival).unwrap(), "released lock retakes");
         unlock_exclusive(&rival).unwrap();
+    }
+
+    #[test]
+    fn symlink_at_stores_the_target_and_remove_dir_at_takes_only_empty_dirs() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = open_dir_nofollow(root.path()).unwrap();
+        symlink_at("../elsewhere", &dir, "link").unwrap();
+        let target = std::fs::read_link(root.path().join("link")).unwrap();
+        assert_eq!(target, Path::new("../elsewhere"));
+        let error = symlink_at("x", &dir, "link").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        std::fs::create_dir(root.path().join("full")).unwrap();
+        std::fs::write(root.path().join("full/f"), b"x").unwrap();
+        assert!(remove_dir_at(&dir, "full").is_err(), "not empty");
+        std::fs::create_dir(root.path().join("empty")).unwrap();
+        remove_dir_at(&dir, "empty").unwrap();
+        assert!(!root.path().join("empty").exists());
+        // A link to a directory is refused, never followed.
+        std::fs::create_dir(root.path().join("kept")).unwrap();
+        symlink_at("kept", &dir, "to_kept").unwrap();
+        assert!(remove_dir_at(&dir, "to_kept").is_err());
+        assert!(root.path().join("kept").is_dir());
     }
 }

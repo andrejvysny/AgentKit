@@ -146,7 +146,7 @@ impl OperationPhase {
 pub enum OperationKindTag {
     /// A shell command.
     Exec,
-    /// A file write (including a copy-in).
+    /// A file write (including a copy-in and an unpack).
     WriteFile,
 }
 
@@ -266,6 +266,63 @@ pub enum ByteSource {
     Inline(Vec<u8>),
 }
 
+/// Receipt exit of a write whose target was not the file the caller read
+/// (`expected_sha256`, protocol 2): the target is left as it was. Equal
+/// to the guest protocol's `EXIT_STALE`.
+pub const EXIT_STALE: i32 = 116;
+/// Receipt exit of a write or unpack that found the volume full. Equal to
+/// the guest protocol's `EXIT_NO_SPACE`.
+pub const EXIT_NO_SPACE: i32 = 28;
+/// Receipt exit of an unpack whose archive broke a rule (a path leaving
+/// the tree, a device, a hard link, a link pointing out, a duplicate).
+/// Equal to the guest protocol's `EXIT_UNPACK_REFUSED`.
+pub const EXIT_UNPACK_REFUSED: i32 = 22;
+/// Receipt exit of an unpack over a limit (entries, one file, total).
+/// Equal to the guest protocol's `EXIT_UNPACK_TOO_LARGE`.
+pub const EXIT_UNPACK_TOO_LARGE: i32 = 27;
+/// Largest tar stream one unpack takes: 1.5 GiB, room for 1 GiB of
+/// content and the headers of 50,000 entries.
+pub const UNPACK_STREAM_MAX_BYTES: u64 = 1536 * 1024 * 1024;
+
+/// A source of an unpack's tar stream that can be read from the start
+/// more than once: once to hash and once to send, or again after a
+/// redelivery. The stream is never held in memory whole.
+pub trait ArchiveBytes: Send + Sync {
+    /// A reader positioned at the first byte of the stream.
+    fn open(&self) -> std::io::Result<Box<dyn std::io::Read + Send>>;
+}
+
+/// The tar stream of an unpack. Two sources are equal only when they are
+/// the same source.
+#[derive(Clone)]
+pub struct ArchiveSource(std::sync::Arc<dyn ArchiveBytes>);
+
+impl ArchiveSource {
+    /// Wrap a source.
+    pub fn new(bytes: std::sync::Arc<dyn ArchiveBytes>) -> Self {
+        Self(bytes)
+    }
+
+    /// A reader at the start of the stream.
+    pub fn open(&self) -> std::io::Result<Box<dyn std::io::Read + Send>> {
+        self.0.open()
+    }
+}
+
+impl std::fmt::Debug for ArchiveSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ArchiveSource(..)")
+    }
+}
+
+impl PartialEq for ArchiveSource {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ArchiveSource {}
+
 /// What one mutating operation does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OperationKind {
@@ -293,15 +350,51 @@ pub enum OperationKind {
         bytes: ByteSource,
         /// Mode of the written file.
         mode: FileMode,
+        /// Compare-and-swap (guest protocol 2): the digest the target
+        /// must still have just before the rename. A target that is
+        /// missing, not a regular file or changed is left alone and the
+        /// receipt is `failed` with [`EXIT_STALE`].
+        expected_sha256: Option<Sha256>,
+    },
+    /// Create one directory from a tar stream (guest protocol 2). The
+    /// directory must not exist; it appears whole or not at all.
+    Unpack {
+        /// The tree `path` is below.
+        root: PathRoot,
+        /// The directory to create.
+        path: RelPath,
+        /// Digest of the whole stream; the guest verifies it before the
+        /// rename.
+        sha256: Sha256,
+        /// Length of the stream, at most [`UNPACK_STREAM_MAX_BYTES`].
+        size: u64,
+        /// The stream.
+        source: ArchiveSource,
     },
 }
 
 impl OperationKind {
-    /// The projection tag.
+    /// The projection tag. An unpack writes files and records as
+    /// [`OperationKindTag::WriteFile`], as a copy-in does.
     pub fn tag(&self) -> OperationKindTag {
         match self {
             OperationKind::Exec { .. } => OperationKindTag::Exec,
-            OperationKind::WriteFile { .. } => OperationKindTag::WriteFile,
+            OperationKind::WriteFile { .. } | OperationKind::Unpack { .. } => {
+                OperationKindTag::WriteFile
+            }
+        }
+    }
+
+    /// The lowest guest protocol that carries this operation: 2 for an
+    /// unpack and a compare-and-swap write, else 1.
+    pub fn guest_protocol(&self) -> u32 {
+        match self {
+            OperationKind::Unpack { .. }
+            | OperationKind::WriteFile {
+                expected_sha256: Some(_),
+                ..
+            } => 2,
+            OperationKind::Exec { .. } | OperationKind::WriteFile { .. } => 1,
         }
     }
 }

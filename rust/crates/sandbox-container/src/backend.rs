@@ -12,6 +12,7 @@ use agentkit_workspaces::{
 };
 
 use crate::config::{ContainerBackendConfig, ContainerConfigError};
+use crate::describe::Described;
 use crate::launcher::{LauncherClient, LauncherFailure};
 use crate::machine::Now;
 use crate::mapping;
@@ -59,6 +60,8 @@ pub(crate) struct Inner {
     pub(crate) registry: Registry,
     /// The clock of `ports.runtime`, for the machines' exec deadlines.
     pub(crate) now: Now,
+    /// What the launcher said its machines are, once probed.
+    pub(crate) described: Described,
     serial: AtomicU64,
 }
 
@@ -78,6 +81,7 @@ impl ContainerBackend {
             launcher,
             registry: Registry::default(),
             now,
+            described: Described::default(),
             serial: AtomicU64::new(1),
         };
         Ok(Self {

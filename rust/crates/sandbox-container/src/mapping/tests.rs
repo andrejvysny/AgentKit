@@ -142,3 +142,43 @@ fn limits_become_a_tier_and_grants_targets() {
     let shown: Vec<String> = targets.iter().map(ToString::to_string).collect();
     assert_eq!(shown, ["pypi.org:443", "10.0.0.1:80"]);
 }
+
+#[test]
+fn the_guest_exit_codes_and_limits_agree_with_the_port() {
+    use agentkit_sandbox_proto::guest as wire;
+    assert_eq!(agentkit_workspaces::EXIT_NO_SPACE, wire::EXIT_NO_SPACE);
+    assert_eq!(agentkit_workspaces::EXIT_STALE, wire::EXIT_STALE);
+    assert_eq!(
+        agentkit_workspaces::EXIT_UNPACK_REFUSED,
+        wire::EXIT_UNPACK_REFUSED
+    );
+    assert_eq!(
+        agentkit_workspaces::EXIT_UNPACK_TOO_LARGE,
+        wire::EXIT_UNPACK_TOO_LARGE
+    );
+    assert_eq!(
+        agentkit_workspaces::UNPACK_STREAM_MAX_BYTES,
+        wire::UNPACK_STREAM_MAX_BYTES
+    );
+    assert_eq!(
+        u64::from(agentkit_workspaces::FIND_MAX_RESULTS),
+        u64::from(wire::FIND_MAX_RESULTS)
+    );
+    assert_eq!(
+        agentkit_workspaces::SEARCH_MAX_BYTES,
+        wire::SEARCH_MAX_BYTES
+    );
+    assert_eq!(
+        agentkit_workspaces::SEARCH_PATTERN_MAX_BYTES as u64,
+        wire::SEARCH_PATTERN_MAX_BYTES as u64
+    );
+    assert_eq!(
+        u64::from(agentkit_workspaces::SEARCH_CONTEXT_MAX),
+        u64::from(wire::SEARCH_CONTEXT_MAX)
+    );
+}
+
+#[test]
+fn stale_reads_as_its_own_code() {
+    assert_eq!(code_name(GuestErrorCode::Stale), "stale");
+}

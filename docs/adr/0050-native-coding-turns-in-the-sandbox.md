@@ -1168,3 +1168,41 @@ Nothing below has run. Each item names its evidence.
 - **Protocol 1 coexistence.** Whether the host keeps speaking protocol 1 to
   older images for Chat and agent runs, or forces the image update on all
   workspaces at once.
+
+## Implementation notes (2026-12-10, guest protocol v2)
+
+Where the first implementation of section 2 and section 4 differs from the
+text above. The decision text is unchanged; these notes record what the
+code does and why.
+
+- **Version negotiation instead of a recorded version.** `Hello` carries an
+  optional `max_protocol`. The host offers `MIN_PROTOCOL_VERSION` (1) up to
+  `PROTOCOL_VERSION` (2); a version 2 guest answers the highest version
+  both speak, and a version 1 guest ignores the field and answers 1. This
+  is still one handshake on the one control connection, so "no version
+  fallback" holds: nothing is retried. The adapter keeps the agreed
+  version per machine and refuses `find`, `search`, `unpack` and a
+  compare-and-swap write on a version 1 guest with
+  `sandbox_image_outdated` before anything is sent; `WorkspaceService`
+  checks before it inserts the operation row. The "Open check" on the
+  inventory field is therefore not needed for refusal.
+- **Unpack staging.** The guest stages in a sibling directory
+  `.sandboxd-unpack-<random>` (mode 0700 while it fills, 0755 when
+  published) beside the target, not in `.sandbox/staging/<op>`, so the
+  final rename stays within one directory descriptor and one file system.
+  A staging directory left by a supervisor that dies mid-unpack is not
+  swept yet.
+- **Unpack limits.** At most 50,000 paths, counting the parent directories
+  entries imply but do not list, 256 MiB per file, 1 GiB of content and a
+  1.5 GiB stream. Refusals record `failed` with exit 22 (refused), 27 (too
+  large) or 28 (no space); digest, size and existing-target failures
+  record exit 1.
+- **Ledger tag.** `OperationKind::Unpack` is stored under the `write_file`
+  tag, so the store's kind check and `SCHEMA_VERSION` are unchanged.
+- **Stale writes.** A compare-and-swap write whose target changed answers
+  `Error(Stale)` and records `failed` with exit 116; the host observes that
+  receipt rather than marking the operation uncertain.
+- **Find and search.** `Found` carries a status (`matched`, `no_match`,
+  `invalid_pattern`, `timed_out`) like `Searched`. Find includes hidden
+  and ignored files, excludes `.git` and sorts newest first; search sorts
+  by path for stable pagination.

@@ -71,6 +71,80 @@ pub enum Request {
     /// Every workspace the launcher holds a container or volume for, as
     /// the runtime lists them. Changes nothing. Answers `inventory`.
     Inventory,
+    /// What boundary this launcher's machines have, from host-side checks
+    /// only, never from a guest (ADR 0052 §5.1). Changes nothing. Answers
+    /// `described`. A launcher that predates it answers `invalid_request`,
+    /// and the adapter then assumes [`Boundary::SharedKernel`].
+    Describe,
+}
+
+/// Longest text field of a `described` answer, in bytes.
+pub const DESCRIBE_TEXT_MAX_BYTES: usize = 128;
+/// Most recorded items a `described` answer lists.
+pub const DESCRIBE_UNMET_MAX: usize = 16;
+
+/// The isolation boundary of a launcher's machines (ADR 0052 §5.4),
+/// weakest first. A value this crate does not know reads as
+/// [`Boundary::Unknown`]; the adapter treats it as the weakest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Boundary {
+    /// Containers on the host kernel (runc, crun).
+    SharedKernel,
+    /// A user-space kernel (gVisor).
+    UserSpaceKernel,
+    /// A hypervisor run by a vendor's stack (Docker Sandboxes).
+    #[serde(rename = "vendor_microvm")]
+    VendorMicroVm,
+    /// A hypervisor and a guest kernel of our own.
+    #[serde(rename = "microvm")]
+    MicroVm,
+    /// A value from a newer launcher.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A recorded checklist item (ADR 0052 §1, R-1 to R-9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordedItem {
+    /// R-1: no network device in the guest.
+    R1,
+    /// R-2: AgentKit owns kernel config, init and boot command line.
+    R2,
+    /// R-3: the boundary is a hypervisor.
+    R3,
+    /// R-4: every component is ours or a pinned open-source runtime.
+    R4,
+    /// R-5: hard disk quota.
+    R5,
+    /// R-6: status after host loss.
+    R6,
+    /// R-7: no state shared with the owner's other use of the tool.
+    R7,
+    /// R-8: the guest reaches no host endpoint but its own.
+    R8,
+    /// R-9: the machine never outlives its host-side process.
+    R9,
+    /// A value from a newer launcher.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The answer to `describe`, computed by host-side checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Description {
+    /// The machines' isolation boundary.
+    pub boundary: Boundary,
+    /// The runtime, for example `runc`, `runsc`, `vz` or `sbx`; at most
+    /// [`DESCRIBE_TEXT_MAX_BYTES`].
+    pub runtime: String,
+    /// Its version; at most [`DESCRIBE_TEXT_MAX_BYTES`].
+    pub runtime_version: String,
+    /// The image this launcher starts for new workspaces.
+    pub image_digest: String,
+    /// Recorded items not met; at most [`DESCRIBE_UNMET_MAX`].
+    pub unmet: Vec<RecordedItem>,
 }
 
 /// What the launcher holds for one workspace.
@@ -135,6 +209,8 @@ pub enum Reply {
         /// The workspaces held, in no particular order.
         workspaces: Vec<HeldWorkspace>,
     },
+    /// Answer to `describe`.
+    Described(Description),
     /// The request completed.
     Done,
     /// The request was refused or failed. The code's fields sit beside

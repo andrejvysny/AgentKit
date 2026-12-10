@@ -185,6 +185,18 @@ pub enum SandboxError {
         /// The workspace's recorded image.
         image_digest: String,
     },
+    /// The workspace's machine speaks an older guest protocol than the
+    /// request needs; the owner updates the workspace image (ADR 0041)
+    /// first. Nothing was sent to the guest.
+    #[error(
+        "the sandbox image speaks guest protocol {protocol}, this needs {required}; update the sandbox image"
+    )]
+    ImageOutdated {
+        /// The version the machine speaks.
+        protocol: u32,
+        /// The version the request needs.
+        required: u32,
+    },
     /// A file, machine or record does not exist.
     #[error("{what} not found")]
     NotFound {
@@ -224,6 +236,7 @@ impl SandboxError {
             SandboxError::OperationConflict(_) => "sandbox_operation_conflict",
             SandboxError::StaleGeneration { .. } => "sandbox_stale_generation",
             SandboxError::ImageUnavailable { .. } => "sandbox_image_unavailable",
+            SandboxError::ImageOutdated { .. } => "sandbox_image_outdated",
             SandboxError::NotFound { .. } => "sandbox_not_found",
             SandboxError::Cancelled => "sandbox_cancelled",
             SandboxError::Backend { .. } => "sandbox_backend_failed",
@@ -258,5 +271,10 @@ mod tests {
             workspace_id: WorkspaceId::new("w1"),
         };
         assert_eq!(SandboxError::from(lost).code(), "sandbox_store_failed");
+        let outdated = SandboxError::ImageOutdated {
+            protocol: 1,
+            required: 2,
+        };
+        assert_eq!(outdated.code(), "sandbox_image_outdated");
     }
 }

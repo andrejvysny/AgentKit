@@ -10,8 +10,11 @@
 //!   environment from the image's environment file, output through a pipe
 //!   into `/workspace/.sandbox/logs/<op>.log` bounded by the output limit,
 //!   deadline, cancel, and one receipt per operation id.
-//! - Files: atomic, digest-checked writes; bounded reads and listings; a
-//!   usage count that says when part of a tree could not be measured.
+//! - Files: atomic, digest-checked writes (compare-and-swap with
+//!   protocol 2); bounded reads and listings; a usage count that says when
+//!   part of a tree could not be measured; `find` and `search` through the
+//!   image's ripgrep with a fixed argv; `unpack` of a checked tar stream
+//!   into a new directory.
 //!   Every path below `/workspace` and `/home/agent` is resolved one
 //!   component at a time without following links.
 //! - Processes: what ends with an operation depends on the
@@ -41,12 +44,14 @@ mod optable;
 mod output;
 mod paths;
 mod reaper;
+mod search;
 mod server;
 mod shim;
 // Only a vsock guest (Linux) accepts its control channel; the tests drive
 // the same accept path over a unix listener everywhere.
 #[cfg(any(target_os = "linux", test))]
 mod transport;
+mod unpack;
 mod usage;
 mod write;
 

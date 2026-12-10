@@ -26,6 +26,7 @@ fn write_kind(file: &FileRef, bytes: &[u8], mode: FileMode) -> OperationKind {
         sha256: Sha256::of(bytes),
         bytes: ByteSource::Inline(bytes.to_vec()),
         mode,
+        expected_sha256: None,
     }
 }
 

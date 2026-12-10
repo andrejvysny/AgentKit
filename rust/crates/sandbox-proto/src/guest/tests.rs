@@ -36,8 +36,14 @@ fn exec_request() -> ExecRequest {
 fn requests() -> Vec<Request> {
     vec![
         Request::Hello {
-            protocol: crate::PROTOCOL_VERSION,
+            protocol: crate::MIN_PROTOCOL_VERSION,
             generation: u64::MAX,
+            max_protocol: Some(crate::PROTOCOL_VERSION),
+        },
+        Request::Hello {
+            protocol: 1,
+            generation: 0,
+            max_protocol: None,
         },
         Request::Exec(exec_request()),
         Request::Write(WriteRequest {
@@ -48,6 +54,17 @@ fn requests() -> Vec<Request> {
             sha256: digest(),
             size: 5,
             mode: 0o755,
+            expected_sha256: None,
+        }),
+        Request::Write(WriteRequest {
+            op: "op-3".into(),
+            args_sha256: digest(),
+            root: PathRoot::Workspace,
+            path: "src/main.rs".into(),
+            sha256: digest(),
+            size: 0,
+            mode: 0o644,
+            expected_sha256: Some(digest()),
         }),
         Request::Status { op: "op-1".into() },
         Request::Output {
@@ -71,6 +88,36 @@ fn requests() -> Vec<Request> {
             max_entries: 500,
         }),
         Request::Usage,
+        Request::Find(FindRequest {
+            root: PathRoot::Workspace,
+            path: "code/s1".into(),
+            pattern: "**/*.{json,yaml}".into(),
+            max_results: FIND_MAX_RESULTS,
+        }),
+        Request::Search(SearchRequest {
+            root: PathRoot::Workspace,
+            path: String::new(),
+            pattern: "-z|--pre".into(),
+            glob: Some("*.rs".into()),
+            file_type: Some("rust".into()),
+            mode: SearchMode::Content,
+            case_insensitive: true,
+            before_context: 2,
+            after_context: 0,
+            multiline: false,
+            line_numbers: true,
+            offset: 10,
+            head_limit: Some(50),
+            max_bytes: 51_200,
+        }),
+        Request::Unpack(UnpackRequest {
+            op: "clone:ab".into(),
+            args_sha256: digest(),
+            root: PathRoot::Home,
+            path: "code/s1".into(),
+            sha256: digest(),
+            size: 10_240,
+        }),
         Request::Shutdown,
     ]
 }
@@ -109,6 +156,7 @@ fn error_codes() -> Vec<GuestErrorCode> {
         GuestErrorCode::GenerationMismatch,
         GuestErrorCode::NoSpace,
         GuestErrorCode::Busy,
+        GuestErrorCode::Stale,
         GuestErrorCode::Internal,
     ]
 }
@@ -143,6 +191,40 @@ fn replies() -> Vec<Reply> {
             binary: true,
             eof: false,
             len: 0,
+            mode: None,
+        }),
+        Reply::FileData(FileData {
+            size: 9,
+            mtime_ms: 1,
+            binary: false,
+            eof: true,
+            len: 9,
+            mode: Some(0o755),
+        }),
+        Reply::Found {
+            status: SearchStatus::Matched,
+            paths: vec!["code/s1/b.rs".into(), "code/s1/a.rs".into()],
+            truncated: true,
+        },
+        Reply::Searched(SearchData {
+            status: SearchStatus::Matched,
+            truncated: false,
+            len: 12,
+        }),
+        Reply::Searched(SearchData {
+            status: SearchStatus::InvalidPattern,
+            truncated: false,
+            len: 40,
+        }),
+        Reply::Searched(SearchData {
+            status: SearchStatus::NoMatch,
+            truncated: false,
+            len: 0,
+        }),
+        Reply::Searched(SearchData {
+            status: SearchStatus::TimedOut,
+            truncated: true,
+            len: 3,
         }),
         Reply::Entries {
             entries: entries(),
@@ -196,7 +278,11 @@ fn every_reply_round_trips() {
 
 #[test]
 fn wire_shapes_are_tagged_snake_case() {
-    let exec = serde_json::to_value(RequestEnvelope::new(1, requests().remove(1))).unwrap();
+    let exec = requests()
+        .into_iter()
+        .find(|r| matches!(r, Request::Exec(_)))
+        .unwrap();
+    let exec = serde_json::to_value(RequestEnvelope::new(1, exec)).unwrap();
     assert_eq!(exec["body"]["type"], "exec");
     assert_eq!(exec["body"]["output_limit"]["max_lines"], json!(null));
     assert_eq!(exec["body"]["timeout_ms"], 120_000);
@@ -250,6 +336,11 @@ fn refuses_unknown_types_codes_and_bad_numbers() {
         json!({"type": "format_disk"}),
         json!({"type": "status"}),
         json!({"type": "hello", "protocol": -1, "generation": 1}),
+        json!({"type": "hello", "protocol": 1, "generation": 1, "max_protocol": -2}),
+        json!({"type": "search", "root": "workspace", "path": "", "pattern": "x",
+               "glob": null, "file_type": null, "mode": "regex", "case_insensitive": false,
+               "before_context": 0, "after_context": 0, "multiline": false,
+               "line_numbers": true, "offset": 0, "head_limit": null, "max_bytes": 1}),
         json!({"type": "hello", "protocol": 1, "generation": 1.5}),
         json!({"type": "write", "op": "o", "args_sha256": "", "root": "etc",
                "path": "p", "sha256": "", "size": 1, "mode": 420}),
@@ -269,4 +360,97 @@ fn refuses_unknown_types_codes_and_bad_numbers() {
             "{bad}"
         );
     }
+}
+
+/// Protocol 1 peers must keep working: a v1 host's messages parse, and a
+/// v2 host's messages to a v1 guest carry nothing a v1 guest would
+/// misread (ADR 0050 §2, "No version fallback").
+#[test]
+fn protocol_one_shapes_are_unchanged() {
+    // What a protocol 1 host sends: no `max_protocol`, no `expected_sha256`.
+    let hello: Request =
+        serde_json::from_value(json!({"type": "hello", "protocol": 1, "generation": 4})).unwrap();
+    assert_eq!(
+        hello,
+        Request::Hello {
+            protocol: 1,
+            generation: 4,
+            max_protocol: None
+        }
+    );
+    let v1_write = json!({"type": "write", "op": "o", "args_sha256": digest(),
+        "root": "workspace", "path": "p", "sha256": digest(), "size": 1, "mode": 420});
+    let write: Request = serde_json::from_value(v1_write.clone()).unwrap();
+    let Request::Write(parsed) = &write else {
+        panic!("a write");
+    };
+    assert_eq!(parsed.expected_sha256, None);
+    assert_eq!(
+        serde_json::to_value(&write).unwrap(),
+        v1_write,
+        "an unconditional write is byte-identical to protocol 1"
+    );
+    // What a protocol 1 guest answers: `file_data` without `mode`.
+    let data: Reply = serde_json::from_value(json!({"type": "file_data", "size": 1,
+        "mtime_ms": 0, "binary": false, "eof": true, "len": 1}))
+    .unwrap();
+    assert!(matches!(data, Reply::FileData(FileData { mode: None, .. })));
+    // A hello offering 1..=2 still carries `protocol: 1` for a v1 guest's
+    // equality check, and the ceiling as a field serde skips when unknown.
+    let offer = Request::Hello {
+        protocol: crate::MIN_PROTOCOL_VERSION,
+        generation: 4,
+        max_protocol: Some(crate::PROTOCOL_VERSION),
+    };
+    assert_eq!(
+        serde_json::to_value(&offer).unwrap(),
+        json!({"type": "hello", "protocol": 1, "generation": 4, "max_protocol": 2})
+    );
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum V1Request {
+        Hello { protocol: u32, generation: u64 },
+    }
+    let as_v1: V1Request = serde_json::from_value(serde_json::to_value(&offer).unwrap()).unwrap();
+    assert_eq!(
+        as_v1,
+        V1Request::Hello {
+            protocol: 1,
+            generation: 4
+        },
+        "a v1 guest's type ignores the ceiling"
+    );
+}
+
+#[test]
+fn new_requests_and_replies_are_tagged_snake_case() {
+    let all = requests();
+    let find = all.iter().find(|r| matches!(r, Request::Find(_))).unwrap();
+    assert_eq!(serde_json::to_value(find).unwrap()["type"], "find");
+    let search = all
+        .iter()
+        .find(|r| matches!(r, Request::Search(_)))
+        .unwrap();
+    let search = serde_json::to_value(search).unwrap();
+    assert_eq!(search["type"], "search");
+    assert_eq!(search["mode"], "content");
+    let unpack = all
+        .iter()
+        .find(|r| matches!(r, Request::Unpack(_)))
+        .unwrap();
+    assert_eq!(serde_json::to_value(unpack).unwrap()["type"], "unpack");
+    let stale = Reply::Error(GuestError {
+        code: GuestErrorCode::Stale,
+        message: String::new(),
+    });
+    assert_eq!(serde_json::to_value(stale).unwrap()["code"], "stale");
+    let searched = Reply::Searched(SearchData {
+        status: SearchStatus::InvalidPattern,
+        truncated: false,
+        len: 1,
+    });
+    assert_eq!(
+        serde_json::to_value(searched).unwrap(),
+        json!({"type": "searched", "status": "invalid_pattern", "truncated": false, "len": 1})
+    );
 }

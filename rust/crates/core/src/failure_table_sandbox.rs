@@ -81,6 +81,13 @@ pub(crate) static SANDBOX: &[Spec] = &[
         "Call the tool again; it runs on the current machine.",
     ),
     s(
+        "sandbox_image_outdated",
+        C::Precondition,
+        false,
+        "The sandbox's image is too old for this tool; nothing ran.",
+        "Use the other sandbox tools, and tell the owner the image needs an update.",
+    ),
+    s(
         "sandbox_not_found",
         C::InvalidValue,
         true,

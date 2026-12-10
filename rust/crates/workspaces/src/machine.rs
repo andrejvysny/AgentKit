@@ -22,6 +22,61 @@ pub struct BackendDescriptor {
     /// True when the disk quota is a hard limit of the storage; false when
     /// the service must check usage before each mutating operation.
     pub enforces_disk_quota: bool,
+    /// The isolation boundary between the workload and the host, from
+    /// host-side checks, never from what a guest reports (ADR 0052 §5.4).
+    #[serde(default)]
+    pub boundary: SandboxBoundary,
+    /// True when the backend checked `boundary`; false when it assumed it
+    /// (a launcher that cannot describe itself answers
+    /// [`SandboxBoundary::SharedKernel`], never more).
+    #[serde(default)]
+    pub boundary_verified: bool,
+    /// Recorded checklist items (R-1..R-9) this backend does not meet.
+    #[serde(default)]
+    pub unmet: Vec<RecordedItem>,
+}
+
+/// The isolation boundary of a backend, weakest first (ADR 0052 §5.4).
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxBoundary {
+    /// A container on the host kernel (runc, crun).
+    #[default]
+    SharedKernel,
+    /// A user-space kernel between the workload and the host (gVisor).
+    UserSpaceKernel,
+    /// A hypervisor run by a vendor tool (Docker Sandboxes).
+    #[serde(rename = "vendor_microvm")]
+    VendorMicroVm,
+    /// A hypervisor AgentKit starts itself.
+    #[serde(rename = "microvm")]
+    MicroVm,
+}
+
+/// One recorded item of the backend checklist (ADR 0052 §1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordedItem {
+    /// R-1.
+    R1,
+    /// R-2.
+    R2,
+    /// R-3.
+    R3,
+    /// R-4.
+    R4,
+    /// R-5.
+    R5,
+    /// R-6.
+    R6,
+    /// R-7.
+    R7,
+    /// R-8.
+    R8,
+    /// R-9.
+    R9,
 }
 
 /// What a backend holds for one workspace, read from the runtime itself
@@ -123,6 +178,9 @@ pub struct FileChunk {
     pub bytes: Vec<u8>,
     /// True when the read reached the end of the file.
     pub eof: bool,
+    /// Permission bits (at most `0o777`), when the guest reports them
+    /// (protocol 2). An edit keeps them on the file it writes back.
+    pub mode: Option<u32>,
 }
 
 /// A bounded, non-mutating directory listing.

@@ -16,6 +16,15 @@
 //!   directory applies the workspace's grants and stamps each refusal with
 //!   the operation dispatched last.
 //!
+//! - Protocol: the adapter offers guest protocols 1 to 2 in `hello` and
+//!   keeps the one the guest agrees; find, search, compare-and-swap
+//!   writes and unpack need 2 and are refused before they are sent to an
+//!   older guest (`sandbox_image_outdated`).
+//! - Descriptor: [`ContainerBackend::probe`] asks the launcher to
+//!   `describe` its machines (ADR 0052 §5); until it succeeds, and for a
+//!   launcher that predates it, the descriptor names the weakest boundary,
+//!   unverified.
+//!
 //! The supervisor shares the workload's uid, so every guest reply is
 //! untrusted: the adapter bounds every stream before it stores a byte,
 //! checks paths, sequences and sizes against the request, and never lets
@@ -26,6 +35,7 @@
 mod backend;
 mod channel;
 mod config;
+mod describe;
 mod expect;
 mod guest;
 mod launcher;
@@ -39,3 +49,4 @@ mod verify;
 
 pub use backend::ContainerBackend;
 pub use config::{ContainerBackendConfig, ContainerConfigError};
+pub use describe::LauncherProbe;

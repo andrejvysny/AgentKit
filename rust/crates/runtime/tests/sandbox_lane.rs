@@ -450,6 +450,10 @@ fn service_errors() -> Vec<SandboxError> {
             requested: Generation(1),
             current: Generation(2),
         },
+        SandboxError::ImageOutdated {
+            protocol: 1,
+            required: 2,
+        },
         SandboxError::NotFound { what: reason() },
         SandboxError::Cancelled,
         SandboxError::Backend { reason: reason() },

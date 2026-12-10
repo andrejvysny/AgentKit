@@ -80,6 +80,10 @@ pub struct Config {
     pub env_file: PathBuf,
     /// The shell a command runs through as `<shell> -c <command>`.
     pub shell: PathBuf,
+    /// The image's ripgrep, by absolute path, that `find` and `search`
+    /// run (ADR 0050 §2). The root disk is read-only and pinned by the
+    /// image digest, so the workload cannot replace it.
+    pub ripgrep: PathBuf,
     /// Where the egress shim listens (`127.0.0.1:3128`).
     pub shim_addr: SocketAddr,
     /// Process relationship; see [`ProcessMode`].
@@ -124,6 +128,7 @@ impl Config {
             home_root: PathBuf::from("/home/agent"),
             env_file: PathBuf::from("/etc/sandbox/environment"),
             shell: PathBuf::from("/bin/bash"),
+            ripgrep: PathBuf::from("/usr/bin/rg"),
             shim_addr: SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 3128)),
             mode: ProcessMode::detect(),
         })
@@ -255,6 +260,7 @@ impl fmt::Debug for Config {
             .field("home_root", &self.home_root)
             .field("env_file", &self.env_file)
             .field("shell", &self.shell)
+            .field("ripgrep", &self.ripgrep)
             .field("shim_addr", &self.shim_addr)
             .field("mode", &self.mode)
             .finish()

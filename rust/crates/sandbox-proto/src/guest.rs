@@ -20,8 +20,40 @@ use crate::envelope::Envelope;
 mod reply;
 mod request;
 
-pub use reply::{FileData, GuestError, GuestErrorCode, OutputData, Reply};
-pub use request::{ExecRequest, ListRequest, ReadRequest, Request, WriteRequest};
+pub use reply::{
+    FileData, GuestError, GuestErrorCode, OutputData, Reply, SearchData, SearchStatus,
+};
+pub use request::{
+    ExecRequest, FindRequest, ListRequest, ReadRequest, Request, SearchMode, SearchRequest,
+    UnpackRequest, WriteRequest,
+};
+
+/// Most paths one `find` returns (Claude Code's Glob cap).
+pub const FIND_MAX_RESULTS: u32 = 100;
+/// Most output bytes one `search` answers with (the host's observe chunk).
+pub const SEARCH_MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// Most bytes of ripgrep's message an `invalid_pattern` answer carries.
+pub const SEARCH_ERROR_MAX_BYTES: u64 = 4 * 1024;
+/// Longest pattern or glob of a `find` or `search`, in bytes.
+pub const SEARCH_PATTERN_MAX_BYTES: usize = 4096;
+/// Most context lines a search may ask for on either side.
+pub const SEARCH_CONTEXT_MAX: u32 = 100;
+/// Longest tar stream one `unpack` takes: the 1 GiB of content
+/// ([`crate::tar::CONTENT_MAX_BYTES`]) plus room for headers.
+pub const UNPACK_STREAM_MAX_BYTES: u64 = 1536 * 1024 * 1024;
+
+/// Receipt exit of a write or unpack that found the volume full
+/// (`ENOSPC`).
+pub const EXIT_NO_SPACE: i32 = 28;
+/// Receipt exit of a conditional write that found other content
+/// (`ESTALE`).
+pub const EXIT_STALE: i32 = 116;
+/// Receipt exit of an unpack that refused an entry: a path outside the
+/// target, a link pointing out, a device, a duplicate, a malformed header
+/// (`EINVAL`).
+pub const EXIT_UNPACK_REFUSED: i32 = 22;
+/// Receipt exit of an unpack over its entry or byte limits (`EFBIG`).
+pub const EXIT_UNPACK_TOO_LARGE: i32 = 27;
 
 /// A request with its id, host to guest.
 pub type RequestEnvelope = Envelope<Request>;

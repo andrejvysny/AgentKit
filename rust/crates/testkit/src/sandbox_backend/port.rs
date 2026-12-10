@@ -2,10 +2,10 @@
 //! `.await` or a panic.
 
 use agentkit_workspaces::{
-    BackendDescriptor, BackendResource, DenialBatch, DispatchAck, FileChunk, Generation,
-    ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy, Observation, OperationId,
-    OperationKind, OperationRequest, OperationState, ReadFile, SandboxBackend, SandboxError,
-    StopProof, StorageUsage, WorkspaceId,
+    BackendDescriptor, BackendResource, DenialBatch, DispatchAck, FileChunk, FindFiles, FoundFiles,
+    Generation, ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy, Observation,
+    OperationId, OperationKind, OperationRequest, OperationState, ReadFile, SandboxBackend,
+    SandboxError, SearchFiles, SearchOutput, StopProof, StorageUsage, WorkspaceId,
 };
 use async_trait::async_trait;
 
@@ -48,6 +48,7 @@ impl State {
                 current: m.generation,
             });
         }
+        self.require_protocol(op.kind.guest_protocol())?;
         if let Some(ack) = self.replay(m, op, now)? {
             return Ok((ack, Armed::Ack));
         }
@@ -105,6 +106,17 @@ impl State {
         )
     }
 
+    /// Refuse what the fake's guest protocol does not carry.
+    fn require_protocol(&self, required: u32) -> Result<(), SandboxError> {
+        if self.guest_protocol < required {
+            return Err(SandboxError::ImageOutdated {
+                protocol: self.guest_protocol,
+                required,
+            });
+        }
+        Ok(())
+    }
+
     fn take_armed(&mut self) -> Armed {
         let faults = &mut self.faults;
         if std::mem::take(&mut faults.panic_next_dispatch) {
@@ -127,6 +139,13 @@ impl SandboxBackend for FakeSandboxBackend {
 
     async fn ensure_machine(&self, spec: &MachineSpec) -> Result<MachineHandle, SandboxError> {
         self.lock().ensure(spec)
+    }
+
+    async fn guest_protocol(&self, m: &MachineHandle) -> Result<u32, SandboxError> {
+        let now = self.now();
+        let mut state = self.lock();
+        state.machine(m, now)?;
+        Ok(state.guest_protocol)
     }
 
     async fn dispatch(
@@ -190,6 +209,38 @@ impl SandboxBackend for FakeSandboxBackend {
         let mut state = self.lock();
         state.machine(m, now)?;
         state.workspaces[&m.workspace_id].tree(req.root).list(req)
+    }
+
+    async fn find(&self, m: &MachineHandle, req: &FindFiles) -> Result<FoundFiles, SandboxError> {
+        let now = self.now();
+        let mut state = self.lock();
+        state.machine(m, now)?;
+        state.require_protocol(2)?;
+        let tree = state.workspaces[&m.workspace_id].tree(req.root);
+        if !tree.is_dir(&req.path) {
+            return Err(SandboxError::NotFound {
+                what: format!("path {}", req.path),
+            });
+        }
+        Ok(super::search::find(tree, req))
+    }
+
+    async fn search(
+        &self,
+        m: &MachineHandle,
+        req: &SearchFiles,
+    ) -> Result<SearchOutput, SandboxError> {
+        let now = self.now();
+        let mut state = self.lock();
+        state.machine(m, now)?;
+        state.require_protocol(2)?;
+        let tree = state.workspaces[&m.workspace_id].tree(req.root);
+        if !tree.is_dir(&req.path) {
+            return Err(SandboxError::NotFound {
+                what: format!("path {}", req.path),
+            });
+        }
+        Ok(super::search::search(tree, req))
     }
 
     async fn stop_machine(

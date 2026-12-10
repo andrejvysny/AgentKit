@@ -8,14 +8,26 @@ use super::{OutputLimit, PathRoot};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
-    /// First message on a channel. The guest checks `protocol` against
-    /// [`crate::PROTOCOL_VERSION`] and `generation` against its own and
-    /// answers [`super::Reply::Hello`] or closes.
+    /// First message on a channel. The host offers the versions
+    /// `protocol..=max_protocol` (only `protocol` when `max_protocol` is
+    /// absent); the guest answers [`super::Reply::Hello`] with the highest
+    /// version it speaks inside that range, or refuses with
+    /// `protocol_mismatch` and closes when it speaks none of them. It also
+    /// checks `generation` against its own.
+    ///
+    /// A guest of protocol 1 checks `protocol == 1` and ignores
+    /// `max_protocol` (the field is unknown to it and serde skips unknown
+    /// fields), so a host that offers `1..=2` reaches old and new images
+    /// alike, and learns from the answer which requests it may send: one
+    /// connection per machine leaves no second try (ADR 0050 §2).
     Hello {
-        /// The host's protocol version.
+        /// The oldest version the host speaks.
         protocol: u32,
         /// The generation the host believes the machine serves.
         generation: u64,
+        /// The newest version the host speaks; absent means `protocol`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_protocol: Option<u32>,
     },
     /// Start a command. Answers `accepted` or `conflict`.
     Exec(ExecRequest),
@@ -49,6 +61,16 @@ pub enum Request {
     List(ListRequest),
     /// Bytes used under both roots. Answers `usage`.
     Usage,
+    /// Paths below a directory that match a glob, newest first (protocol
+    /// 2). Answers `found`.
+    Find(FindRequest),
+    /// A ripgrep search below a directory (protocol 2). Answers `searched`
+    /// then its data stream.
+    Search(SearchRequest),
+    /// Unpack a tar stream into a new directory (protocol 2). `size` bytes
+    /// follow as a data stream with this envelope's id, as for `write`;
+    /// the guest answers after the stream ends.
+    Unpack(UnpackRequest),
     /// End every process, sync, answer `bye` and exit.
     Shutdown,
 }
@@ -92,6 +114,15 @@ pub struct WriteRequest {
     pub size: u64,
     /// Permission bits, at most `0o777`.
     pub mode: u32,
+    /// Compare and swap (protocol 2): replace the file only while its
+    /// current content hashes to this SHA-256. A missing file or another
+    /// digest refuses the write with `stale`, records the receipt
+    /// `failed { exit: EXIT_STALE }` and leaves the file alone. Absent for
+    /// an unconditional write, so a protocol 1 write is unchanged on the
+    /// wire. A host never sends it to a protocol 1 guest, which would
+    /// ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_sha256: Option<String>,
 }
 
 /// A bounded read of one file.
@@ -122,4 +153,95 @@ pub struct ListRequest {
     pub depth: u8,
     /// Most entries to return.
     pub max_entries: u32,
+}
+
+/// Paths that match a glob, below one directory, found by the image's
+/// ripgrep (`--files`). Gitignored files are included; links are never
+/// followed; a directory that is, or passes through, a link is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindRequest {
+    /// The tree `path` is below.
+    pub root: PathRoot,
+    /// Directory below `root` to search; `""` is the root itself.
+    pub path: String,
+    /// A ripgrep glob, matched against paths relative to `path`.
+    pub pattern: String,
+    /// Most paths to return, at most [`super::FIND_MAX_RESULTS`].
+    pub max_results: u32,
+}
+
+/// What a search prints.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchMode {
+    /// One line per matching file: its path.
+    #[default]
+    FilesWithMatches,
+    /// Matching lines (and context): `path:line:text` for a match,
+    /// `path:line-text` for a context line, `--` between groups; without
+    /// line numbers `path:text` for both.
+    Content,
+    /// One line per matching file: `path:count`.
+    Count,
+}
+
+/// A ripgrep search below one directory. Every field is typed: none
+/// becomes a flag of its own choosing (ADR 0050 §2, "No argument
+/// injection"). Gitignored files are skipped; links are never followed.
+/// Paths in the output are below `root` (not below `path`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchRequest {
+    /// The tree `path` is below.
+    pub root: PathRoot,
+    /// Directory below `root` to search; `""` is the root itself.
+    pub path: String,
+    /// The regular expression, in ripgrep syntax; passed after `-e`.
+    pub pattern: String,
+    /// Only files matching this ripgrep glob.
+    pub glob: Option<String>,
+    /// Only files of this ripgrep type name (`^[a-z0-9_+-]{1,32}$`).
+    pub file_type: Option<String>,
+    /// What to print.
+    pub mode: SearchMode,
+    /// Match case-insensitively.
+    pub case_insensitive: bool,
+    /// Context lines before each match (content mode).
+    pub before_context: u32,
+    /// Context lines after each match (content mode).
+    pub after_context: u32,
+    /// Let a match span lines.
+    pub multiline: bool,
+    /// Print line numbers (content mode).
+    pub line_numbers: bool,
+    /// Output lines to skip before the first one returned.
+    pub offset: u64,
+    /// Most output lines to return after `offset`.
+    pub head_limit: Option<u64>,
+    /// Most output bytes in the answer, at most
+    /// [`super::SEARCH_MAX_BYTES`].
+    pub max_bytes: u64,
+}
+
+/// Unpack one tar stream (the ustar subset of [`crate::tar`]) into a new
+/// directory: entries land in a staging directory beside `path` and the
+/// staging directory is renamed to `path` only after the stream carried
+/// exactly `size` bytes whose SHA-256 is `sha256` and every entry passed.
+/// `path` must not exist. The receipt is `succeeded`, or `failed` with
+/// [`super::EXIT_UNPACK_REFUSED`], [`super::EXIT_UNPACK_TOO_LARGE`],
+/// [`super::EXIT_NO_SPACE`] or exit 1 (digest, stream or file failure);
+/// nothing is left at `path` unless it succeeded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnpackRequest {
+    /// Operation id.
+    pub op: String,
+    /// The ledger's argument hash.
+    pub args_sha256: String,
+    /// The tree `path` is below.
+    pub root: PathRoot,
+    /// The directory to create below `root`.
+    pub path: String,
+    /// SHA-256 of the whole tar stream.
+    pub sha256: String,
+    /// Length of the tar stream, at most [`super::UNPACK_STREAM_MAX_BYTES`].
+    pub size: u64,
 }

@@ -51,6 +51,7 @@ use tokio_util::sync::CancellationToken;
 use crate::backend::SandboxBackend;
 use crate::error::SandboxError;
 use crate::ids::WorkspaceId;
+use crate::machine::BackendDescriptor;
 use crate::repository::WorkspaceRepository;
 use crate::workspace::Workspace;
 
@@ -119,6 +120,13 @@ impl WorkspaceService {
     /// The settings.
     pub fn config(&self) -> &ServiceConfig {
         &self.config
+    }
+
+    /// What the backend says it is: its family, isolation boundary and the
+    /// checklist items it does not meet (ADR 0052 §5.4). Read from the
+    /// backend on each call; it changes nothing.
+    pub fn descriptor(&self) -> BackendDescriptor {
+        self.backend.describe()
     }
 
     fn now(&self) -> i64 {

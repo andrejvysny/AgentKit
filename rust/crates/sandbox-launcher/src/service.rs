@@ -173,6 +173,12 @@ impl Service {
                 self.destroy(&workspace_id).await.map(|()| Reply::Done)
             }
             Request::Inventory => self.inventory().await,
+            // Not yet: the adapter then keeps the weakest boundary,
+            // unverified (ADR 0052 §5.4), as for a launcher before
+            // `describe`.
+            Request::Describe => Err(ServiceError::Invalid(
+                "this launcher does not describe its machines yet".to_owned(),
+            )),
         };
         let reply = outcome.unwrap_or_else(|error| Reply::Error(error.to_wire()));
         if let Some(summary) = summary {
@@ -249,7 +255,10 @@ fn describe(request: &Request) -> Option<String> {
         } => format!("stop {} g{generation}", bounded(workspace_id)),
         Request::ResetHome { workspace_id } => format!("reset_home {}", bounded(workspace_id)),
         Request::Destroy { workspace_id } => format!("destroy {}", bounded(workspace_id)),
-        Request::Inspect { .. } | Request::Usage { .. } | Request::Inventory => return None,
+        Request::Inspect { .. }
+        | Request::Usage { .. }
+        | Request::Inventory
+        | Request::Describe => return None,
     };
     Some(text)
 }
