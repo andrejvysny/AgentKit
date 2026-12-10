@@ -45,22 +45,23 @@ rules (R1–R13) over `cargo metadata`; violations live in
 | 3 | `agentkit-chat` | Chat execution and governance: `AgentExecutor`, compaction, correction passes, proposals, project instructions, the advisor consult (`ChatConsultant`, ADR 0042) |
 | 3 | `agentkit-agents` | Agent definitions, teammates, subagents and the review advisor (`advisor_review`, Watchdog) |
 | 3 | `agentkit-memory` | Long-term memory: records, supersession, the `MemoryRepository`, `RetrievalIndex`, `Embedder` and `Reranker` ports, `MemoryService` ([ADR 0035](adr/0035-long-term-memory.md)); no SQL |
-| 3 | `agentkit-workspaces` | Sandbox workspaces: workspace, member, operation projection, network grant and request types, the `SandboxBackend` and `WorkspaceRepository` ports and the `WorkspaceService` over them ([ADR 0038](adr/0038-agent-sandbox-workspaces.md)); no SQL, no backend |
+| 3 | `agentkit-workspaces` | Sandbox workspaces: workspace, member, operation projection, network grant and request types, closed network presets (named bundles of exact HTTPS grants: pip, npm, cargo, GitHub), the `SandboxBackend` and `WorkspaceRepository` ports and the `WorkspaceService` over them ([ADR 0038](adr/0038-agent-sandbox-workspaces.md)); no SQL, no backend |
 | 3 | `agentkit-native-exec` | Durable executor for vendor agent runtimes: `NativeAgentExecutor`, `NativeDispatchExecutor`, one owned process per attempt |
 | 4 | `agentkit-store` | SQLite actor: tasks, attempts, leases, event log, conversations, sessions, native ledgers; the TypeScript-database importer lives inside it behind the `ts-import` feature ([ADR 0024](adr/0024-repository-ports.md)) |
 | 4 | `agentkit-providers` | Concrete LLM provider adapters and provider HTTP plumbing |
-| 4 | `agentkit-toolpacks-coding` | Confined coding tools: filesystem read/search/edit, read-only git, sandboxed commands |
+| 4 | `agentkit-toolpacks-coding` | Confined coding tools: filesystem read/search/edit, read-only git, sandboxed commands (Seatbelt on macOS, Landlock and seccomp on Linux, refused elsewhere unless the sandbox is off; Linux gaps in the [ADR 0018](adr/0018-coding-tool-pack.md) addendum) |
 | 4 | `agentkit-toolpacks-sandbox` | Sandbox tool pack over `agentkit-workspaces`: the six `sandbox` tools, their guide and `SandboxPermissionGuard`, with the host ports `SandboxBindingResolver` and `SandboxExportSink` ([ADR 0038](adr/0038-agent-sandbox-workspaces.md)) |
 | 4 | `agentkit-sandboxd` | Guest supervisor binary (PID 1 of a sandbox container): commands, file operations, process sweep, egress shim ([ADR 0039](adr/0039-sandbox-track-b-server-backend.md)) |
-| 4 | `agentkit-egress` | Host-side CONNECT proxy, one unix socket per sandbox machine, grants by host and port, public-address rules from `agentkit-kernel` (ADR 0039) |
-| 4 | `agentkit-sandbox-launcher` | Fixed-template container launcher service; the only holder of the Docker or Podman socket (ADR 0039) |
+| 4 | `agentkit-egress` | Host-side CONNECT proxy, one unix socket per sandbox machine, grants by host and port, public-address rules from `agentkit-kernel`, upload byte budgets per proxy and per destination host within a fixed window (ADR 0039) |
+| 4 | `agentkit-sandbox-launcher` | Fixed-template container launcher service; the only holder of the Docker or Podman socket; pins its own seccomp profile (a reduced moby default) and passes an optional configured OCI runtime (ADR 0039) |
 | 4 | `agentkit-sandbox-container` | Track B server `SandboxBackend` over the launcher, the guest channel and the egress proxy (ADR 0039) |
 | 4 | `agentkit-sandbox-microvm` | Track B macOS launcher: the launcher protocol over one Virtualization.framework helper process (`agentkit-sandbox-vmhelper`) per machine, composed with `agentkit-sandbox-container` ([ADR 0040](adr/0040-sandbox-macos-microvm-backend.md)) |
 | 4 | `agentkit-lsp` | LSP client, language-server lifecycle, code-intelligence tools |
-| 4 | `agentkit-mcp` | MCP client and server transports on `rmcp` |
+| 4 | `agentkit-mcp` | MCP client and server transports on `rmcp`; optional Seatbelt confinement of stdio servers on macOS (refused where unavailable) |
 | 4 | `agentkit-connections` | App-scoped connections, consent, secret-store and network ports |
 | 4 | `agentkit-native-broker` | One governed loopback MCP endpoint per live native attempt |
 | 4 | `agentkit-claude` | Official Claude Code driver for native general Chat (ADR 0025) |
+| 4 | `agentkit-sys` | Platform primitives and the only home of process-global OS state and new `unsafe` (ADR 0021 R9): descriptor-anchored file and directory operations, private files, process groups, PID 1 supervision for the sandbox guest, process identity, Linux confinement of one child (Landlock ruleset plus seccomp filter, `confine`) and the macOS Seatbelt profile builder (`seatbelt`) |
 | 5 | `agentkit-runtime` | Composition: `AgentRuntime::builder()`, lane adapters, authority; the only crate that names concrete adapters |
 | 6 | `agentkit-napi` | Node-API binding behind `@agentkit/native` |
 | 6 | `agentkit-http` | Axum REST v1 + SSE over a `Backend` trait, and the `DesktopBackend` serving it |

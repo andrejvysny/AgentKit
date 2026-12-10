@@ -120,6 +120,7 @@ through a diff. Output is capped at 50 KB.
   (`/^\/[A-Za-z0-9._/-]{1,512}$/`); otherwise the call is refused.
 - `sandbox: "required"` (the default) with no `sandbox-exec`, or on a non-darwin platform, returns
   `shell_isolation_unavailable`. `sandbox: "off"` must be explicit and adds a warning to every result.
+  (**Superseded on Linux:** commands now run under Landlock and seccomp there; see the addendum "Linux sandbox".)
 - Environment: variables matching `/(TOKEN|SECRET|PASSWORD|KEY|CREDENTIAL)/i` are removed; `PATH`, `HOME`, `LANG`,
   `TERM` are always set; `TMPDIR` points at scratch (the only writable temp location).
 - Timeout and `ctx.signal` abort kill the process group: `SIGSTOP` the group (so it cannot fork during the kill),
@@ -195,7 +196,8 @@ the mode/role a session runs under became host-owned (`CodingPermissionAuthority
 ## Out of scope (deliberate)
 
 - Durable approval and per-call argument hashing (M5). `run_command` is never auto-approved by its text.
-- Windows and Linux sandboxes. On those, `run_command` refuses unless `sandbox: "off"`.
+- Windows and Linux sandboxes. On those, `run_command` refuses unless `sandbox: "off"`. (**Linux arrived later**;
+  see the addendum "Linux sandbox". Windows still refuses unless `sandbox: "off"`.)
 - Network allow-lists, resource limits, per-command filesystem grants.
 - Project-instruction injection and the `workspace` session descriptor (M3a).
 
@@ -212,7 +214,7 @@ the mode/role a session runs under became host-owned (`CodingPermissionAuthority
   - `git-inspect`: a real temp repo; bad and option-shaped revs; non-enumerated commands; a repository `core.fsmonitor`
     script that **does** run under plain `git status` (baseline) and never runs through the tool; sensitive diff
     exclusion; argv shape.
-  - `exec` (macOS tests skip elsewhere): writes outside the root fail, network is blocked and opens with
+  - `exec` (macOS tests skip elsewhere; the Linux sandbox has its own tests, see the addendum): writes outside the root fail, network is blocked and opens with
     `network: true`, a credential directory and another temp directory are unreadable, `.git/hooks` stays read-only,
     timeout and abort leave no child alive, tail truncation with the full log, stripped secrets, and
     `shell_isolation_unavailable` through injected platform and sandbox-path options.
@@ -226,3 +228,47 @@ the mode/role a session runs under became host-owned (`CodingPermissionAuthority
 ## Addendum: apply_patch hunks (review R04)
 
 `edit_file` takes an optional `patch` (bare V4A hunks or a one-file `*** Begin Patch` envelope) instead of `old_string`/`new_string`; the OpenAI `apply_patch` dialect forwards `update_file` diffs there unchanged. `src/apply_patch.rs` interprets them with reference semantics: whole-line matching (exact, end-trimmed, trimmed; never substring), `@@` anchors sought first, hunks applied in order with the search resuming after the previous match, `*** End of File` pinned to the end, pure-addition hunks appended at EOF, "Invalid Context" when nothing matches, first occurrence after the cursor when ambiguous. Untouched lines keep their terminators, written lines use the file's dominant one, and the final-newline state is preserved. Stale-read checks and the atomic write are the existing `edit_file` path. The pure module also parses Add/Delete/Move and applies a multi-file patch all-or-nothing, but no tool exposes those yet (one file per dialect call; `delete_file` stays refused).
+
+## Addendum: Linux sandbox (Landlock and seccomp)
+
+The pack now lives in Rust (`rust/crates/toolpacks-coding`); the paths above name the original TypeScript files.
+`run_command` and `run_tests` on Linux run confined instead of refusing. The confinement primitive is
+`agentkit-sys` (`src/confine.rs`, `src/confine/imp.rs`): the parent builds a Landlock ruleset and a seccomp BPF
+filter, and the child's `pre_exec` only sets `no_new_privs`, restricts itself to the ruleset and installs the
+filter. The policy is `src/sandbox_linux.rs` in the pack. macOS is unchanged (Seatbelt, section 5).
+
+- **Requirements.** Landlock ABI 3 or newer (ABI 1 and 2 do not handle `truncate(2)`) plus seccomp, on x86_64 or
+  aarch64. Anything else, and every Windows host, returns `shell_isolation_unavailable` unless `sandbox: "off"`.
+  A failure to build the ruleset or filter is the same refusal, never an unconfined run.
+- **Filesystem (an allow-list).** Read and execute: the system folders (`/usr`, `/bin`, `/sbin`, `/lib*`, `/opt`,
+  Nix, Snap and Guix stores, and the NixOS/Guix links `/run/current-system` and `/run/booted-system`), the
+  toolchain folders the macOS profile also allows, and the read-only roots. Read only: `/etc` without its
+  credential entries (`shadow`, `sudoers`, SSH host keys, `ssl/private`, ...), a few system-wide `/proc` files and
+  `/proc/sys`, the CPU and cgroup parts of `/sys`, the random devices. Read and write: the workspace root and the
+  scratch folder (`TMPDIR`), plus `/dev/null`, `/dev/zero`, `/dev/full` and `/dev/tty` without device ioctls. An
+  `/etc` symlink is followed only when it resolves into a system path (`/etc`, `/usr`, `/run/systemd/resolve`,
+  `/run/current-system`, the Nix store, dpkg alternatives). Nothing else: not the home folder, `/tmp`, `/var`, the
+  rest of `/run`, `/dev/shm` or the rest of `/proc` (per-process `environ` would expose the host's provider keys).
+- **Network.** The seccomp filter refuses `socket(2)` for every family with the network off; with `network: true`
+  it allows only `AF_INET`, `AF_INET6` and routing netlink. With the network off the ruleset also handles
+  Landlock's TCP rights (ABI 4+) and grants none. `AF_UNIX` sockets are refused in both modes, so a command cannot
+  reach the session bus or the Docker socket; this is stricter than Seatbelt. `socketpair(2)` works.
+- **Other seccomp refusals.** Foreign-architecture syscalls (i386 compat) kill the process and the x32 ABI is
+  refused; `io_uring_*`, `keyctl`, `add_key`, `request_key`, and the `TIOCSTI` and `TIOCLINUX` ioctls are refused.
+  From Landlock ABI 6 signals and abstract unix sockets are scoped to the sandbox.
+- **Refused rather than run weaker.** A workspace root or scratch folder that is the home folder or contains it
+  (Landlock cannot keep `~/.ssh` out of a grant), and a read-only root that overlaps the workspace or scratch
+  folder (a grant cannot be narrowed below it).
+
+Known gaps, which Landlock cannot express because a rule never takes away what an ancestor's rule granted:
+
+- `<root>/.git` is writable like the rest of the workspace, hooks and config included, whatever `allowGitWrites`
+  says. The section 5 fence that stops a command planting a hook does not hold on Linux. `git_inspect` still
+  neutralises hooks, fsmonitor and drivers, but a planted hook runs if the user later runs git outside the sandbox.
+- Sensitive names inside the workspace (`.env`, keys, `credentials*`) are readable by commands even when the file
+  tools refuse them. The shell analyzer ([ADR 0044](0044-shell-command-analysis.md)) therefore proves nothing on
+  this sandbox for a command that walks a folder (`confinement_denies_root_secrets` is false off macOS).
+
+Verification: `rust/crates/sys/tests/confine.rs`, and `tests/sandbox_confinement.rs` and `tests/sandbox_escape.rs`
+in the pack (shared helpers in `tests/sandbox_common/`). On Linux they fail when the host cannot confine
+commands, unless `AGENTKIT_ALLOW_NO_LANDLOCK=1` lets them skip.

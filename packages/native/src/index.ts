@@ -289,9 +289,13 @@ export interface NativeCodingToolsOptions {
    * true, in which case they get none either. */
   requireSessionWorkspace?: boolean;
   /** Execution backend for shell/test commands. Default `"required"`:
-   * commands run only inside the platform sandbox, and hosts without one
-   * refuse (`shell_isolation_unavailable`); `"off"` runs unsandboxed — an
-   * explicit opt-in for trusted hosts and CI, never the default. */
+   * commands run only inside the platform sandbox (macOS Seatbelt; Linux
+   * Landlock ABI 3+ plus seccomp on x86_64 and aarch64), and hosts without
+   * one, Windows included, refuse (`shell_isolation_unavailable`); `"off"`
+   * runs unsandboxed — an explicit opt-in for trusted hosts and CI, never
+   * the default. On Linux the sandbox cannot fence `<root>/.git` or keep
+   * sensitive names inside the workspace from commands, and it refuses
+   * `AF_UNIX` sockets even with `network: true` (ADR 0018 addendum). */
   sandbox?: "required" | "off";
   /** Absolute directories the tools and sandboxed commands may read and run
    * but never write, e.g. materialized skill bundles (ADR 0047). Each must
@@ -301,7 +305,8 @@ export interface NativeCodingToolsOptions {
   network?: boolean;
   /** Exact command strings `run_tests` may run, e.g. `["bun test"]`. */
   testCommands?: readonly string[];
-  /** Default false: the sandbox denies writes under `<root>/.git`. */
+  /** Default false: the macOS sandbox denies writes under `<root>/.git`.
+   * The Linux sandbox cannot; `.git` stays writable to commands there. */
   allowGitWrites?: boolean;
   /** Default false: credential-like paths are refused for read and write. */
   allowSensitive?: boolean;
