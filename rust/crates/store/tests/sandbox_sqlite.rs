@@ -6,16 +6,18 @@
 use agentkit_store::{SqliteStore, SqliteWorkspaceRepository};
 use agentkit_testkit::conformance::workspace_repository;
 use agentkit_workspaces::{
-    AgentId, DenialRecord, Generation, GrantId, GrantSource, HostPort, LeaseAcquire, LeaseHolder,
-    Member, MemberRole, NetworkGrant, NewWorkspace, Operation, OperationId, OperationKindTag,
-    OperationPhase, RequestId, RequestState, Sha256, WorkspaceId, WorkspaceKey, WorkspaceKind,
-    WorkspaceRepository, WorkspaceState,
+    AgentId, CloneRecord, CloneState, DenialRecord, Generation, GrantId, GrantSource, HostPort,
+    LeaseAcquire, LeaseHolder, Member, MemberRole, NetworkGrant, NewWorkspace, ObjectFormat,
+    ObjectId, Operation, OperationId, OperationKindTag, OperationPhase, RelPath, RequestId,
+    RequestState, Sha256, WorkspaceId, WorkspaceKey, WorkspaceKind, WorkspaceRepository,
+    WorkspaceState,
 };
 use std::path::{Path, PathBuf};
 
-/// The version-25 admission ledger, dropped to rebuild an older file.
-const ADMISSION_DROP: &str =
-    "DROP TABLE native_connection_pauses; DROP TABLE native_admission_leases;";
+/// The version-26 clone records and the version-25 admission ledger,
+/// dropped to rebuild an older file.
+const ADMISSION_DROP: &str = "DROP TABLE sandbox_clone; DROP TABLE native_connection_pauses; \
+     DROP TABLE native_admission_leases;";
 
 const SANDBOX_TABLES: [&str; 6] = [
     "sandbox_network_request",
@@ -222,6 +224,72 @@ async fn a_version_23_database_gains_the_previous_image_column_on_open() {
     let ws = port(repo.workspace(&WorkspaceId::new("ws-1")).await).expect("workspace");
     assert_eq!(ws.previous_image_digest, None);
     drop(store);
+    let raw = rusqlite::Connection::open(&path).expect("raw connection");
+    let version: i64 = raw
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(version, agentkit_store::SCHEMA_VERSION);
+}
+
+fn clone_record(at: i64) -> CloneRecord {
+    let id = |fill: char| ObjectId::parse_any(&fill.to_string().repeat(64)).expect("id");
+    CloneRecord {
+        workspace_id: WorkspaceId::new("ws-1"),
+        folder: RelPath::parse("code/s1").expect("folder"),
+        object_format: ObjectFormat::Sha256,
+        base_commit: id('1'),
+        base_tree: id('2'),
+        guest_base_commit: id('3'),
+        host_base_commit: id('1'),
+        export_base_tree: id('2'),
+        copy_in_sha256: Sha256::of(b"tar"),
+        copy_in_operation: OperationId::new("clone:1"),
+        state: CloneState::Ready,
+        created_at: at,
+        updated_at: at,
+    }
+}
+
+#[tokio::test]
+async fn a_version_25_database_gains_the_clone_records_on_open() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (store, path) = file_store(directory.path());
+    let op = seed(&SqliteWorkspaceRepository::new(store.clone())).await;
+    drop(store);
+    {
+        let raw = rusqlite::Connection::open(&path).expect("raw connection");
+        raw.execute_batch("DROP TABLE sandbox_clone;")
+            .expect("drop v26 table");
+        raw.pragma_update(None, "user_version", 25)
+            .expect("downgrade");
+    }
+    let store = SqliteStore::open(&path, 16).expect("migrate");
+    let repo = SqliteWorkspaceRepository::new(store.clone());
+    assert_seeded(&repo, &op).await;
+    let folder = RelPath::parse("code/s1").expect("folder");
+    assert_eq!(
+        port(repo.clone_record(&WorkspaceId::new("ws-1"), &folder).await),
+        None
+    );
+    let lease = port(repo.list_leases().await).remove(0);
+    let token = agentkit_workspaces::LeaseToken {
+        workspace_id: lease.workspace_id.clone(),
+        token: "token-1".into(),
+        fencing: lease.fencing,
+        expires_at: lease.expires_at,
+    };
+    assert!(port(
+        repo.insert_clone(&token, &clone_record(1_500), 1_500).await
+    ));
+    drop(repo);
+    drop(store);
+    let reopened = SqliteStore::open(&path, 16).expect("reopen");
+    let repo = SqliteWorkspaceRepository::new(reopened.clone());
+    assert_eq!(
+        port(repo.clone_record(&WorkspaceId::new("ws-1"), &folder).await),
+        Some(clone_record(1_500))
+    );
+    drop(reopened);
     let raw = rusqlite::Connection::open(&path).expect("raw connection");
     let version: i64 = raw
         .query_row("PRAGMA user_version", [], |row| row.get(0))

@@ -17,11 +17,16 @@ use agentkit_workspaces::{
 
 use super::case_support::port;
 
+mod clones;
 mod network;
 mod operations;
 mod recovery;
 mod states;
 
+use clones::{
+    advance_clone_compares_and_swaps_the_export_base, end_clone_is_idempotent_and_stops_advances,
+    insert_clone_checks_lease_then_workspace, insert_clone_writes_once_and_replays_the_same_clone,
+};
 use network::{
     approve_inserts_the_grant_with_the_decision, decide_refuses_unknown_decided_and_mismatched,
     denial_after_approval_opens_a_new_request, denial_after_rejection_counts_on_the_rejected_one,
@@ -90,6 +95,10 @@ suite!(
     denial_after_approval_opens_a_new_request,
     approve_inserts_the_grant_with_the_decision,
     decide_refuses_unknown_decided_and_mismatched,
+    insert_clone_writes_once_and_replays_the_same_clone,
+    insert_clone_checks_lease_then_workspace,
+    advance_clone_compares_and_swaps_the_export_base,
+    end_clone_is_idempotent_and_stops_advances,
 );
 
 /// Lease time-to-live every fixture lease uses.

@@ -21,6 +21,7 @@ fn version_one(path: &Path) {
         DROP TABLE managed_skills;
         DROP TABLE run_content_records;
         DROP TABLE uncertainty_barriers;
+        DROP TABLE sandbox_clone;
         DROP TABLE native_connection_pauses;
         DROP TABLE native_admission_leases;
         DROP TABLE sandbox_network_request;

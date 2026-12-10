@@ -5,6 +5,7 @@ use crate::ids::{Generation, GrantId, OperationId, RequestId, WorkspaceId};
 use crate::lease::LeaseHolder;
 use crate::network::RequestState;
 use crate::operation::OperationPhase;
+use crate::path::RelPath;
 use crate::workspace::WorkspaceState;
 
 /// A refusal or fault of [`crate::WorkspaceRepository`]. A refusal changes
@@ -90,6 +91,31 @@ pub enum RepositoryError {
         request_id: RequestId,
         /// Its stored state.
         state: RequestState,
+    },
+    /// No clone record for this folder.
+    #[error("no clone record for {folder} in workspace {workspace_id}")]
+    CloneNotFound {
+        /// The workspace.
+        workspace_id: WorkspaceId,
+        /// The folder.
+        folder: RelPath,
+    },
+    /// The folder already records another clone.
+    #[error("workspace {workspace_id} already records another clone in {folder}")]
+    CloneConflict {
+        /// The workspace.
+        workspace_id: WorkspaceId,
+        /// The folder.
+        folder: RelPath,
+    },
+    /// The clone ended, or its export base is not the expected one (another
+    /// accept moved it first).
+    #[error("the clone in {folder} of workspace {workspace_id} has ended or moved on")]
+    StaleCloneBase {
+        /// The workspace.
+        workspace_id: WorkspaceId,
+        /// The folder.
+        folder: RelPath,
     },
     /// The input breaks a documented precondition (for example a grant for
     /// another workspace).

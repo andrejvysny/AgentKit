@@ -5,13 +5,15 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use agentkit_workspaces::{
-    AgentId, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo, LeaseToken,
-    Member, NetworkGrant, NetworkRequest, NewWorkspace, Operation, OperationId, OperationUpdate,
-    RepositoryError, RequestDecided, RequestDecision, RequestId, RequestState, Workspace,
-    WorkspaceId, WorkspaceKey, WorkspaceRepository, WorkspaceState, WorkspaceUpsert,
+    AgentId, CloneRecord, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo,
+    LeaseToken, Member, NetworkGrant, NetworkRequest, NewWorkspace, ObjectId, Operation,
+    OperationId, OperationUpdate, RelPath, RepositoryError, RequestDecided, RequestDecision,
+    RequestId, RequestState, Workspace, WorkspaceId, WorkspaceKey, WorkspaceRepository,
+    WorkspaceState, WorkspaceUpsert,
 };
 use async_trait::async_trait;
 
+mod clones;
 mod state;
 
 use state::{Outcome, State, conflict, expiry, invalid, lost};
@@ -436,6 +438,52 @@ impl WorkspaceRepository for InMemoryWorkspaceRepository {
         Ok(sorted(requests, |request| {
             (request.first_seen, request.id.clone())
         }))
+    }
+
+    async fn insert_clone(
+        &self,
+        lease: &LeaseToken,
+        record: &CloneRecord,
+        now: i64,
+    ) -> Outcome<bool> {
+        self.lock().insert_clone(lease, record, now)
+    }
+
+    async fn clone_record(
+        &self,
+        workspace_id: &WorkspaceId,
+        folder: &RelPath,
+    ) -> Outcome<Option<CloneRecord>> {
+        let key = (workspace_id.clone(), folder.clone());
+        Ok(self.lock().clones.get(&key).cloned())
+    }
+
+    async fn advance_clone(
+        &self,
+        lease: &LeaseToken,
+        folder: &RelPath,
+        expected_export_base: &ObjectId,
+        host_base_commit: &ObjectId,
+        export_base_tree: &ObjectId,
+        now: i64,
+    ) -> Outcome<CloneRecord> {
+        self.lock().advance_clone(
+            lease,
+            folder,
+            expected_export_base,
+            host_base_commit,
+            export_base_tree,
+            now,
+        )
+    }
+
+    async fn end_clone(
+        &self,
+        lease: &LeaseToken,
+        folder: &RelPath,
+        now: i64,
+    ) -> Outcome<CloneRecord> {
+        self.lock().end_clone(lease, folder, now)
     }
 }
 

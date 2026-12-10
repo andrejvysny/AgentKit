@@ -217,4 +217,57 @@ pub(crate) static SANDBOX: &[Spec] = &[
         "The file changed after the edit read it; nothing was written.",
         "Read the file again and repeat the edit.",
     ),
+    // Clean-clone copy-in and git export of a bound Coding session (ADR
+    // 0050 §4, §5). The host drives them; no model tool raises them, but a
+    // turn that ends with one reports it. `git_timeout` and
+    // `git_config_unreadable` reuse the coding pack's rows.
+    s(
+        "clone_too_large",
+        C::Precondition,
+        false,
+        "The repository is over a copy-in limit (paths, bytes, one file or a path length); nothing entered the sandbox.",
+        "Tell the user; the clone needs a smaller repository or base.",
+    ),
+    s(
+        "clone_refused",
+        C::Precondition,
+        false,
+        "The repository holds an entry the sandbox must not receive (a .git path, an escaping path or link target); nothing entered the sandbox.",
+        "Tell the user which entry; the repository needs fixing.",
+    ),
+    s(
+        "clone_tree_mismatch",
+        C::ToolError,
+        false,
+        "The sandbox's base commit does not hold the tree the host listed; the clone was not recorded.",
+        "Report the error to the user; do not retry in a loop.",
+    ),
+    s(
+        "clone_base_missing",
+        C::Precondition,
+        false,
+        "The clone's base commit is gone from the owner's repository or the sandbox, or the folder holds no clone.",
+        "Tell the user; the session needs a new clone.",
+    ),
+    s(
+        "patch_refused",
+        C::Precondition,
+        false,
+        "The exported patch broke a validator rule (a .git path, a link, a gitlink, an escaping or colliding path, a mode, its size or grammar); nothing was proposed.",
+        "Tell the user the reason and path; undo that change in the sandbox.",
+    ),
+    s(
+        "patch_tree_mismatch",
+        C::ToolError,
+        false,
+        "Applying the patch on the host base did not give the sandbox's tree, or the proposal is no longer against the clone's base; no ref was made.",
+        "Report the error to the user; export again from the current base.",
+    ),
+    s(
+        "git_failed",
+        C::ToolError,
+        false,
+        "A git step of the clone or export failed or answered outside its grammar; no ref was made.",
+        "Report the error to the user; do not retry in a loop.",
+    ),
 ];

@@ -23,8 +23,9 @@ pub(crate) const APPLICATION_ID: i64 = 0x414b5253;
 /// per-agent task reads (reconcile, history pages, deletion gate) are not
 /// full scans; version 23 adds the sandbox workspace tables (ADR 0038);
 /// version 24 records a sandbox workspace's previous image (WP-5.3);
-/// version 25 adds the native admission ledger (AGENTKIT-197).
-pub const SCHEMA_VERSION: i64 = 25;
+/// version 25 adds the native admission ledger (AGENTKIT-197); version 26
+/// adds the sandbox clone records (ADR 0050 §4).
+pub const SCHEMA_VERSION: i64 = 26;
 const VERSION: i64 = SCHEMA_VERSION;
 
 /// Exclusive-ownership locks for one database file: the lock beside the
@@ -344,6 +345,9 @@ pub(crate) fn open(path: &Path) -> Result<(Connection, Option<Vec<File>>)> {
         if version < 25 {
             migrate_native_admission(&mut connection)?;
         }
+        if version < 26 {
+            migrate_sandbox_clones(&mut connection)?;
+        }
     }
     if path != Path::new(":memory:") {
         connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -493,6 +497,9 @@ fn schema_sql(version: i64) -> String {
     if version >= 25 {
         sql.push_str(NATIVE_ADMISSION_SCHEMA);
     }
+    if version >= 26 {
+        sql.push_str(SANDBOX_CLONES_SCHEMA);
+    }
     sql
 }
 
@@ -634,6 +641,24 @@ fn migrate_native_admission(connection: &mut Connection) -> Result<()> {
     let transaction = connection.transaction()?;
     transaction.execute_batch(NATIVE_ADMISSION_SCHEMA)?;
     transaction.pragma_update(None, "user_version", 25)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Sandbox clone records (ADR 0050 §4), additive at schema version 26. One
+/// row per (workspace, folder) holding a clean clone of a host repository:
+/// the pinned host base commit and its tree (gitlinks left out), the
+/// guest's base commit, the host base and export base tree that move when
+/// the owner accepts a proposal, the copy-in digest and operation, and the
+/// state. Object ids are lowercase hex of the repository's format.
+const SANDBOX_CLONES_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS sandbox_clone(workspace_id TEXT NOT NULL REFERENCES sandbox_workspace(id) ON DELETE CASCADE, folder TEXT NOT NULL, object_format TEXT NOT NULL CHECK(object_format IN ('sha1','sha256')), base_commit TEXT NOT NULL, base_tree TEXT NOT NULL, guest_base_commit TEXT NOT NULL, host_base_commit TEXT NOT NULL, export_base_tree TEXT NOT NULL, copy_in_sha256 TEXT NOT NULL, copy_in_operation TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('ready','ended')), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(workspace_id, folder)) WITHOUT ROWID;
+"#;
+
+fn migrate_sandbox_clones(connection: &mut Connection) -> Result<()> {
+    let transaction = connection.transaction()?;
+    transaction.execute_batch(SANDBOX_CLONES_SCHEMA)?;
+    transaction.pragma_update(None, "user_version", 26)?;
     transaction.commit()?;
     Ok(())
 }

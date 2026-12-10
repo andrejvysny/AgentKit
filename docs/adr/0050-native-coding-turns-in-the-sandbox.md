@@ -1242,3 +1242,123 @@ Where the first implementation of the section 2 tools in
   and reads text (not raw) chunks of 1 MiB from files up to 10 MiB, with
   lines numbered as Claude Code's Read numbers them. Mixing line mode with
   `offset`/`limit` is `invalid_arguments`.
+
+## Implementation notes (2026-12-10, clean clone and git export)
+
+Where the first implementation of sections 4 and 5 differs from the text
+above or settles a point it left open. The host side is
+`agentkit_toolpacks_sandbox::git` (`HardenedGit`, `GitRepoSource`,
+`GitPatchApplier`, `GitFlow`). The pure parts are in `agentkit-workspaces`:
+`patch` (the validator), `git` (path rules, `expected_tree_id`,
+`blob_id`) and `clone` (the record).
+
+- **Link targets.** The guest's tar reader refuses a link whose target is
+  absolute or climbs out of the archive root. So copy-in refuses such a
+  link with `clone_refused` before anything is sent. The text above keeps
+  the target verbatim.
+- **More hardening.** Each host git call also passes:
+  - `-c core.sshCommand=false`
+  - `-c core.askPass=false`
+  - `-c core.pager=cat`
+  - `-c core.autocrlf=false`
+  - `-c diff.external=`
+  - `-c protocol.allow=never` and `-c protocol.<name>.allow=never` for
+    `file`, `git`, `ssh`, `http`, `https` and `ext`, meant to stop a
+    partial clone's lazy fetch (unverified: no test uses a blobless
+    clone)
+  - `-c gc.auto=0` and `-c maintenance.auto=false`
+  - `-c commit.gpgSign=false`
+
+  The environment is cleared and then set to the listed variables plus
+  `GIT_NO_LAZY_FETCH=1`, `LC_ALL=C` and `GIT_CEILING_DIRECTORIES=<parent
+  of the repository>`. It has no `PATH` and no `HOME`. `GIT_NO_LAZY_FETCH`
+  is believed to need git 2.44 or later; the tests ran on git 2.43, where
+  it has no effect.
+- **Filter drivers.** The host lists filter names with `git config --null
+  --name-only --get-regexp '^filter\.'`. This covers local, worktree and
+  included files; system and global config are off. A name containing `=`,
+  a newline or NUL cannot be overridden with `-c`, so it fails closed with
+  `git_config_unreadable`. With git 2.43, empty `clean`, `smudge` and
+  `process` overrides stopped a `required` process filter.
+- **Stdin and deadlines.** `cat-file --batch` reads object ids on stdin,
+  so its stdin is a pipe that carries only the ids the host wrote. Every
+  other call has a null stdin. The 30 s deadline applies to each call.
+  Blobs are read in batches of at most 64 MiB, one call per batch. Each
+  blob must hash to its listed id (`blob_id`), so the tar holds exactly
+  the listed objects.
+- **Guest ids come from files.** The base-commit step writes `HEAD` and
+  its tree to `/workspace/.sandbox/clone/<op>.ids`. The export step writes
+  its tree to `/workspace/.sandbox/export/<op>.tree`. The host reads these
+  files, not the command output, so a replayed step still yields them.
+  Each file must hold exactly one full-length id per line. The base commit
+  adds `--allow-empty`. The export exits 97 when the export base tree is
+  missing from the guest, which gives `clone_base_missing`.
+- **Operation-id segment.** File and ref names use the operation id
+  verbatim when it matches `[A-Za-z0-9_-]{1,128}`, and its SHA-256
+  otherwise. Each ledgered step takes its own id from the consumer:
+  unpack, base commit, export production and export pin.
+- **Applier checks beyond the tree id.**
+  - The applier validates the patch again against the host base's own
+    listing before `git apply` runs.
+  - After `write-tree`, the changed paths and modes must equal the
+    validated file list.
+  - No changed path may become a link or a gitlink.
+  - No result blob may exceed 256 MiB. This is a backstop only: git has
+    already written the blob by then.
+
+  Each of these checks fails with `patch_tree_mismatch`. Unit tests feed
+  `check_result` results the validator never lets through.
+- **Binary delta results.** A `delta <n>` block's `n` is the size of the
+  inflated delta, not of the result. The result size is the second varint
+  of the delta header inside the zlib data, and git allocates and writes a
+  result of that size. The validator therefore base85-decodes every data
+  line (refusing a group over `u32::MAX`, as git does) and inflates each
+  delta block only as far as its header, at most 20 output bytes. A header
+  result over 64 MiB is `too_large`; data that is not zlib, or a header
+  that does not complete, is `grammar`. Without this, a 191-byte patch
+  made host git write a 513 MiB object; a test with that patch shape is
+  now refused before git runs. `PatchContent::Binary` reports the header
+  result size for delta blocks. The guest's claimed
+  tree id is compared in Rust only and is never passed to host git.
+- **Attributes question answered for git 2.43.** C-15 adds `* filter=…`
+  through a patch, and the host config defines that filter as `required`
+  and writing a marker. `apply --cached` ran no filter and no hook, and the
+  commit holds the patch's bytes. A probe without the overrides also ran no
+  filter.
+- **`update-ref <ref> <new> ""`** refuses a ref that already exists; a
+  test checks it. `gc --prune=now` keeps a commit pinned by the session's
+  base ref. Once the ref is deleted, the same commit is pruned and the
+  applier answers `clone_base_missing`.
+- **Accept.** `GitFlow::accept_branch` binds to the patch SHA-256 and to
+  the clone's current export base and host base. Before the branch is
+  created, it re-applies the patch and checks that the session's base pin
+  is still at the host base (or, on a retry, at the applied commit). Then
+  it moves the pin and the record. Accepts through one `GitFlow` run one
+  at a time, so a concurrent second accept of a proposal is refused
+  before it makes a branch. Two drivers of one repository are kept apart
+  only by the pin check, which narrows but does not close that race. A
+  retry must pass the same `time_secs`, because the commit id depends on
+  it. Accept writes nothing to the working tree: working-tree accept stays
+  with the consumer, as section 5 says.
+- **Tracked secrets.** `CloneReport::tracked_secrets` names the copied
+  tracked files that match the coding pack's credential patterns
+  (`agentkit_toolpacks_coding::is_sensitive_path`).
+- **Codes.** Rows were added for the six codes of section 5. One more,
+  `git_failed`, covers a git step that failed or answered outside its
+  grammar, and a ref conflict. Other failures reuse existing codes:
+  - a host git timeout is `git_timeout`
+  - an unusable filter config is `git_config_unreadable`
+  - a sink refusal is `export_refused` or `export_failed`
+  - an unknown guest outcome is `tool_result_uncertain`
+- **Clone record.** The record is a `sandbox_clone` table
+  (`SCHEMA_VERSION` 26) with states `ready` and `ended`. An insert stamps
+  `created_at` and `updated_at` from the write time. The same clone
+  replays; another clone in the folder is refused.
+- **Repository paths.** The `.git` check strips the HFS-ignorable code
+  points and also strips combining marks U+0300–U+036F. It treats a
+  `:`-suffixed NTFS stream name (`.git::$INDEX_ALLOCATION`) as `.git`.
+- **No model tool.** Section 5 says "no model tool exists for it in v1".
+  `SANDBOX_TOOL_NAMES` stays at nine.
+- **Open.** A repository whose in-tree `.gitattributes` asks for
+  line-ending conversion can give a guest tree other than the host's on
+  `git add`. That clone fails closed with `clone_tree_mismatch`.

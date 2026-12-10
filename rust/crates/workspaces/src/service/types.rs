@@ -7,7 +7,7 @@ use crate::lease::LeaseHolder;
 use crate::limits::OutputLimit;
 use crate::machine::{BackendResource, StorageUsage};
 use crate::network::{HostPort, NetworkGrant, NetworkRequest};
-use crate::operation::{FileMode, Operation, OperationState};
+use crate::operation::{ArchiveSource, FileMode, Operation, OperationState};
 use crate::path::{PathRoot, RelPath};
 use crate::workspace::{Workspace, WorkspaceKey, WorkspaceKind};
 
@@ -146,6 +146,21 @@ pub struct EditOutcome {
     /// What the edit computed; `None` when the outcome was read back or
     /// adopted from an earlier delivery.
     pub applied: Option<EditApplied>,
+}
+
+/// A tree to unpack (ADR 0050 §4): a tar stream of the subset
+/// `agentkit-sandbox-proto` reads, its digest and its length.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnpackRequest {
+    /// The new directory, relative to the binding's folder. It must not
+    /// exist; the binding's folder itself is allowed when it does not.
+    pub directory: RelPath,
+    /// Digest of the whole stream; the guest checks it before the rename.
+    pub sha256: Sha256,
+    /// Length of the stream.
+    pub size: u64,
+    /// The stream; opened once per dispatch.
+    pub source: ArchiveSource,
 }
 
 /// A path below one of the guest roots, as a tool names it. Below

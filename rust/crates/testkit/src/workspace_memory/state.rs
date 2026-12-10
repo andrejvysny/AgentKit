@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 
 use agentkit_workspaces::{
-    AgentId, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo, LeaseToken,
-    Member, NetworkGrant, NetworkRequest, NewWorkspace, Operation, OperationId, OperationPhase,
-    OperationUpdate, RepositoryError, RequestDecided, RequestDecision, RequestId, RequestState,
-    Workspace, WorkspaceId, WorkspaceKey, WorkspaceState,
+    AgentId, CloneRecord, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo,
+    LeaseToken, Member, NetworkGrant, NetworkRequest, NewWorkspace, Operation, OperationId,
+    OperationPhase, OperationUpdate, RelPath, RepositoryError, RequestDecided, RequestDecision,
+    RequestId, RequestState, Workspace, WorkspaceId, WorkspaceKey, WorkspaceState,
 };
 
 pub(super) type Outcome<T> = Result<T, RepositoryError>;
@@ -41,6 +41,7 @@ pub(super) struct State {
     pub(super) operations: BTreeMap<OperationId, Operation>,
     pub(super) grants: BTreeMap<GrantId, NetworkGrant>,
     pub(super) requests: BTreeMap<RequestId, NetworkRequest>,
+    pub(super) clones: BTreeMap<(WorkspaceId, RelPath), CloneRecord>,
 }
 
 pub(super) fn invalid(reason: impl Into<String>) -> RepositoryError {

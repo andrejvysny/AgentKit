@@ -1,4 +1,5 @@
-//! Mutating calls: `exec`, `write_file`, `edit_file`, `copy_in`. Order
+//! Mutating calls: `exec`, `write_file`, `edit_file`, `copy_in`, `unpack`.
+//! Order
 //! (spec "Rules"):
 //! admission (closed once the service quits) -> resolve -> a settled or
 //! uncertain row of this id is read back, never run again (replay, INV-7)
@@ -19,6 +20,7 @@ use crate::error::SandboxError;
 use crate::lease::LeaseToken;
 use crate::limits::{COPY_IN_MAX_BYTES, WRITE_FILE_MAX_BYTES};
 use crate::machine::MachineHandle;
+use crate::operation::UNPACK_STREAM_MAX_BYTES;
 use crate::operation::{
     Operation, OperationKind, OperationKindTag, OperationPhase, OperationRequest, OperationUpdate,
 };
@@ -32,7 +34,7 @@ use super::prepare::state_error;
 use super::replay::{Redelivery, outcome, replay};
 use super::types::{
     Binding, EditApplied, EditOutcome, EditRequest, ExecRequest, FileRef, OpContext,
-    OperationOutcome, WriteRequest,
+    OperationOutcome, UnpackRequest, WriteRequest,
 };
 use super::watch::Watch;
 
@@ -42,6 +44,7 @@ pub(super) enum Plan {
     Write(WriteRequest),
     Edit(EditRequest),
     CopyIn { name: RelPath, bytes: Vec<u8> },
+    Unpack(UnpackRequest),
 }
 
 /// An outcome, and what an edit computed when this call ran it.
@@ -64,7 +67,9 @@ impl Plan {
     fn tag(&self) -> OperationKindTag {
         match self {
             Plan::Exec(_) => OperationKindTag::Exec,
-            Plan::Write(_) | Plan::Edit(_) | Plan::CopyIn { .. } => OperationKindTag::WriteFile,
+            Plan::Write(_) | Plan::Edit(_) | Plan::CopyIn { .. } | Plan::Unpack(_) => {
+                OperationKindTag::WriteFile
+            }
         }
     }
 
@@ -81,6 +86,10 @@ impl Plan {
                 binding.folder.as_ref(),
                 &request.file,
             )?)),
+            Plan::Unpack(request) => Some(paths::display(&paths::resolve(
+                binding.folder.as_ref(),
+                &FileRef::workspace(request.directory.clone()),
+            )?)),
             Plan::CopyIn { .. } => None,
         })
     }
@@ -92,6 +101,7 @@ impl Plan {
             Plan::Exec(_) | Plan::Edit(_) => 0,
             Plan::Write(request) => request.bytes.len() as u64,
             Plan::CopyIn { bytes, .. } => bytes.len() as u64,
+            Plan::Unpack(request) => request.size,
         }
     }
 }
@@ -171,6 +181,27 @@ impl WorkspaceService {
             .0)
     }
 
+    /// Create one new directory below the binding's folder from a tar
+    /// stream (ADR 0050 §4, guest protocol 2): it appears whole or not at
+    /// all, and must not exist yet. Like `copy_in` it marks the workspace
+    /// as holding user files before the bytes can land. A stream over
+    /// [`UNPACK_STREAM_MAX_BYTES`] is refused before any row.
+    /// `outcome.written` names the directory.
+    pub async fn unpack(
+        &self,
+        ctx: &OpContext,
+        binding: &Binding,
+        request: UnpackRequest,
+    ) -> Result<OperationOutcome, SandboxError> {
+        if request.size > UNPACK_STREAM_MAX_BYTES {
+            return Err(SandboxError::FileTooLarge {
+                size: request.size,
+                limit: UNPACK_STREAM_MAX_BYTES,
+            });
+        }
+        Ok(self.run(ctx, binding, Plan::Unpack(request)).await?.0)
+    }
+
     async fn run(
         &self,
         ctx: &OpContext,
@@ -246,7 +277,7 @@ impl WorkspaceService {
         if ctx.cancellation.is_cancelled() {
             return Err(SandboxError::Cancelled);
         }
-        let marks_user_files = matches!(plan, Plan::CopyIn { .. });
+        let marks_user_files = matches!(plan, Plan::CopyIn { .. } | Plan::Unpack(_));
         let folder = binding.folder.as_ref();
         let staged = self.stage(ctx, folder, plan, &handle, lease).await?;
         self.check_guest_protocol(&handle, &staged.kind).await?;

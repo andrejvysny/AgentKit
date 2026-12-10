@@ -20,6 +20,7 @@
 //! Time comes from the kernel `Runtime` (clock and ids); waiting goes
 //! through [`Pause`]. Nothing is global.
 
+mod clones;
 mod config;
 mod denials;
 mod edit;
@@ -63,7 +64,8 @@ pub use search::READ_TEXT_CHUNK_MAX_BYTES;
 pub use types::{
     Binding, EditApplied, EditOutcome, EditRequest, ExecRequest, ExportFile, FileRef, ImageChange,
     NetworkDecision, OpContext, OperationOutcome, Orphan, OrphanReason, QuiesceReport,
-    RecoveryReport, RunningOperation, Settlement, StopOutcome, WorkspaceStatus, WriteRequest,
+    RecoveryReport, RunningOperation, Settlement, StopOutcome, UnpackRequest, WorkspaceStatus,
+    WriteRequest,
 };
 
 use gate::Gate;

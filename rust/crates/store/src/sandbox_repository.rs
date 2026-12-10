@@ -1,5 +1,5 @@
 //! The SQLite store as the workspaces context's `WorkspaceRepository` (ADR
-//! 0038, schema version 23).
+//! 0038, schema version 23; clone records of ADR 0050 at version 26).
 //!
 //! Every call is one unit of work on the store's worker inside one SQLite
 //! transaction (a savepoint inside an ambient one): a fenced write checks
@@ -8,6 +8,7 @@
 //! value is a bound parameter. The repository never reads a clock or mints
 //! an id: times, ids and lease tokens come from the caller.
 
+mod clones;
 mod codec;
 mod leases;
 mod network;
@@ -16,10 +17,10 @@ mod workspaces;
 
 use crate::{SqliteStore, transaction::atomic};
 use agentkit_workspaces::{
-    AgentId, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo, LeaseToken,
-    Member, NetworkGrant, NetworkRequest, NewWorkspace, Operation, OperationId, OperationUpdate,
-    RepositoryError, RequestDecided, RequestDecision, RequestId, Workspace, WorkspaceId,
-    WorkspaceKey, WorkspaceRepository, WorkspaceUpsert,
+    AgentId, CloneRecord, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo,
+    LeaseToken, Member, NetworkGrant, NetworkRequest, NewWorkspace, ObjectId, Operation,
+    OperationId, OperationUpdate, RelPath, RepositoryError, RequestDecided, RequestDecision,
+    RequestId, Workspace, WorkspaceId, WorkspaceKey, WorkspaceRepository, WorkspaceUpsert,
 };
 use async_trait::async_trait;
 use rusqlite::Connection;
@@ -348,5 +349,56 @@ impl WorkspaceRepository for SqliteWorkspaceRepository {
     ) -> Outcome<Vec<NetworkRequest>> {
         let id = workspace_id.clone();
         self.run(move |db| network::pending_requests(db, &id)).await
+    }
+
+    async fn insert_clone(
+        &self,
+        lease: &LeaseToken,
+        record: &CloneRecord,
+        now: i64,
+    ) -> Outcome<bool> {
+        let (lease, record) = (lease.clone(), record.clone());
+        self.run(move |db| clones::insert(db, &lease, &record, now))
+            .await
+    }
+
+    async fn clone_record(
+        &self,
+        workspace_id: &WorkspaceId,
+        folder: &RelPath,
+    ) -> Outcome<Option<CloneRecord>> {
+        let (workspace_id, folder) = (workspace_id.clone(), folder.clone());
+        self.run(move |db| clones::get(db, &workspace_id, &folder))
+            .await
+    }
+
+    async fn advance_clone(
+        &self,
+        lease: &LeaseToken,
+        folder: &RelPath,
+        expected_export_base: &ObjectId,
+        host_base_commit: &ObjectId,
+        export_base_tree: &ObjectId,
+        now: i64,
+    ) -> Outcome<CloneRecord> {
+        let (lease, folder) = (lease.clone(), folder.clone());
+        let ids = (
+            expected_export_base.clone(),
+            host_base_commit.clone(),
+            export_base_tree.clone(),
+        );
+        self.run(move |db| clones::advance(db, &lease, &folder, &ids.0, &ids.1, &ids.2, now))
+            .await
+    }
+
+    async fn end_clone(
+        &self,
+        lease: &LeaseToken,
+        folder: &RelPath,
+        now: i64,
+    ) -> Outcome<CloneRecord> {
+        let (lease, folder) = (lease.clone(), folder.clone());
+        self.run(move |db| clones::end(db, &lease, &folder, now))
+            .await
     }
 }

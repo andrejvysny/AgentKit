@@ -39,7 +39,7 @@ async fn a_version_24_database_gains_the_admission_ledger_on_open() {
     {
         let raw = rusqlite::Connection::open(&path).expect("raw connection");
         raw.execute_batch(
-            "DROP TABLE native_connection_pauses; DROP TABLE native_admission_leases;",
+            "DROP TABLE sandbox_clone; DROP TABLE native_connection_pauses; DROP TABLE native_admission_leases;",
         )
         .expect("drop");
         raw.pragma_update(None, "user_version", 24)

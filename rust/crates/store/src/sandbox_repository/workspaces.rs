@@ -18,7 +18,7 @@ fn invalid(reason: impl Into<String>) -> RepositoryError {
     }
 }
 
-fn conflict(workspace: &Workspace) -> RepositoryError {
+pub(super) fn conflict(workspace: &Workspace) -> RepositoryError {
     RepositoryError::WorkspaceStateConflict {
         workspace_id: workspace.id.clone(),
         state: workspace.state.clone(),

@@ -25,6 +25,7 @@ mod defs;
 mod edit_tool;
 mod envelope;
 mod export_tool;
+pub mod git;
 mod guard;
 mod mode;
 mod mutate;
@@ -41,8 +42,9 @@ pub use guard::SandboxPermissionGuard;
 pub use mode::SandboxMode;
 pub use pack::{SandboxEnvironment, SandboxPackOptions, SandboxToolPack};
 pub use ports::{
-    ExportContext, ExportKind, ExportReceipt, ExportSinkError, SandboxBinding,
-    SandboxBindingResolver, SandboxExportSink,
+    ExportContext, ExportKind, ExportReceipt, ExportSinkError, PatchProposal, PatchReceipt,
+    PatchSinkError, RepoBase, RepoEntry, RepoListing, SandboxBinding, SandboxBindingResolver,
+    SandboxExportSink, SandboxPatchSink, SandboxRepoSource,
 };
 
 /// The namespace the pack contributes under; the guard judges only it.

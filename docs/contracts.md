@@ -389,6 +389,13 @@ characters), or `Approve <tool>?`. It requests no mode.
 | `encoding_unsupported` | service; `sandbox_edit_file` (not started) | The file is not UTF-8 text; it is not edited. Shares the coding pack's row. |
 | `edit_no_change` | `sandbox_edit_file` (not started) | `old_string` equals `new_string`. Shares the coding pack's row. |
 | `invalid_glob` | `sandbox_glob` | The guest's ripgrep refused the glob. A refused `sandbox_grep` pattern, glob or type is `invalid_arguments` with ripgrep's message. Shares the coding pack's row. |
+| `clone_too_large` | host copy-in (`git::GitFlow::clone_in`) | The repository at the base is over a copy-in limit: 50,000 paths, 1 GiB of files, 256 MiB for one file or 4,096 bytes for a path ([ADR 0050](adr/0050-native-coding-turns-in-the-sandbox.md) §4). Nothing entered the sandbox. |
+| `clone_refused` | host copy-in | A tracked entry the guest must not receive: a `.git` path in any spelling, a non-normal or escaping path, a mode outside `100644`/`100755`/`120000`/`160000`, or a link whose target is absolute or leaves the clone. Nothing entered the sandbox. |
+| `clone_tree_mismatch` | host copy-in | The guest's base commit does not hold the tree the host computed from its listing (gitlinks left out). The clone is not recorded. |
+| `clone_base_missing` | host copy-in, export, apply | The base commit is gone from the owner's repository (pruned, or the session's base pin deleted) or from the guest clone, or the folder holds no ready clone. |
+| `patch_refused` | host export, applier | The export patch broke a validator rule; `reason` is one of `git_dir`, `symlink`, `gitlink`, `path_escape`, `path_collision`, `mode`, `too_large`, `grammar`, with the offending path escaped. Nothing was proposed or applied. |
+| `patch_tree_mismatch` | applier, accept | `git apply --cached` on the host base did not give the guest's tree (computed in Rust, gitlinks left out), changed files the validated list does not name, or the proposal is no longer against the clone's export base. No ref was made; objects git wrote stay unreachable. |
+| `git_failed` | host copy-in, export, applier | A host or guest git step failed or answered outside its grammar, or a ref the host meant to create or move already points elsewhere. No ref was made. Host git timeouts are `git_timeout` and an unusable repository filter config is `git_config_unreadable` (the coding pack's rows); a proposal the host sink refuses is `export_refused` or `export_failed`. |
 
 ## `run.usage` — per-call delta semantics
 

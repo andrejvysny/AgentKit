@@ -792,11 +792,14 @@ dependencies = [
  "agentkit-engine",
  "agentkit-governance",
  "agentkit-kernel",
+ "agentkit-sandbox-proto",
  "agentkit-store",
  "agentkit-testkit",
+ "agentkit-toolpacks-coding",
  "agentkit-workspaces",
  "async-trait",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
@@ -835,11 +838,13 @@ dependencies = [
  "agentkit-kernel",
  "agentkit-testkit",
  "async-trait",
+ "miniz_oxide 0.9.1",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
+ "unicode-normalization",
 ]
 
 [[package]]

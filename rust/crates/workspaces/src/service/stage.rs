@@ -68,6 +68,28 @@ impl WorkspaceService {
                 });
             }
             Plan::Edit(request) => return self.stage_edit(folder, request, handle).await,
+            Plan::Unpack(request) => {
+                let target = paths::resolve(folder, &FileRef::workspace(request.directory))?;
+                if target.path.is_root() {
+                    return Err(SandboxError::PathOutsideWorkspace {
+                        path: paths::display(&target),
+                    });
+                }
+                return Ok(Staged {
+                    summary: paths::display(&target),
+                    kind: OperationKind::Unpack {
+                        root: target.root,
+                        path: target.path.clone(),
+                        sha256: request.sha256,
+                        size: request.size,
+                        source: request.source,
+                    },
+                    log_path: None,
+                    written: Some(target),
+                    applied: None,
+                    growth: 0,
+                });
+            }
             Plan::Write(request) => (
                 paths::resolve(folder, &request.file)?,
                 request.bytes,

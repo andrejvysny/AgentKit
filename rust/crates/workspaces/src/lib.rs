@@ -12,13 +12,16 @@
 //! the per-workspace lease, the generation fence and stop proofs.
 
 mod backend;
+mod clone;
 mod error;
+mod git;
 mod ids;
 mod lease;
 mod limits;
 mod machine;
 mod network;
 mod operation;
+mod patch;
 mod path;
 mod repository;
 mod search;
@@ -26,7 +29,12 @@ mod service;
 mod workspace;
 
 pub use backend::SandboxBackend;
+pub use clone::{CloneRecord, CloneState};
 pub use error::{RepositoryError, SandboxError};
+pub use git::{
+    ObjectFormat, ObjectId, ObjectIdError, REPO_PATH_MAX_BYTES, REPO_PATH_PART_MAX_BYTES,
+    RepoPathRefusal, TreeEntry, TreeError, TreeMode, blob_id, check_repo_path, expected_tree_id,
+};
 pub use ids::{
     AgentId, Generation, GrantId, OperationId, RequestId, Sha256, Sha256Error, WorkspaceId,
 };
@@ -52,6 +60,11 @@ pub use operation::{
     EXIT_UNPACK_TOO_LARGE, FileMode, FileModeError, Operation, OperationKind, OperationKindTag,
     OperationPhase, OperationRequest, OperationState, OperationUpdate, UNPACK_STREAM_MAX_BYTES,
 };
+pub use patch::{
+    PATCH_BINARY_MAX_BYTES, PATCH_MAX_BYTES, PATCH_MAX_FILES, PatchBase, PatchChange, PatchContent,
+    PatchFile, PatchFlag, PatchRefusal, PatchRefusalReason, ValidatedPatch, escape_path,
+    validate_patch,
+};
 pub use path::{PathRoot, REL_PATH_MAX_BYTES, REL_PATH_SEGMENT_MAX_BYTES, RelPath, RelPathError};
 pub use repository::WorkspaceRepository;
 pub use search::{
@@ -62,7 +75,8 @@ pub use service::{
     Binding, EditApplied, EditOutcome, EditRequest, ExecRequest, ExportFile, FileRef, ImageChange,
     NetworkDecision, OpContext, OperationOutcome, Orphan, OrphanReason, Pause, QuiesceReport,
     READ_TEXT_CHUNK_MAX_BYTES, RecoveryReport, RunningOperation, ServiceConfig, ServiceConfigError,
-    Settlement, StopOutcome, TokioPause, WorkspaceService, WorkspaceStatus, WriteRequest,
+    Settlement, StopOutcome, TokioPause, UnpackRequest, WorkspaceService, WorkspaceStatus,
+    WriteRequest,
 };
 pub use workspace::{
     Member, MemberRole, NewWorkspace, Workspace, WorkspaceKey, WorkspaceKind, WorkspaceState,

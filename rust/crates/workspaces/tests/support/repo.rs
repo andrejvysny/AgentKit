@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 
 use agentkit_testkit::{InMemoryWorkspaceRepository, ManualClock};
 use agentkit_workspaces::{
-    AgentId, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo, LeaseToken,
-    Member, NetworkGrant, NetworkRequest, NewWorkspace, Operation, OperationId, OperationUpdate,
-    RepositoryError, RequestDecided, RequestDecision, RequestId, Workspace, WorkspaceId,
-    WorkspaceKey, WorkspaceRepository, WorkspaceUpsert,
+    AgentId, CloneRecord, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo,
+    LeaseToken, Member, NetworkGrant, NetworkRequest, NewWorkspace, ObjectId, Operation,
+    OperationId, OperationUpdate, RelPath, RepositoryError, RequestDecided, RequestDecision,
+    RequestId, Workspace, WorkspaceId, WorkspaceKey, WorkspaceRepository, WorkspaceUpsert,
 };
 use async_trait::async_trait;
 
@@ -202,5 +202,48 @@ impl WorkspaceRepository for StallingRepo {
         workspace_id: &WorkspaceId,
     ) -> Outcome<Vec<NetworkRequest>> {
         self.inner.list_pending_requests(workspace_id).await
+    }
+    async fn insert_clone(
+        &self,
+        lease: &LeaseToken,
+        record: &CloneRecord,
+        now: i64,
+    ) -> Outcome<bool> {
+        self.inner.insert_clone(lease, record, now).await
+    }
+    async fn clone_record(
+        &self,
+        workspace_id: &WorkspaceId,
+        folder: &RelPath,
+    ) -> Outcome<Option<CloneRecord>> {
+        self.inner.clone_record(workspace_id, folder).await
+    }
+    async fn advance_clone(
+        &self,
+        lease: &LeaseToken,
+        folder: &RelPath,
+        expected_export_base: &ObjectId,
+        host_base_commit: &ObjectId,
+        export_base_tree: &ObjectId,
+        now: i64,
+    ) -> Outcome<CloneRecord> {
+        self.inner
+            .advance_clone(
+                lease,
+                folder,
+                expected_export_base,
+                host_base_commit,
+                export_base_tree,
+                now,
+            )
+            .await
+    }
+    async fn end_clone(
+        &self,
+        lease: &LeaseToken,
+        folder: &RelPath,
+        now: i64,
+    ) -> Outcome<CloneRecord> {
+        self.inner.end_clone(lease, folder, now).await
     }
 }
