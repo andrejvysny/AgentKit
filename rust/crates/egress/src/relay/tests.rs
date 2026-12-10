@@ -21,6 +21,7 @@ async fn pump_forwards_early_bytes_then_stops_at_the_bound() {
     let bounds = Bounds {
         budget: &budget,
         limit: None,
+        meter: None,
     };
     let flow = pump(source, &mut out, b"ab".to_vec(), bounds, &moved).await;
     assert_eq!(flow, Flow::Spent);
@@ -37,6 +38,7 @@ async fn pump_reports_eof_within_the_bound() {
     let bounds = Bounds {
         budget: &budget,
         limit: None,
+        meter: None,
     };
     let flow = pump(source, &mut out, Vec::new(), bounds, &moved).await;
     assert_eq!(flow, Flow::Eof);
@@ -50,6 +52,7 @@ async fn limited(source: &[u8], early: &[u8], limit: u64) -> (Flow, Vec<u8>, u64
     let bounds = Bounds {
         budget: &budget,
         limit: Some(limit),
+        meter: None,
     };
     let flow = pump(source, &mut out, early.to_vec(), bounds, &moved).await;
     (flow, out, moved.load(Ordering::Relaxed))

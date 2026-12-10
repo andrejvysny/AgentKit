@@ -1,8 +1,10 @@
 //! Refused attempts (NET-5), kept in a bounded buffer and read by cursor.
 //!
 //! Only refusals by rule are denials: a target that is not granted, a name
-//! whose every address is refused, the tunnel limit, and a CONNECT tunnel
-//! whose TLS ClientHello does not name the granted host. A name that does
+//! whose every address is refused, the tunnel limit, a CONNECT tunnel
+//! whose TLS ClientHello does not name the granted host, and an upload
+//! budget that is spent (a new tunnel refused, or an open one closed when
+//! it tries to send past the budget). A name that does
 //! not resolve, a failed connect, a malformed request and a client that
 //! closes before its ClientHello are not policy decisions; they are
 //! answered on the connection (or closed) and counted in
@@ -28,6 +30,15 @@ pub enum DenialReason {
     /// oversized, or nothing whole within the head timeout. The record
     /// names the CONNECT target, never the name the client sent (NET-9).
     SniMismatch,
+    /// Granted, but the destination host's upload budget for the current
+    /// window is spent (plan item 0.5): a new tunnel to the host was
+    /// refused, or an open one was closed when it tried to send more. Not
+    /// a reason to ask for a grant; other hosts are unaffected.
+    HostBudget,
+    /// Granted, but the proxy's total upload budget for the current window
+    /// is spent: a new tunnel to any host was refused, or an open one was
+    /// closed when it tried to send more. Not a reason to ask for a grant.
+    TotalBudget,
 }
 
 impl DenialReason {
@@ -38,6 +49,8 @@ impl DenialReason {
             Self::BlockedAddress => "blocked_address",
             Self::Limit => "limit",
             Self::SniMismatch => "sni_mismatch",
+            Self::HostBudget => "host_budget",
+            Self::TotalBudget => "total_budget",
         }
     }
 }

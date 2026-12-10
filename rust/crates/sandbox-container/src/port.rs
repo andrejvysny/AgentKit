@@ -122,8 +122,10 @@ impl SandboxBackend for ContainerBackend {
         machine.with_egress(|proxy| proxy.set_policy(targets))
     }
 
-    /// The proxy's denials after `cursor`, without `limit` refusals: a
-    /// full tunnel table is not a request for a new host. The cursor is
+    /// The proxy's denials after `cursor`, keeping only those a grant
+    /// could answer (see [`owner_request`]): a full tunnel table, an SNI
+    /// mismatch or a spent byte budget is not a request for a new host.
+    /// They stay in the proxy's own denial log. The cursor is
     /// the proxy's latest sequence, so a skipped refusal is never read
     /// again.
     async fn drain_denials(
@@ -137,14 +139,11 @@ impl SandboxBackend for ContainerBackend {
             .denials
             .into_iter()
             // Only a host that is not granted becomes an owner request. A
-            // limit hit or a TLS name that differs from a granted host is a
-            // refusal of something already decided, not a new host to ask about.
-            .filter(|record| {
-                !matches!(
-                    record.reason,
-                    DenialReason::Limit | DenialReason::SniMismatch
-                )
-            })
+            // limit hit, a TLS name that differs from a granted host or a
+            // spent byte budget is a refusal of something already decided,
+            // not a new host to ask about: a grant cannot fix it. The match
+            // is exhaustive so a new reason must be classified here.
+            .filter(|record| owner_request(record.reason))
             .map(|record| Denial {
                 host: record.host,
                 port: record.port,
@@ -199,9 +198,36 @@ impl SandboxBackend for ContainerBackend {
     }
 }
 
+/// Whether a proxy denial is a request for a host the owner could grant.
+/// Every other reason refuses something a grant cannot change, so it must
+/// never reach the owner card as a grant prompt.
+fn owner_request(reason: DenialReason) -> bool {
+    match reason {
+        DenialReason::NotGranted | DenialReason::BlockedAddress => true,
+        DenialReason::Limit
+        | DenialReason::SniMismatch
+        | DenialReason::HostBudget
+        | DenialReason::TotalBudget => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_ungranted_host_becomes_an_owner_request() {
+        assert!(owner_request(DenialReason::NotGranted));
+        assert!(owner_request(DenialReason::BlockedAddress));
+        for reason in [
+            DenialReason::Limit,
+            DenialReason::SniMismatch,
+            DenialReason::HostBudget,
+            DenialReason::TotalBudget,
+        ] {
+            assert!(!owner_request(reason), "{reason} must not prompt a grant");
+        }
+    }
 
     #[test]
     fn a_microvm_launcher_reports_its_kind_and_a_hard_quota() {

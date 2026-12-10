@@ -12,6 +12,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_util::sync::CancellationToken;
 
+use crate::budget::{Ledger, Spent};
 use crate::config::EgressConfig;
 use crate::connection;
 use crate::denials::{DenialBatch, DenialLog, DenialReason, DenialRecord};
@@ -39,6 +40,8 @@ pub(crate) struct Shared {
     pub(crate) tunnels: Arc<Semaphore>,
     pub(crate) counters: Counters,
     pub(crate) cancel: CancellationToken,
+    /// Upload bytes of the current budget window.
+    pub(crate) ledger: Mutex<Ledger>,
     operation: Mutex<Option<String>>,
     denials: Mutex<DenialLog>,
 }
@@ -57,11 +60,24 @@ impl Shared {
         };
         lock(&self.denials).push(record);
     }
+
+    /// The upload budget already spent for `target`'s host, if any.
+    pub(crate) fn budget_spent(&self, target: &Target) -> Option<Spent> {
+        let now = self.ports.runtime.now_ms();
+        lock(&self.ledger).exhausted(target.host(), now)
+    }
+
+    /// Reserve `bytes` of upload to `target`'s host, all or none.
+    pub(crate) fn charge_all(&self, target: &Target, bytes: usize) -> Result<(), Spent> {
+        let now = self.ports.runtime.now_ms();
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        lock(&self.ledger).take_all(target.host(), bytes, now)
+    }
 }
 
 /// A poisoned lock only means another thread panicked mid-update of a
 /// plain value; the value is still usable.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -115,6 +131,11 @@ impl EgressProxy {
             policy: watch::Sender::new(Policy::default()),
             operation: Mutex::new(None),
             counters: Counters::default(),
+            ledger: Mutex::new(Ledger::new(
+                config.budget_window,
+                config.max_upload_bytes_total,
+                config.max_upload_bytes_per_host,
+            )),
             cancel: CancellationToken::new(),
             config,
             ports,
