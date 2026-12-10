@@ -326,6 +326,19 @@ from `rust/` with cargo. See
 [`DEVELOPING.md`](../DEVELOPING.md#local-gates-no-hosted-ci) for
 `bun run qualify:local` and the individual checks.
 
+- `node scripts/merge.mjs [--base <rev>]` — the merge gate (AK-G.3). On the
+  committed HEAD against the merge base with `<rev>` (default
+  `origin/master`) it runs `cargo fmt --check`, clippy (`-D warnings`) and
+  `cargo test` for the crates the diff touches (the whole workspace when
+  `rust/Cargo.toml`, `Cargo.lock`, the toolchain or another non-member input
+  changed), and `check-arch --changed <rev>`. It runs every step, prints a
+  summary and exits 1 when any step is red; it refuses a dirty working tree
+  (exit 2). `--dependents` adds reverse dependents; `--fast` keeps fmt and
+  arch. `scripts/hooks/pre-push` runs `--fast`; the root `prepare` script
+  (`scripts/install-hooks.mjs`) sets `core.hooksPath` to `scripts/hooks` on
+  `bun install` only in a git checkout whose top level is this package and
+  only when no `core.hooksPath` or custom hook is set. `bun run test:merge`
+  runs its tests. `node scripts/gates.mjs` stays the full battery.
 - `bun run check:arch` — ADR 0021 rules over `cargo metadata`
   (`rust/scripts/check-arch.mjs`, allowlist
   `rust/scripts/arch-allowlist.json`). `node rust/scripts/check-arch.mjs
