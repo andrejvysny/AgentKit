@@ -85,8 +85,6 @@ const LAYERS = {
   "agentkit-chat": 3,
   "agentkit-agents": 3,
   "agentkit-memory": 3,
-  "agentkit-automation": 3,
-  "agentkit-remote": 3,
   "agentkit-native-exec": 3,
   "agentkit-workspaces": 3,
   "agentkit-store": 4,
@@ -141,8 +139,6 @@ const CONTEXT_DEPS = {
     "agentkit-governance",
   ],
   "agentkit-memory": ["agentkit-engine", "agentkit-sessions"],
-  "agentkit-automation": ["agentkit-engine", "agentkit-sessions"],
-  "agentkit-remote": ["agentkit-engine", "agentkit-sessions"],
   "agentkit-native-exec": ["agentkit-engine", "agentkit-sessions"],
   "agentkit-workspaces": ["agentkit-engine"],
 };
