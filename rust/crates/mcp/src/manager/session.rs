@@ -367,6 +367,7 @@ impl Session {
                     if matches!(
                         error,
                         McpClientError::Configuration
+                            | McpClientError::Confinement
                             | McpClientError::SecretMissing
                             | McpClientError::AuthRequired
                             | McpClientError::InvocationRefused

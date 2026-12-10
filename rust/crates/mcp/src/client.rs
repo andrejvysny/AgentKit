@@ -69,6 +69,10 @@ pub enum McpClientError {
     Authority,
     #[error("MCP tool arguments failed local schema validation")]
     InvalidArguments,
+    /// The server was asked to run confined and this host cannot enforce the
+    /// confinement, or its policy was refused. The server was not started.
+    #[error("MCP stdio confinement is unavailable or its policy was refused")]
+    Confinement,
     /// The peer's JSON-RPC error `message`, verbatim. Client error paths that
     /// surface this text to the host MUST redact resolved secret material
     /// first (see the manager session redactor); the message is server-echoed
@@ -84,7 +88,8 @@ impl McpClientError {
             Self::Timeout => "mcp_request_timeout",
             Self::Cancelled => "mcp_request_aborted",
             Self::Closed | Self::Disconnected => "mcp_not_connected",
-            Self::Configuration => "mcp_invalid_config",
+            // The wire keeps the existing code; the variant keeps the cause.
+            Self::Configuration | Self::Confinement => "mcp_invalid_config",
             Self::CircuitOpen => "mcp_circuit_open",
             Self::SecretMissing => "mcp_secret_missing",
             Self::AuthRequired => "mcp_auth_required",
@@ -148,13 +153,36 @@ pub struct McpClient {
 }
 
 impl McpClient {
+    /// Starts an unconfined stdio server; see [`Self::stdio_confined`].
     pub async fn stdio(
         executable: &str,
         arguments: &[String],
         environment: &BTreeMap<String, String>,
         options: ClientOptions,
     ) -> Result<Self, McpClientError> {
-        let mut command = Command::new(executable);
+        Self::stdio_confined(
+            executable,
+            arguments,
+            environment,
+            &crate::StdioConfinement::None,
+            options,
+        )
+        .await
+    }
+
+    /// Starts a stdio server under `confinement`. A confined server that this
+    /// host cannot confine fails with [`McpClientError::Confinement`] before
+    /// anything is spawned; it never falls back to running unconfined.
+    pub async fn stdio_confined(
+        executable: &str,
+        arguments: &[String],
+        environment: &BTreeMap<String, String>,
+        confinement: &crate::StdioConfinement,
+        options: ClientOptions,
+    ) -> Result<Self, McpClientError> {
+        let (program, arguments) =
+            crate::confinement::invocation(executable, arguments, confinement)?;
+        let mut command = Command::new(program);
         command
             .args(arguments)
             .env_clear()

@@ -13,6 +13,7 @@ pub mod fs;
 pub mod private_fs;
 pub mod process;
 pub mod procinfo;
+pub mod seatbelt;
 pub mod supervisor;
 
 pub use confine::{

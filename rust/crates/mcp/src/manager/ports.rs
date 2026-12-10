@@ -1,5 +1,5 @@
 use super::TransportConfig;
-use crate::{ClientOptions, McpClient, McpClientError, model};
+use crate::{ClientOptions, McpClient, McpClientError, StdioConfinement, model};
 use async_trait::async_trait;
 use std::{
     collections::BTreeMap,
@@ -157,30 +157,92 @@ impl McpConnector for DefaultConnector {
         options: ClientOptions,
         cancellation: CancellationToken,
     ) -> Result<Arc<dyn McpConnection>, McpClientError> {
-        let connect = async {
-            let client = match transport {
-                TransportConfig::Stdio { command, args, env } => {
-                    let mut environment = inherited_environment();
-                    environment.extend(env);
-                    McpClient::stdio(&command, &args, &environment, options).await?
-                }
-                TransportConfig::Http { url, headers } => {
-                    let mut values = http::HeaderMap::new();
-                    for (name, value) in headers {
-                        values.insert(
-                            http::HeaderName::try_from(name)
-                                .map_err(|_| McpClientError::Configuration)?,
-                            http::HeaderValue::try_from(value)
-                                .map_err(|_| McpClientError::Configuration)?,
-                        );
-                    }
-                    McpClient::http_with_headers(&url, None, values, options).await?
-                }
-            };
-            Ok(Arc::new(client) as Arc<dyn McpConnection>)
-        };
-        tokio::select! {biased; _ = cancellation.cancelled() => Err(McpClientError::Cancelled), result = connect => result}
+        connect_transport(transport, options, &StdioConfinement::None, cancellation).await
     }
+}
+
+/// [`DefaultConnector`] with OS confinement for stdio servers, chosen per
+/// configured alias. An alias without an entry gets `fallback`. HTTP
+/// servers are not affected. A confined server this host cannot confine is
+/// refused with [`McpClientError::Confinement`], which the manager does not
+/// retry.
+/// No `Default`: an empty map with an unconfined fallback would confine
+/// nothing.
+#[derive(Clone, Debug)]
+pub struct ConfinedConnector {
+    per_alias: BTreeMap<String, StdioConfinement>,
+    fallback: StdioConfinement,
+}
+impl ConfinedConnector {
+    pub fn new(per_alias: BTreeMap<String, StdioConfinement>, fallback: StdioConfinement) -> Self {
+        Self {
+            per_alias,
+            fallback,
+        }
+    }
+    /// The confinement a stdio server configured under `alias` runs with.
+    pub fn confinement_for(&self, alias: &str) -> &StdioConfinement {
+        self.per_alias.get(alias).unwrap_or(&self.fallback)
+    }
+}
+#[async_trait]
+impl McpConnector for ConfinedConnector {
+    async fn connect_named(
+        &self,
+        alias: &str,
+        transport: TransportConfig,
+        options: ClientOptions,
+        cancellation: CancellationToken,
+    ) -> Result<Arc<dyn McpConnection>, McpClientError> {
+        connect_transport(
+            transport,
+            options,
+            self.confinement_for(alias),
+            cancellation,
+        )
+        .await
+    }
+    /// Without an alias only the fallback can apply.
+    async fn connect(
+        &self,
+        transport: TransportConfig,
+        options: ClientOptions,
+        cancellation: CancellationToken,
+    ) -> Result<Arc<dyn McpConnection>, McpClientError> {
+        connect_transport(transport, options, &self.fallback, cancellation).await
+    }
+}
+
+async fn connect_transport(
+    transport: TransportConfig,
+    options: ClientOptions,
+    confinement: &StdioConfinement,
+    cancellation: CancellationToken,
+) -> Result<Arc<dyn McpConnection>, McpClientError> {
+    let connect = async {
+        let client = match transport {
+            TransportConfig::Stdio { command, args, env } => {
+                let mut environment = inherited_environment();
+                environment.extend(env);
+                McpClient::stdio_confined(&command, &args, &environment, confinement, options)
+                    .await?
+            }
+            TransportConfig::Http { url, headers } => {
+                let mut values = http::HeaderMap::new();
+                for (name, value) in headers {
+                    values.insert(
+                        http::HeaderName::try_from(name)
+                            .map_err(|_| McpClientError::Configuration)?,
+                        http::HeaderValue::try_from(value)
+                            .map_err(|_| McpClientError::Configuration)?,
+                    );
+                }
+                McpClient::http_with_headers(&url, None, values, options).await?
+            }
+        };
+        Ok(Arc::new(client) as Arc<dyn McpConnection>)
+    };
+    tokio::select! {biased; _ = cancellation.cancelled() => Err(McpClientError::Cancelled), result = connect => result}
 }
 
 fn inherited_environment() -> BTreeMap<String, String> {

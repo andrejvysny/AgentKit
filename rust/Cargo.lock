@@ -360,6 +360,7 @@ dependencies = [
  "agentkit-engine",
  "agentkit-kernel",
  "agentkit-store",
+ "agentkit-sys",
  "async-trait",
  "axum",
  "futures",
