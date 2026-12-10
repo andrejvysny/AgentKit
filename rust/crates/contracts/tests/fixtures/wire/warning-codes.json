@@ -1,0 +1,64 @@
+{
+  "policy": "Released wire values (AK-C.1). A value may be added here; it may never be removed or renamed to make a test pass. A removal or rename of a released wire value is a breaking wire change (OneMind NG-15): it needs its own work package, an ADR and a CONTRACT_VERSION decision. See README.md in this directory.",
+  "vocabularies": [
+    {
+      "name": "run.warning data.code",
+      "docs": "## Warning codes",
+      "tsUnion": {
+        "file": "packages/contracts/src/run-events.ts",
+        "type": "AiRunWarningCode",
+        "knownMissing": [
+          "advisor_config_invalid",
+          "advisor_unavailable"
+        ]
+      },
+      "values": [
+        "tool_call_cap",
+        "tool_call_unparseable",
+        "truncated",
+        "max_iterations",
+        "sse_parse",
+        "multimodal_flattened",
+        "attachment_unresolved",
+        "attachment_budget_exceeded",
+        "stream_incomplete",
+        "result_unserializable",
+        "duplicate_tool_call_id",
+        "tool_late_result",
+        "retry_pass",
+        "tool_schema_unsupported",
+        "tool_less_retry",
+        "hook_timeout",
+        "hook_failed",
+        "empty_response",
+        "emulated_tool_call",
+        "context_budget_fallback",
+        "context_trimmed",
+        "compaction_failed",
+        "advisor_config_invalid",
+        "advisor_unavailable",
+        "skill_unavailable",
+        "project_instructions_unavailable",
+        "prefix_refrozen",
+        "tool_choice_downgraded",
+        "reasoning_effort_unmapped",
+        "reasoning_effort_dropped",
+        "image_position_dropped",
+        "system_message_moved",
+        "system_moved_to_user",
+        "no_user_message",
+        "tool_result_tags_escaped",
+        "history_arguments_sanitized",
+        "tool_call_salvaged",
+        "tool_call_repaired",
+        "toolset_promoted",
+        "tool_deferred",
+        "tool_unavailable",
+        "tool_name_collision",
+        "repeated_failure",
+        "finish_normalized",
+        "quoted_call_refused"
+      ]
+    }
+  ]
+}

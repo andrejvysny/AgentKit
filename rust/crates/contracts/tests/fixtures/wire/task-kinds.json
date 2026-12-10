@@ -1,0 +1,29 @@
+{
+  "policy": "Released wire values (AK-C.1). A value may be added here; it may never be removed or renamed to make a test pass. A removal or rename of a released wire value is a breaking wire change (OneMind NG-15): it needs its own work package, an ADR and a CONTRACT_VERSION decision. See README.md in this directory.",
+  "vocabularies": [
+    {
+      "name": "chat turn task kind",
+      "rust": {
+        "const": {
+          "crate": "sessions",
+          "name": "CHAT_TURN_TASK_KIND"
+        }
+      },
+      "values": [
+        "chat.turn"
+      ]
+    },
+    {
+      "name": "memory extraction task kind",
+      "rust": {
+        "const": {
+          "crate": "runtime",
+          "name": "MEMORY_EXTRACT_TASK_KIND"
+        }
+      },
+      "values": [
+        "agentkit.memory.extract"
+      ]
+    }
+  ]
+}
