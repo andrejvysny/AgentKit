@@ -18,7 +18,8 @@
 // crate are not built unless --dependents is given.
 //
 // The verdict is about HEAD, but cargo reads the working tree, so a dirty
-// tree (tracked changes) is refused unless --allow-dirty.
+// tree (tracked changes, or untracked files under rust/) is refused unless
+// --allow-dirty.
 //
 // Usage:
 //   node scripts/merge.mjs                     # base: origin/master
@@ -201,7 +202,17 @@ function run(opts) {
   const head = git(["rev-parse", "--short", "HEAD"]).trim();
   const mergeBase = git(["merge-base", base, "HEAD"]).trim();
 
-  const dirty = git(["status", "--porcelain", "--untracked-files=no"]).trim();
+  // Tracked changes anywhere, and untracked files under rust/ (cargo would
+  // compile an untracked module that HEAD only declares).
+  const dirty = [
+    git(["status", "--porcelain", "--untracked-files=no"]).trim(),
+    git(["status", "--porcelain", "--untracked-files=all", "--", "rust"])
+      .split("\n")
+      .filter((l) => l.startsWith("??"))
+      .join("\n"),
+  ]
+    .filter(Boolean)
+    .join("\n");
   if (dirty && !opts.allowDirty && !opts.dryRun)
     throw new UsageError(
       `the working tree has uncommitted changes, so cargo would not check HEAD:\n${dirty}\ncommit or stash them, or pass --allow-dirty`,
