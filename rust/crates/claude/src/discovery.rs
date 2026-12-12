@@ -697,6 +697,15 @@ impl ExecutableLocator for ClaudeLocator {
             }
         }
         let mode = match value.get("authMethod").and_then(|value| value.as_str()) {
+            // Older versions omit apiProvider. When present it must agree
+            // with the subscription route before we send the first prompt.
+            Some("claude.ai" | "oauth_token")
+                if value
+                    .get("apiProvider")
+                    .is_some_and(|provider| provider.as_str() != Some("firstParty")) =>
+            {
+                AuthMode::Unknown
+            }
             Some("claude.ai") => AuthMode::Subscription {
                 account_scope: "claude.ai".to_owned(),
             },
@@ -1554,6 +1563,23 @@ mod tests {
             ("status: not logged in", 1, AuthMode::None),
             // Exit 0 + garbage = best-effort Unknown, never fatal.
             ("!!!garbage!!!", 0, AuthMode::Unknown),
+            (
+                r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}"#,
+                0,
+                AuthMode::Subscription {
+                    account_scope: "claude.ai".into(),
+                },
+            ),
+            (
+                r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock"}"#,
+                0,
+                AuthMode::Unknown,
+            ),
+            (
+                r#"{"authMethod":"oauth_token","apiProvider":false}"#,
+                0,
+                AuthMode::Unknown,
+            ),
             // Contradictory status must fail closed.
             (
                 r#"{"loggedIn":false,"authMethod":"claude.ai"}"#,
