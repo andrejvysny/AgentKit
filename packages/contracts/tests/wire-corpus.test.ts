@@ -2,9 +2,9 @@
  * AK-C.1: the wire fixture corpus (`rust/crates/contracts/tests/fixtures/wire/`)
  * records wire values as released. This suite checks that the TypeBox mirror
  * still defines every recorded value it owns: run frame types and shapes, the
- * shared shapes, tool error phases and the `AiRunWarningCode` union. Additions
- * pass; removals and renames fail. Tool names, task kinds and Rust-only error
- * codes are checked by `rust/crates/contracts/tests/wire_corpus.rs`.
+ * shared shapes, tool error phases and the `AiRunWarningCode` union. Released
+ * objects keep their fields and accept additions that remain optional. Tool
+ * names, task kinds and Rust-only error codes are checked by the Rust corpus.
  */
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";

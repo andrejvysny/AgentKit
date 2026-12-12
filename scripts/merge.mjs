@@ -15,8 +15,9 @@
 // file in `git diff <merge-base> HEAD`. A change under rust/ outside every
 // member (Cargo.toml, Cargo.lock, rust-toolchain.toml, .cargo/, rustfmt or
 // clippy config, shared fixtures) selects the whole workspace. Without a Rust
-// change the cargo steps are SKIPPED, never PASS. Dependents of a changed
-// crate are not built unless --dependents is given.
+// change the scoped crate steps are skipped. Compatibility tests can still
+// run when an input outside Rust changes. Dependents of a changed crate are
+// only built when --dependents is given.
 //
 // The verdict is about HEAD, but cargo reads the working tree, so a dirty
 // tree (tracked changes, or untracked Rust and contracts files) is refused unless

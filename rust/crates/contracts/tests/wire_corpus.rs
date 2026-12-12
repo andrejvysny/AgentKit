@@ -1,7 +1,7 @@
 //! AK-C.1: the wire fixture corpus in `tests/fixtures/wire/` records wire
 //! values as released: run frame types and shapes, warning codes, error codes,
 //! tool names and task kinds. These tests fail when a released value is no
-//! longer defined. Additions never fail; removals and renames always do.
+//! longer defined or becomes incompatible with released payloads.
 //!
 //! Values the contracts crate owns are checked against its schema bundle and
 //! DTOs. Values that a higher-layer crate owns (tool names, task kinds, error

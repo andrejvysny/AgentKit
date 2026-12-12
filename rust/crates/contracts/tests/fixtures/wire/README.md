@@ -1,8 +1,9 @@
 # Wire fixture corpus (AK-C.1)
 
 These files record wire values **as released**. Each test checks that the
-current code still defines every recorded value. A new value passes without a
-fixture change. A removed or renamed value fails.
+current code still defines every recorded value and accepts released shapes.
+A new vocabulary value passes without a fixture change. A removed or renamed
+value fails.
 
 | File | What it records | Checked against |
 |---|---|---|
@@ -21,10 +22,11 @@ the Rust-only error codes are checked by the Rust test.
 ## Shape descriptors
 
 A shape maps a property path (`data.toolCalls[].id`) to a descriptor: the JSON
-type (`string`, `number`, `object`, ...), `const:<json>`, `enum:a|b`, `union`
-or `any`. A trailing `?` marks an optional property. A released path must keep
+type (`string`, `number`, `object`, ...), `const:<json>`, `enum:a|b`,
+`union:["null","number"]` with sorted arm descriptors, or `any`. A trailing
+`?` marks an optional property. A released path must keep
 the same descriptor. The one exception is an enum, which may gain members but
-must keep its optionality. New paths are additions.
+must keep its optionality. New properties on released objects must be optional.
 
 ## Scope (owner, 2026-12-10)
 
