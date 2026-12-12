@@ -516,6 +516,20 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, "auth_expectation_mismatch");
+        // A failed/unparseable official status must not silently fall back
+        // to an environment or configured API credential for subscription
+        // turns.
+        let mut unknown = auth_subscription();
+        unknown.mode = AuthMode::Unknown;
+        let err = preflight_with(
+            &t,
+            ScriptedLocator {
+                evidence: Ok(evidence()),
+                auth: Ok(unknown),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "auth_status_unavailable");
         // AsConfigured accepts it.
         let mut t2 = plain_target(&GOOD_PATH);
         t2.auth_expectation = AuthExpectation::AsConfigured;

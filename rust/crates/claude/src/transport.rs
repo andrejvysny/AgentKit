@@ -87,6 +87,26 @@ pub(crate) fn credential_env_keys() -> Vec<std::ffi::OsString> {
         .collect()
 }
 
+fn scrub_credential_environment(
+    command: &mut tokio::process::Command,
+    keys: impl IntoIterator<Item = std::ffi::OsString>,
+) {
+    for key in keys {
+        command.env_remove(key);
+    }
+}
+
+/// Environment entries intentionally added by this driver's launch profiles.
+/// Restricting plan additions prevents a malformed or externally modified
+/// plan from putting an API credential back after ambient credentials have
+/// been scrubbed.
+const ALLOWED_PLAN_ENV_KEYS: &[&str] = &[
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "MCP_TOOL_TIMEOUT",
+    crate::launch::ADVISOR_GATE_ENV,
+];
+
 /// Exit facts captured once by the reaper task.
 #[derive(Clone, Copy, Debug)]
 struct RawExit {
@@ -928,6 +948,16 @@ impl ProcessSupervisor for OwnedProcessSupervisor {
         if cancellation.is_cancelled() {
             return Err(NativeError::Cancelled);
         }
+        if plan
+            .env
+            .iter()
+            .any(|(key, _)| !ALLOWED_PLAN_ENV_KEYS.contains(&key.as_str()))
+        {
+            return Err(NativeError::Transport {
+                code: "launch_environment_forbidden".to_owned(),
+                message: "launch plan contains an unsupported environment key".to_owned(),
+            });
+        }
 
         let mut command = tokio::process::Command::new(executable);
         command
@@ -940,9 +970,7 @@ impl ProcessSupervisor for OwnedProcessSupervisor {
         // Strip ambient credential families BEFORE the pinned additive
         // environment is applied, so the vendor CLI sees only the profile
         // this delivery owns.
-        for key in credential_env_keys() {
-            command.env_remove(key);
-        }
+        scrub_credential_environment(&mut command, credential_env_keys());
         for (key, value) in &plan.env {
             command.env(key, value);
         }
@@ -1157,6 +1185,48 @@ mod tests {
             native_session_id: None,
             fingerprint: "test".to_owned(),
         }
+    }
+
+    #[test]
+    fn credential_scrub_removes_anthropic_api_key_from_child_environment() {
+        let key = std::ffi::OsString::from("ANTHROPIC_API_KEY");
+        let mut command = tokio::process::Command::new("claude");
+        command.env(&key, "fixture-secret");
+
+        scrub_credential_environment(&mut command, [key.clone()]);
+
+        assert!(
+            command
+                .as_std()
+                .get_envs()
+                .any(|(name, value)| name == key && value.is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn launch_plan_cannot_reintroduce_api_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fixture(&dir, "print-env.sh", "env");
+        let sup = OwnedProcessSupervisor::new();
+        let mut plan = plan_for(exe, &dir);
+        plan.env
+            .push(("ANTHROPIC_API_KEY".to_owned(), "fixture-secret".to_owned()));
+
+        let err = match sup
+            .spawn(&plan, &tight_limits(), &CancellationToken::new())
+            .await
+        {
+            Ok(_) => panic!("credential-bearing launch environment must be refused"),
+            Err(err) => err,
+        };
+
+        assert!(matches!(
+            err,
+            NativeError::Transport {
+                code,
+                ..
+            } if code == "launch_environment_forbidden"
+        ));
     }
 
     fn tight_limits() -> ResourceLimits {

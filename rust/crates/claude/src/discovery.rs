@@ -672,7 +672,40 @@ impl ExecutableLocator for ClaudeLocator {
                 config_directory,
             });
         }
+        // Some official status versions include this redundant boolean.
+        // Treat an explicit false as authoritative even if another field
+        // claims an auth route; contradictory metadata must not admit a
+        // subscription turn. Older versions omit the field, so absence is
+        // compatible while a wrongly typed value is uninterpretable.
+        if let Some(logged_in) = value.get("loggedIn") {
+            match logged_in.as_bool() {
+                Some(false) => {
+                    return Ok(AuthEvidence {
+                        mode: AuthMode::None,
+                        policy,
+                        config_directory,
+                    });
+                }
+                Some(true) => {}
+                None => {
+                    return Ok(AuthEvidence {
+                        mode: AuthMode::Unknown,
+                        policy,
+                        config_directory,
+                    });
+                }
+            }
+        }
         let mode = match value.get("authMethod").and_then(|value| value.as_str()) {
+            // Older versions omit apiProvider. When present it must agree
+            // with the subscription route before we send the first prompt.
+            Some("claude.ai" | "oauth_token")
+                if value
+                    .get("apiProvider")
+                    .is_some_and(|provider| provider.as_str() != Some("firstParty")) =>
+            {
+                AuthMode::Unknown
+            }
             Some("claude.ai") => AuthMode::Subscription {
                 account_scope: "claude.ai".to_owned(),
             },
@@ -1530,6 +1563,35 @@ mod tests {
             ("status: not logged in", 1, AuthMode::None),
             // Exit 0 + garbage = best-effort Unknown, never fatal.
             ("!!!garbage!!!", 0, AuthMode::Unknown),
+            (
+                r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}"#,
+                0,
+                AuthMode::Subscription {
+                    account_scope: "claude.ai".into(),
+                },
+            ),
+            (
+                r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock"}"#,
+                0,
+                AuthMode::Unknown,
+            ),
+            (
+                r#"{"authMethod":"oauth_token","apiProvider":false}"#,
+                0,
+                AuthMode::Unknown,
+            ),
+            // Contradictory status must fail closed.
+            (
+                r#"{"loggedIn":false,"authMethod":"claude.ai"}"#,
+                0,
+                AuthMode::None,
+            ),
+            // A malformed explicit login indicator cannot certify a route.
+            (
+                r#"{"loggedIn":"false","authMethod":"claude.ai"}"#,
+                0,
+                AuthMode::Unknown,
+            ),
         ];
         for (body, exit, expected) in cases {
             let evidence = auth_for(body, exit).await;
