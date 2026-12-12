@@ -1,0 +1,192 @@
+{
+  "policy": "Released wire values (AK-C.1). A value may be added here; it may never be removed or renamed to make a test pass. A removal or rename of a released wire value is a breaking wire change (OneMind NG-15): it needs its own work package, an ADR and a CONTRACT_VERSION decision. See README.md in this directory.",
+  "vocabularies": [
+    {
+      "name": "coding tool pack",
+      "rust": {
+        "const": {
+          "crate": "toolpacks-coding",
+          "name": "CODING_TOOL_NAMES"
+        }
+      },
+      "values": [
+        "read_file",
+        "list_dir",
+        "find_files",
+        "code_search",
+        "repo_map",
+        "git_inspect",
+        "edit_file",
+        "write_file",
+        "run_command",
+        "run_tests",
+        "submit_plan"
+      ]
+    },
+    {
+      "name": "sandbox tool pack",
+      "rust": {
+        "const": {
+          "crate": "toolpacks-sandbox",
+          "name": "SANDBOX_TOOL_NAMES"
+        }
+      },
+      "values": [
+        "sandbox_run",
+        "sandbox_read_file",
+        "sandbox_write_file",
+        "sandbox_list_files",
+        "sandbox_export_file",
+        "sandbox_get_status"
+      ]
+    },
+    {
+      "name": "web tool pack",
+      "rust": {
+        "literalIn": [
+          "toolpacks-web"
+        ]
+      },
+      "values": [
+        "web_search",
+        "web_fetch"
+      ]
+    },
+    {
+      "name": "memory tools",
+      "rust": {
+        "const": {
+          "crate": "memory",
+          "name": "MEMORY_TOOL_NAMES"
+        }
+      },
+      "values": [
+        "memory_search",
+        "memory_get",
+        "memory_propose",
+        "memory_forget"
+      ]
+    },
+    {
+      "name": "subagent tools (parent)",
+      "rust": {
+        "const": {
+          "crate": "agents",
+          "name": "SUBAGENT_TOOL_NAMES"
+        }
+      },
+      "values": [
+        "subagent_spawn",
+        "subagent_list",
+        "subagent_status",
+        "subagent_message",
+        "subagent_await",
+        "subagent_cancel",
+        "subagent_resume"
+      ]
+    },
+    {
+      "name": "subagent tools (child)",
+      "rust": {
+        "const": {
+          "crate": "agents",
+          "name": "REPORT_FINDINGS_TOOL"
+        }
+      },
+      "values": [
+        "report_findings"
+      ]
+    },
+    {
+      "name": "advisor tools",
+      "rust": {
+        "const": {
+          "crate": "agents",
+          "name": "ADVISOR_TOOL_NAMES"
+        }
+      },
+      "values": [
+        "advisor_review"
+      ]
+    },
+    {
+      "name": "deferred-tool meta tools",
+      "rust": {
+        "const": {
+          "crate": "core",
+          "name": "META_TOOLS"
+        }
+      },
+      "values": [
+        "tool_search",
+        "tool_describe",
+        "tool_call",
+        "toolset_load"
+      ]
+    },
+    {
+      "name": "code intelligence tools (lsp)",
+      "rust": {
+        "literalIn": [
+          "lsp"
+        ]
+      },
+      "values": [
+        "lsp_definition",
+        "lsp_references",
+        "lsp_hover",
+        "lsp_symbols",
+        "lsp_implementation",
+        "lsp_diagnostics"
+      ]
+    },
+    {
+      "name": "output store paging tools",
+      "rust": {
+        "literalIn": [
+          "core"
+        ]
+      },
+      "values": [
+        "read_output",
+        "search_output"
+      ]
+    },
+    {
+      "name": "advisor tool",
+      "rust": {
+        "const": {
+          "crate": "core",
+          "name": "ADVISOR_TOOL"
+        }
+      },
+      "values": [
+        "advisor"
+      ]
+    },
+    {
+      "name": "session_search tool",
+      "rust": {
+        "const": {
+          "crate": "runtime",
+          "name": "SESSION_SEARCH"
+        }
+      },
+      "values": [
+        "session_search"
+      ]
+    },
+    {
+      "name": "session_read tool",
+      "rust": {
+        "const": {
+          "crate": "runtime",
+          "name": "SESSION_READ"
+        }
+      },
+      "values": [
+        "session_read"
+      ]
+    }
+  ]
+}

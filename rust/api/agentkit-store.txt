@@ -761,6 +761,9 @@ pub async fn agentkit_store::SqliteStore::next_sequence(&self, &str) -> agentkit
 impl agentkit_store::SqliteStore
 pub async fn agentkit_store::SqliteStore::import_from_ts_schema(&self, &std::path::Path, &agentkit_store::ImportOptions) -> agentkit_store::Result<agentkit_store::ImportReport>
 impl agentkit_store::SqliteStore
+pub async fn agentkit_store::SqliteStore::list_standing_approvals(&self, &str) -> agentkit_store::Result<alloc::vec::Vec<serde_json::value::Value>>
+pub async fn agentkit_store::SqliteStore::revoke_standing_approval(&self, alloc::string::String, alloc::string::String, i64) -> agentkit_store::Result<serde_json::value::Value>
+impl agentkit_store::SqliteStore
 pub async fn agentkit_store::SqliteStore::park_interrupted(&self, agentkit_engine::model::LeaseFence, i64) -> agentkit_store::Result<()>
 pub async fn agentkit_store::SqliteStore::request_interrupt(&self, alloc::string::String, i64) -> agentkit_store::Result<()>
 impl agentkit_store::SqliteStore
@@ -776,8 +779,6 @@ pub async fn agentkit_store::SqliteStore::resolve_execution(&self, alloc::string
 pub async fn agentkit_store::SqliteStore::resolve_uncertainty_barrier(&self, alloc::string::String, alloc::string::String) -> core::result::Result<agentkit_store::UncertaintyBarrierRecord, agentkit_store::StoreError>
 impl agentkit_store::SqliteStore
 pub async fn agentkit_store::SqliteStore::retry_task(&self, agentkit_engine::model::RetryTask) -> agentkit_store::Result<agentkit_engine::model::TaskRecord>
-impl agentkit_store::SqliteStore
-pub async fn agentkit_store::SqliteStore::revoke_standing_approval(&self, alloc::string::String, alloc::string::String, i64) -> agentkit_store::Result<serde_json::value::Value>
 impl agentkit_store::SqliteStore
 pub async fn agentkit_store::SqliteStore::run_profile_dispatch_refusal(&self, alloc::string::String) -> agentkit_store::Result<core::option::Option<alloc::string::String>>
 impl agentkit_store::SqliteStore
@@ -851,6 +852,7 @@ pub fn agentkit_store::SqliteStore::list_context_summaries<'life0, 'life1, 'asyn
 pub fn agentkit_store::SqliteStore::list_executions_by_chat<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_sessions::model::ExecutionReceiptRecord>, agentkit_store::StoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_store::SqliteStore::list_inputs<'life0, 'async_trait>(&'life0 self, agentkit_sessions::model::AgentInputQuery) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_sessions::model::AgentInputRecord>, agentkit_store::StoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_store::SqliteStore::list_provider_models<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<serde_json::value::Value>, agentkit_store::StoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_store::SqliteStore::list_standing_approvals<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<serde_json::value::Value>, agentkit_store::StoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_store::SqliteStore::list_tasks<'life0, 'async_trait>(&'life0 self, core::option::Option<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_engine::model::TaskRecord>, agentkit_store::StoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_store::SqliteStore::messages<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, bool) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_sessions::model::MessageRecord>, agentkit_store::StoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_store::SqliteStore::patch_session<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, agentkit_sessions::metadata::SessionMutation, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_sessions::model::ChatRecord, agentkit_store::StoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait

@@ -578,6 +578,7 @@ pub const agentkit_sessions::COMPACT_REQUESTED_METADATA_KEY: &str
 pub const agentkit_sessions::CONTENT_UNSUPPORTED_MESSAGE: &str
 pub const agentkit_sessions::EXECUTION_METADATA_KEY: &str
 pub const agentkit_sessions::FALLBACK_CONTEXT_WINDOW_TOKENS: i64
+pub const agentkit_sessions::GRANT_ANCHOR_KEY: &str
 pub const agentkit_sessions::HOST_METADATA_PREFIX: &str
 pub const agentkit_sessions::INPUT_ORIGIN_METADATA_KEY: &str
 pub const agentkit_sessions::INPUT_ORIGIN_OWNER: &str
@@ -622,6 +623,7 @@ pub fn agentkit_sessions::SessionRepository::list_context_summaries<'life0, 'lif
 pub fn agentkit_sessions::SessionRepository::list_executions_by_chat<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_sessions::ExecutionReceiptRecord>, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_sessions::SessionRepository::list_inputs<'life0, 'async_trait>(&'life0 self, agentkit_sessions::AgentInputQuery) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_sessions::AgentInputRecord>, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_sessions::SessionRepository::list_provider_models<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<serde_json::value::Value>, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_sessions::SessionRepository::list_standing_approvals<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<serde_json::value::Value>, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_sessions::SessionRepository::list_tasks<'life0, 'async_trait>(&'life0 self, core::option::Option<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_engine::model::TaskRecord>, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_sessions::SessionRepository::messages<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, bool) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_sessions::MessageRecord>, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_sessions::SessionRepository::patch_session<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, agentkit_sessions::SessionMutation, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_sessions::ChatRecord, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
@@ -641,6 +643,8 @@ pub fn agentkit_sessions::compiled_content_digest(&[serde_json::value::Value]) -
 pub fn agentkit_sessions::execution_state_for_grant(&serde_json::value::Value, &str, core::option::Option<serde_json::value::Value>) -> core::option::Option<serde_json::value::Value>
 pub fn agentkit_sessions::execution_state_for_mode(&str, &str, core::option::Option<&serde_json::value::Value>) -> core::option::Option<serde_json::value::Value>
 pub fn agentkit_sessions::find_active_standing_grant(&serde_json::value::Value, &str) -> core::option::Option<serde_json::value::Value>
+pub fn agentkit_sessions::find_applicable_standing_grant(&serde_json::value::Value, &str, &dyn core::ops::function::Fn(&str) -> bool) -> core::option::Option<serde_json::value::Value>
+pub fn agentkit_sessions::fork_id_map(&[(alloc::string::String, alloc::string::String)]) -> std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>
 pub async fn agentkit_sessions::freeze_run_content<R: agentkit_sessions::SessionBackend>(&R, serde_json::value::Value, &str, core::option::Option<&alloc::rcs::arc::Arc<dyn agentkit_sessions::ContentAuthority<agentkit_sessions::SessionFault<R>>>>) -> agentkit_sessions::SessionsResult<serde_json::value::Value, agentkit_sessions::SessionFault<R>>
 pub fn agentkit_sessions::host_owned_metadata_key<'a>(&'a serde_json::value::Value, &[&str]) -> core::option::Option<&'a str>
 pub fn agentkit_sessions::inspect_execution_state(&serde_json::value::Value) -> agentkit_sessions::ExecutionStateRead
@@ -651,6 +655,7 @@ pub async fn agentkit_sessions::list_turn_tasks<R: agentkit_sessions::SessionBac
 pub fn agentkit_sessions::make_room(alloc::vec::Vec<serde_json::value::Value>) -> core::option::Option<alloc::vec::Vec<serde_json::value::Value>>
 pub fn agentkit_sessions::mark_queued_owner(&mut serde_json::value::Value)
 pub fn agentkit_sessions::merge_caller_metadata(&serde_json::value::Value, &serde_json::value::Value) -> core::result::Result<serde_json::value::Value, alloc::string::String>
+pub fn agentkit_sessions::metadata_for_fork(&serde_json::value::Value, &str, &std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>, &str) -> serde_json::value::Value
 pub fn agentkit_sessions::parse_answer_expiry(&str) -> core::option::Option<i64>
 pub fn agentkit_sessions::parse_iso_millis(&str) -> core::option::Option<i64>
 pub fn agentkit_sessions::plan_request_of(&serde_json::value::Value, &[alloc::string::String]) -> core::option::Option<serde_json::value::Value>
@@ -667,7 +672,9 @@ pub async fn agentkit_sessions::selected_messages<R: agentkit_sessions::SessionB
 pub fn agentkit_sessions::session_content_selection(&serde_json::value::Value) -> core::option::Option<serde_json::value::Value>
 pub fn agentkit_sessions::session_turn_kind(&serde_json::value::Value) -> alloc::string::String
 pub async fn agentkit_sessions::session_usage<R: agentkit_sessions::SessionBackend>(&R, &str, &serde_json::value::Value) -> agentkit_sessions::SessionsResult<serde_json::value::Value, agentkit_sessions::SessionFault<R>>
+pub fn agentkit_sessions::standing_grant_applies(&serde_json::value::Value, &dyn core::ops::function::Fn(&str) -> bool) -> bool
 pub fn agentkit_sessions::standing_grants(&serde_json::value::Value) -> alloc::vec::Vec<serde_json::value::Value>
+pub fn agentkit_sessions::standing_grants_with_activity(&serde_json::value::Value, &dyn core::ops::function::Fn(&str) -> bool) -> alloc::vec::Vec<serde_json::value::Value>
 pub fn agentkit_sessions::summarize_turn(&agentkit_engine::model::TaskRecord) -> serde_json::value::Value
 pub fn agentkit_sessions::task_profile(&serde_json::value::Value) -> agentkit_sessions::SessionsResult<core::option::Option<agentkit_sessions::AgentProfile>>
 pub fn agentkit_sessions::turn_config(&serde_json::value::Value) -> serde_json::map::Map<alloc::string::String, serde_json::value::Value>

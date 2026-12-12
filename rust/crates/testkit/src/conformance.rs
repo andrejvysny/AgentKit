@@ -13,4 +13,5 @@ pub mod retrieval_index;
 pub mod sandbox_backend;
 pub mod session_repository;
 pub mod task_repository;
+pub mod tool_contributor;
 pub mod workspace_repository;

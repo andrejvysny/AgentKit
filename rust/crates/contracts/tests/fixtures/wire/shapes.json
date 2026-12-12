@@ -1,0 +1,52 @@
+{
+  "policy": "Released wire values (AK-C.1). A value may be added here; it may never be removed or renamed to make a test pass. A removal or rename of a released wire value is a breaking wire change (OneMind NG-15): it needs its own work package, an ADR and a CONTRACT_VERSION decision. See README.md in this directory.",
+  "schemas": {
+    "AiToolErrorDataSchema": {
+      "errorCode": "string",
+      "errorMessage": "string",
+      "phase": "enum:execution|guard|validation?",
+      "retryable": "boolean?"
+    },
+    "ProblemDetailsDtoSchema": {
+      "type": "string",
+      "title": "string",
+      "status": "number",
+      "detail": "string?",
+      "instance": "string?",
+      "code": "string?"
+    },
+    "TaskEventEnvelopeSchema": {
+      "type": "string",
+      "seq": "number",
+      "eventId": "string",
+      "timestamp": "string",
+      "contractVersion": "string",
+      "attemptId": "string?",
+      "agentId": "string?",
+      "taskId": "string?",
+      "definitionRevision": "number?",
+      "status": "enum:cancelled|completed|failed|interrupted|queued|running|uncertain|waiting_approval|waiting_child?",
+      "approval": "object?",
+      "approval.state": "enum:denied|granted|requested",
+      "approval.approvalId": "string?",
+      "approval.toolName": "string?",
+      "usage": "object?",
+      "usage.callId": "string?",
+      "usage.model": "string?",
+      "usage.promptTokens": "union:[\"null\",\"number\"]?",
+      "usage.completionTokens": "union:[\"null\",\"number\"]?",
+      "usage.totalTokens": "union:[\"null\",\"number\"]?",
+      "usage.cachedPromptTokens": "union:[\"null\",\"number\"]?",
+      "usage.reasoningTokens": "union:[\"null\",\"number\"]?",
+      "sourceRefs": "array?",
+      "sourceRefs[]": "object",
+      "sourceRefs[].id": "string",
+      "sourceRefs[].kind": "string",
+      "sourceRefs[].label": "string",
+      "sourceRefs[].refId": "string?",
+      "sourceRefs[].path": "string?",
+      "sourceRefs[].excerpt": "string?",
+      "sourceRefs[].metadata": "object?"
+    }
+  }
+}

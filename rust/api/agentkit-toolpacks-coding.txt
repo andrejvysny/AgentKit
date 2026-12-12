@@ -124,6 +124,7 @@ pub agentkit_toolpacks_coding::context::PackEnv::environment: core::option::Opti
 pub agentkit_toolpacks_coding::context::PackEnv::limits: agentkit_toolpacks_coding::limits::CodingLimits
 pub agentkit_toolpacks_coding::context::PackEnv::network: bool
 pub agentkit_toolpacks_coding::context::PackEnv::platform: alloc::string::String
+pub agentkit_toolpacks_coding::context::PackEnv::read_only_roots: alloc::vec::Vec<alloc::string::String>
 pub agentkit_toolpacks_coding::context::PackEnv::sandbox: agentkit_toolpacks_coding::types::SandboxMode
 pub agentkit_toolpacks_coding::context::PackEnv::sandbox_exec_path: alloc::string::String
 pub agentkit_toolpacks_coding::context::PackEnv::test_commands: alloc::vec::Vec<alloc::string::String>
@@ -133,6 +134,7 @@ pub async fn agentkit_toolpacks_coding::context::PackEnv::dispose(&self)
 pub fn agentkit_toolpacks_coding::context::PackEnv::new(agentkit_toolpacks_coding::context::EnvInit) -> Self
 pub async fn agentkit_toolpacks_coding::context::PackEnv::root(&self) -> core::result::Result<alloc::string::String, agentkit_toolpacks_coding::errors::CodingError>
 pub async fn agentkit_toolpacks_coding::context::PackEnv::scratch(&self) -> core::result::Result<alloc::string::String, agentkit_toolpacks_coding::errors::CodingError>
+pub fn agentkit_toolpacks_coding::context::PackEnv::with_read_only_roots(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub struct agentkit_toolpacks_coding::context::ToolSpec
 pub agentkit_toolpacks_coding::context::ToolSpec::aliases: &'static [(&'static str, &'static str)]
 pub agentkit_toolpacks_coding::context::ToolSpec::capability: &'static str
@@ -278,6 +280,7 @@ pub struct agentkit_toolpacks_coding::edit_engine::SplitBom
 pub agentkit_toolpacks_coding::edit_engine::SplitBom::bom: alloc::string::String
 pub agentkit_toolpacks_coding::edit_engine::SplitBom::text: alloc::string::String
 pub fn agentkit_toolpacks_coding::edit_engine::apply_edits(&str, &[agentkit_toolpacks_coding::edit_engine::Edit], &str) -> core::result::Result<agentkit_toolpacks_coding::edit_engine::AppliedEdits, agentkit_toolpacks_coding::errors::CodingError>
+pub fn agentkit_toolpacks_coding::edit_engine::apply_insert(&str, usize, &str, &str) -> core::result::Result<agentkit_toolpacks_coding::edit_engine::AppliedEdits, agentkit_toolpacks_coding::errors::CodingError>
 pub fn agentkit_toolpacks_coding::edit_engine::apply_replace_all(&str, &str, &str, &str) -> core::result::Result<agentkit_toolpacks_coding::edit_engine::AppliedEdits, agentkit_toolpacks_coding::errors::CodingError>
 pub fn agentkit_toolpacks_coding::edit_engine::dominant_eol(&str) -> agentkit_toolpacks_coding::edit_engine::Eol
 pub fn agentkit_toolpacks_coding::edit_engine::normalize_for_fuzzy_match(&str) -> alloc::string::String
@@ -330,7 +333,10 @@ pub fn agentkit_toolpacks_coding::git_tool::git_inspect_tool(&alloc::rcs::arc::A
 pub mod agentkit_toolpacks_coding::guard
 pub struct agentkit_toolpacks_coding::guard::CodingPermissionGuard
 impl agentkit_toolpacks_coding::guard::CodingPermissionGuard
+pub fn agentkit_toolpacks_coding::guard::CodingPermissionGuard::allow_tests_in_auto_edit(self, bool) -> Self
 pub fn agentkit_toolpacks_coding::guard::CodingPermissionGuard::new(agentkit_toolpacks_coding::guard::CodingPermissionGuardOptions) -> Self
+pub fn agentkit_toolpacks_coding::guard::CodingPermissionGuard::with_environment(self, core::option::Option<std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>>) -> Self
+pub fn agentkit_toolpacks_coding::guard::CodingPermissionGuard::with_workspace_root(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 impl agentkit_governance::guard::ToolGuard for agentkit_toolpacks_coding::guard::CodingPermissionGuard
 pub fn agentkit_toolpacks_coding::guard::CodingPermissionGuard::can_execute<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_governance::guard::ToolGuardContext) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = agentkit_governance::error::GovernanceResult<agentkit_governance::guard::ToolGuardVerdict>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub struct agentkit_toolpacks_coding::guard::CodingPermissionGuardOptions
@@ -443,6 +449,7 @@ pub struct agentkit_toolpacks_coding::paths::ConfinedPath
 pub agentkit_toolpacks_coding::paths::ConfinedPath::path: alloc::string::String
 pub agentkit_toolpacks_coding::paths::ConfinedPath::relative_path: alloc::string::String
 pub agentkit_toolpacks_coding::paths::ConfinedPath::root: alloc::string::String
+pub fn agentkit_toolpacks_coding::paths::canonical_read_only_roots(&[alloc::string::String], &str, core::option::Option<&str>) -> alloc::vec::Vec<alloc::string::String>
 pub async fn agentkit_toolpacks_coding::paths::canonical_root(&str) -> core::result::Result<alloc::string::String, agentkit_toolpacks_coding::errors::CodingError>
 pub async fn agentkit_toolpacks_coding::paths::confine(&str, &str, agentkit_toolpacks_coding::paths::ConfineOptions) -> core::result::Result<agentkit_toolpacks_coding::paths::ConfinedPath, agentkit_toolpacks_coding::errors::CodingError>
 pub fn agentkit_toolpacks_coding::paths::is_git_segment(&str) -> bool
@@ -450,6 +457,7 @@ pub fn agentkit_toolpacks_coding::paths::is_sensitive_path(&str) -> bool
 pub fn agentkit_toolpacks_coding::paths::is_sensitive_segment(&str) -> bool
 pub fn agentkit_toolpacks_coding::paths::relative(&str, &str) -> alloc::string::String
 pub async fn agentkit_toolpacks_coding::paths::resolve_inside_root(&str, &str) -> core::result::Result<agentkit_toolpacks_coding::paths::ConfinedPath, agentkit_toolpacks_coding::errors::CodingError>
+pub async fn agentkit_toolpacks_coding::paths::resolve_inside_roots(&[alloc::string::String], &str, bool, bool) -> core::result::Result<agentkit_toolpacks_coding::paths::ConfinedPath, agentkit_toolpacks_coding::errors::CodingError>
 pub fn agentkit_toolpacks_coding::paths::sensitive_git_excludes() -> alloc::vec::Vec<alloc::string::String>
 pub mod agentkit_toolpacks_coding::plan_tool
 pub const agentkit_toolpacks_coding::plan_tool::SUBMIT_PLAN_CAPABILITY: &str
@@ -584,6 +592,7 @@ pub struct agentkit_toolpacks_coding::sandbox::SandboxPolicy
 pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::allow_git_writes: bool
 pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::allow_sensitive: bool
 pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::network: bool
+pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::read_only: alloc::vec::Vec<alloc::string::String>
 pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::readable: alloc::vec::Vec<alloc::string::String>
 pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::root: alloc::string::String
 pub agentkit_toolpacks_coding::sandbox::SandboxPolicy::scratch: alloc::string::String
@@ -737,6 +746,7 @@ pub agentkit_toolpacks_coding::types::CodingToolPackOptions::limits: agentkit_to
 pub agentkit_toolpacks_coding::types::CodingToolPackOptions::network: bool
 pub agentkit_toolpacks_coding::types::CodingToolPackOptions::permission: core::option::Option<alloc::rcs::arc::Arc<dyn agentkit_governance::authority::CodingPermissionAuthority>>
 pub agentkit_toolpacks_coding::types::CodingToolPackOptions::platform: core::option::Option<alloc::string::String>
+pub agentkit_toolpacks_coding::types::CodingToolPackOptions::read_only_roots: alloc::vec::Vec<alloc::string::String>
 pub agentkit_toolpacks_coding::types::CodingToolPackOptions::sandbox: agentkit_toolpacks_coding::types::SandboxMode
 pub agentkit_toolpacks_coding::types::CodingToolPackOptions::sandbox_exec_path: core::option::Option<alloc::string::String>
 pub agentkit_toolpacks_coding::types::CodingToolPackOptions::test_commands: alloc::vec::Vec<alloc::string::String>
@@ -899,7 +909,10 @@ impl agentkit_toolpacks_coding::limits::CodingLimitsOverride
 pub fn agentkit_toolpacks_coding::limits::CodingLimitsOverride::resolve(&self) -> agentkit_toolpacks_coding::limits::CodingLimits
 pub struct agentkit_toolpacks_coding::CodingPermissionGuard
 impl agentkit_toolpacks_coding::guard::CodingPermissionGuard
+pub fn agentkit_toolpacks_coding::guard::CodingPermissionGuard::allow_tests_in_auto_edit(self, bool) -> Self
 pub fn agentkit_toolpacks_coding::guard::CodingPermissionGuard::new(agentkit_toolpacks_coding::guard::CodingPermissionGuardOptions) -> Self
+pub fn agentkit_toolpacks_coding::guard::CodingPermissionGuard::with_environment(self, core::option::Option<std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>>) -> Self
+pub fn agentkit_toolpacks_coding::guard::CodingPermissionGuard::with_workspace_root(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 impl agentkit_governance::guard::ToolGuard for agentkit_toolpacks_coding::guard::CodingPermissionGuard
 pub fn agentkit_toolpacks_coding::guard::CodingPermissionGuard::can_execute<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_governance::guard::ToolGuardContext) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = agentkit_governance::error::GovernanceResult<agentkit_governance::guard::ToolGuardVerdict>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub struct agentkit_toolpacks_coding::CodingPermissionGuardOptions
@@ -928,6 +941,7 @@ pub agentkit_toolpacks_coding::CodingToolPackOptions::limits: agentkit_toolpacks
 pub agentkit_toolpacks_coding::CodingToolPackOptions::network: bool
 pub agentkit_toolpacks_coding::CodingToolPackOptions::permission: core::option::Option<alloc::rcs::arc::Arc<dyn agentkit_governance::authority::CodingPermissionAuthority>>
 pub agentkit_toolpacks_coding::CodingToolPackOptions::platform: core::option::Option<alloc::string::String>
+pub agentkit_toolpacks_coding::CodingToolPackOptions::read_only_roots: alloc::vec::Vec<alloc::string::String>
 pub agentkit_toolpacks_coding::CodingToolPackOptions::sandbox: agentkit_toolpacks_coding::types::SandboxMode
 pub agentkit_toolpacks_coding::CodingToolPackOptions::sandbox_exec_path: core::option::Option<alloc::string::String>
 pub agentkit_toolpacks_coding::CodingToolPackOptions::test_commands: alloc::vec::Vec<alloc::string::String>
@@ -1017,6 +1031,7 @@ pub agentkit_toolpacks_coding::PackEnv::environment: core::option::Option<alloc:
 pub agentkit_toolpacks_coding::PackEnv::limits: agentkit_toolpacks_coding::limits::CodingLimits
 pub agentkit_toolpacks_coding::PackEnv::network: bool
 pub agentkit_toolpacks_coding::PackEnv::platform: alloc::string::String
+pub agentkit_toolpacks_coding::PackEnv::read_only_roots: alloc::vec::Vec<alloc::string::String>
 pub agentkit_toolpacks_coding::PackEnv::sandbox: agentkit_toolpacks_coding::types::SandboxMode
 pub agentkit_toolpacks_coding::PackEnv::sandbox_exec_path: alloc::string::String
 pub agentkit_toolpacks_coding::PackEnv::test_commands: alloc::vec::Vec<alloc::string::String>
@@ -1026,6 +1041,7 @@ pub async fn agentkit_toolpacks_coding::context::PackEnv::dispose(&self)
 pub fn agentkit_toolpacks_coding::context::PackEnv::new(agentkit_toolpacks_coding::context::EnvInit) -> Self
 pub async fn agentkit_toolpacks_coding::context::PackEnv::root(&self) -> core::result::Result<alloc::string::String, agentkit_toolpacks_coding::errors::CodingError>
 pub async fn agentkit_toolpacks_coding::context::PackEnv::scratch(&self) -> core::result::Result<alloc::string::String, agentkit_toolpacks_coding::errors::CodingError>
+pub fn agentkit_toolpacks_coding::context::PackEnv::with_read_only_roots(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub struct agentkit_toolpacks_coding::RunResult
 pub agentkit_toolpacks_coding::RunResult::aborted: bool
 pub agentkit_toolpacks_coding::RunResult::exit_code: core::option::Option<i32>
@@ -1058,6 +1074,7 @@ pub struct agentkit_toolpacks_coding::SandboxPolicy
 pub agentkit_toolpacks_coding::SandboxPolicy::allow_git_writes: bool
 pub agentkit_toolpacks_coding::SandboxPolicy::allow_sensitive: bool
 pub agentkit_toolpacks_coding::SandboxPolicy::network: bool
+pub agentkit_toolpacks_coding::SandboxPolicy::read_only: alloc::vec::Vec<alloc::string::String>
 pub agentkit_toolpacks_coding::SandboxPolicy::readable: alloc::vec::Vec<alloc::string::String>
 pub agentkit_toolpacks_coding::SandboxPolicy::root: alloc::string::String
 pub agentkit_toolpacks_coding::SandboxPolicy::scratch: alloc::string::String

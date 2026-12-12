@@ -276,6 +276,7 @@ pub agentkit_engine::TaskRecord::finished_at: core::option::Option<i64>
 pub agentkit_engine::TaskRecord::interrupt_requested: bool
 pub agentkit_engine::TaskRecord::kind: alloc::string::String
 pub agentkit_engine::TaskRecord::parent_task_id: core::option::Option<alloc::string::String>
+pub agentkit_engine::TaskRecord::parked_attempts: u32
 pub agentkit_engine::TaskRecord::payload: serde_json::value::Value
 pub agentkit_engine::TaskRecord::poison_count: u32
 pub agentkit_engine::TaskRecord::priority: i32
@@ -287,6 +288,8 @@ pub agentkit_engine::TaskRecord::scope_id: alloc::string::String
 pub agentkit_engine::TaskRecord::started_at: core::option::Option<i64>
 pub agentkit_engine::TaskRecord::status: agentkit_engine::TaskStatus
 pub agentkit_engine::TaskRecord::task_id: alloc::string::String
+impl agentkit_engine::TaskRecord
+pub fn agentkit_engine::TaskRecord::consumed_attempts(&self) -> u32
 impl agentkit_contracts::json_deserialize::JsonDeserialize for agentkit_engine::TaskRecord
 pub fn agentkit_engine::TaskRecord::from_json(serde_json::value::Value) -> core::result::Result<Self, serde_json::error::Error>
 pub struct agentkit_engine::TaskTransitionPatch

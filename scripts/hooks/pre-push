@@ -1,0 +1,25 @@
+#!/bin/sh
+# AgentKit pre-push hook (AK-G.3): the fast subset of scripts/merge.mjs,
+# cargo fmt --check on the changed crates and check-arch --changed, against
+# origin/master. Installed by scripts/install-hooks.mjs (the root `prepare`
+# script). Bypass once with `git push --no-verify`; the full merge gate is
+# `node scripts/merge.mjs`.
+#
+# git passes "<local ref> <local sha> <remote ref> <remote sha>" lines on
+# stdin. A push that only deletes refs has nothing to check.
+zero=0000000000000000000000000000000000000000
+head=$(git rev-parse --verify HEAD) || exit 1
+check=0
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue
+  if [ "$local_sha" != "$head" ]; then
+    echo "pre-push: check out the outgoing commit before pushing" >&2
+    exit 1
+  fi
+  check=1
+done
+[ "$check" = 1 ] || exit 0
+
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+exec node scripts/merge.mjs --fast

@@ -6,16 +6,38 @@ use std::sync::Arc;
 
 use agentkit_core::{
     CancellationToken, CoreError, Tool, ToolConstraint, ToolContext, ToolDefinition, ToolLimits,
-    ToolResult,
+    ToolRegistry, ToolResult,
 };
 use agentkit_governance::{
-    ContributedTool, GovernanceResult, ToolContributionContext, ToolContributor, stage_tools,
+    ContributedTool, GovernanceError, GovernanceResult, StaticToolContributor,
+    ToolContributionContext, ToolContributor, stage_tools,
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
 struct Inner {
     definition: ToolDefinition,
+}
+
+#[tokio::test]
+async fn staging_preserves_the_frozen_effect() {
+    for (frozen, live) in [("read", "write"), ("write", "read")] {
+        let mut registry = ToolRegistry::new();
+        registry.register(tool("demo_tool", live)).unwrap();
+        assert!(
+            registry.freeze_surface(vec![tool("demo_tool", frozen).definition().clone()], vec![])
+        );
+        let registry = Arc::new(registry);
+        let contributors: Vec<Arc<dyn ToolContributor>> =
+            vec![Arc::new(StaticToolContributor::new(registry.clone()))];
+        assert!(matches!(
+            stage_tools(&contributors, &[], contribution()).await,
+            Err(GovernanceError::ToolEffectOrActorMismatch)
+        ));
+        let proposal = StaticToolContributor::proposal_only(registry);
+        let offered = proposal.contribute(&contribution()).await.unwrap();
+        assert_eq!(offered.len(), usize::from(frozen == "read"));
+    }
 }
 
 #[async_trait]
