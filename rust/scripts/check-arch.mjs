@@ -366,52 +366,53 @@ function staticViolations(crateName, rel, lines, violations) {
   }
 }
 
-// R8: #[napi] exports that neither run under catch_unwind nor decode a
-// derived object DTO. The measured count is part of the id, so the entry
-// goes stale the moment an export gains catch_unwind — it can only lower.
-// Only function/method exports are counted: napi-derive accepts
-// catch_unwind on functions alone ("#[napi(catch_unwind)] can only be
-// applied to a function or method"), so #[napi] attributes that decorate
-// declarations (class structs, enums, and the impl blocks that group
-// methods — each method carries its own #[napi]) run no code and are not
-// exports.
-function decoratedItemKind(lines, index) {
-  let j = index + 1;
-  while (
-    j < lines.length &&
-    (/^\s*\/\//.test(lines[j]) || /^\s*#\[/.test(lines[j]))
-  )
-    j += 1;
-  const next = (lines[j] ?? "").trim();
-  if (
-    next.startsWith("fn ") ||
-    next.startsWith("pub fn ") ||
-    next.startsWith("async fn ") ||
-    next.startsWith("pub async fn ")
-  )
-    return "fn";
-  if (next.startsWith("impl")) return "impl";
-  return "decl";
-}
-
-function napiExportCount(crate) {
+// Only exported functions and methods can carry napi-derive's catch_unwind.
+// File plus qualified Rust name detects replacements as well as additions.
+function napiViolations(crate, violations) {
   const root = dirname(crate.manifest_path);
-  const src = join(root, "src");
-  let count = 0;
-  for (const file of sourceFiles(src)) {
-    const lines = readFileSync(file, "utf8").split("\n");
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i];
+  for (const file of sourceFiles(join(root, "src"))) {
+    const rel = relative(root, file).split(sep).join("/");
+    const scopes = [];
+    let napi;
+    let attribute = "";
+    for (const line of readFileSync(file, "utf8").split("\n")) {
+      let item = line.trim();
+      if (!item || item.startsWith("//")) continue;
+      const indent = line.length - line.trimStart().length;
+      if (attribute || item.startsWith("#[")) {
+        attribute += item;
+        const end = attribute.indexOf("]");
+        if (end < 0) continue;
+        const match = /^#\[napi(?:\s*\((.*)\))?\s*\]$/.exec(
+          attribute.slice(0, end + 1),
+        );
+        if (match) napi = match[1] ?? "";
+        item = attribute.slice(end + 1).trim();
+        attribute = "";
+        if (!item) continue;
+      }
+      while (scopes.length && indent <= scopes.at(-1).indent) scopes.pop();
+      const name =
+        /^(?:(?:pub(?:\([^)]*\))?|async|const|unsafe|extern(?:\s+"[^"]+")?)\s+)*fn\s+(\w+)/.exec(
+          item,
+        )?.[1];
       if (
-        /^\s*#\[napi(\(|\])/.test(line) &&
-        !line.includes("catch_unwind") &&
-        !line.includes("object") &&
-        decoratedItemKind(lines, i) === "fn"
-      )
-        count += 1;
+        name &&
+        napi !== undefined &&
+        !/(?:^|,)\s*catch_unwind\s*(?:,|$)/.test(napi)
+      ) {
+        const qualified = [...scopes.map((scope) => scope.name), name].join(
+          "::",
+        );
+        violations.add(`R8 ${crate.name} ${rel} ${qualified}`);
+      }
+      napi = undefined;
+      const scope =
+        /^(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*\{/.exec(item)?.[1] ??
+        /^impl\s+([^{}]+?)\s*\{/.exec(item)?.[1];
+      if (scope) scopes.push({ name: scope, indent });
     }
   }
-  return count;
 }
 
 function sourceViolations(rustRoot, crates) {
@@ -475,13 +476,7 @@ export function collectFindings(
   ]);
 
   const napiCrate = checked.find((pkg) => pkg.name === "agentkit-napi");
-  if (napiCrate) {
-    const count = napiExportCount(napiCrate);
-    // The identity carries no count: with a count, --changed would treat a
-    // drop from 2 to 1 as a new finding. The default mode still fails on any
-    // count above zero, since R8 is never allowlisted.
-    if (count > 0) found.add("R8 agentkit-napi exports-without-catch_unwind");
-  }
+  if (napiCrate) napiViolations(napiCrate, found);
   return {
     crates: checked.length,
     skipped: unclassified.map((pkg) => pkg.name).sort(),

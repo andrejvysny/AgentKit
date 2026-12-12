@@ -74,7 +74,7 @@ const describeSchema = (node: JsonObject, required: boolean): string => {
             )
             .sort()
             .join("|")}`
-        : "union";
+        : `union:${JSON.stringify([...new Set(arms.map((arm) => describeSchema(arm, true)))].sort())}`;
   } else if (node.type === undefined) {
     base = "any";
   } else {
@@ -155,11 +155,25 @@ const shapeViolations = (
   label: string,
   released: JsonObject,
   current: Record<string, string>,
-): string[] =>
-  Object.entries(released).flatMap(([path, descriptor]) => {
+): string[] => {
+  const violations = Object.entries(released).flatMap(([path, descriptor]) => {
     const violation = shapeViolation(path, String(descriptor), current[path]);
     return violation === undefined ? [] : [`${label} ${violation}`];
   });
+  for (const [path, descriptor] of Object.entries(current)) {
+    if (Object.hasOwn(released, path) || splitOptional(descriptor)[1]) continue;
+    const dot = path.lastIndexOf(".");
+    const parent = path.endsWith("[]")
+      ? path.slice(0, -2)
+      : dot < 0
+        ? ""
+        : path.slice(0, dot);
+    if (parent === "" || Object.hasOwn(released, parent)) {
+      violations.push(`${label} ${path}: newly required`);
+    }
+  }
+  return violations;
+};
 
 const frameViolations = (released: JsonObject, union: JsonObject): string[] => {
   const current = new Map<string, Record<string, string>>();
@@ -281,6 +295,34 @@ describe("wire fixture corpus (AK-C.1)", () => {
         shapeViolations(name, asObject(shape), flatten(schema(name))),
       ),
     );
+  });
+
+  it("preserves union arm types and rejects required additions to released objects", () => {
+    const name = "TaskEventEnvelopeSchema";
+    const released = asObject(asObject(wire("shapes.json").schemas)[name]);
+    const current = schema(name);
+    const properties = asObject(current.properties);
+    const usage = asObject(asObject(properties.usage).properties);
+    const tokens = asObject(usage.promptTokens);
+    const arms = (tokens.anyOf as Json[]).map(asObject);
+    arms.reverse();
+    properties.optional = {
+      type: "object",
+      properties: { inner: { type: "string" } },
+      required: ["inner"],
+    };
+    assertNone(shapeViolations(name, released, flatten(current)));
+
+    const numeric = arms.find((arm) => arm.type === "number");
+    if (numeric === undefined) throw new Error("no numeric token-count arm");
+    numeric.type = "string";
+    properties.added = { type: "string" };
+    (current.required as string[]).push("added");
+    const violations = shapeViolations(name, released, flatten(current));
+    expect(violations).toContain(`${name} added: newly required`);
+    expect(
+      violations.some((v) => v.startsWith(`${name} usage.promptTokens: was`)),
+    ).toBe(true);
   });
 
   it("still carries every released warning code", () => {

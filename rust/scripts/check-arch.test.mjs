@@ -178,6 +178,83 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+test("R8 distinguishes additions, removals and replacements of N-API exports", () => {
+  const root = mkdtempSync(join(tmpdir(), "check-arch-napi-"));
+  const workspace = join(root, "rust");
+  const file = "crates/napi/src/lib.rs";
+  const snippet = (owner, extra = "") => `#[napi(object)]
+pub struct ${owner};
+
+#[napi]
+impl ${owner} {
+    #[napi]
+    pub fn first(&self) {}
+
+    #[napi(
+        js_name = "protected",
+        catch_unwind,
+    )]
+    pub async fn guarded(&self) {}
+}
+${extra}`;
+  const other = `#[napi]
+impl Other {
+    #[napi]
+    pub fn first(&self) {}
+}
+`;
+  const id = (name) => `R8 agentkit-napi src/lib.rs ${name}::first`;
+  const git = (...args) => run("git", args, root);
+  const commit = (subject) => {
+    git("add", "-A");
+    git(
+      "-c",
+      "user.name=fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "-qm",
+      subject,
+      "--no-gpg-sign",
+    );
+  };
+  const changed = (base) => {
+    const result = spawnSync(
+      process.execPath,
+      [checker, "--root", workspace, "--changed", base, "--json"],
+      { encoding: "utf8" },
+    );
+    assert.ok(result.status === 0 || result.status === 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    return [result.status, report.new, report.resolved];
+  };
+  try {
+    write(
+      workspace,
+      "Cargo.toml",
+      '[workspace]\nresolver = "2"\nmembers = ["crates/napi"]\n',
+    );
+    write(workspace, "crates/napi/Cargo.toml", crateManifest("agentkit-napi"));
+    write(workspace, file, snippet("Class"));
+    run("cargo", ["generate-lockfile", "--offline"], workspace);
+    git("init", "--quiet", "--initial-branch=main");
+    commit("one export");
+    const one = git("rev-parse", "HEAD").trim();
+    write(workspace, file, snippet("Class", other));
+    assert.deepEqual(changed(one), [1, [id("Other")], []]);
+
+    commit("two exports");
+    const two = git("rev-parse", "HEAD").trim();
+    write(workspace, file, snippet("Class"));
+    assert.deepEqual(changed(two), [0, [], [id("Other")]]);
+
+    write(workspace, file, snippet("Replacement"));
+    assert.deepEqual(changed(one), [1, [id("Replacement")], [id("Class")]]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // R14 (AK-X.2, ADR 0053): deployables depend only on layer 1 and
 // agentkit-sys, and no library crate (layers 1-6, testkit) depends on a
 // deployable. Dev-only edges are exempt.

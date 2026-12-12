@@ -34,7 +34,7 @@ discovered late is authorized.
 
 1. **The trait lives in `agentkit-core` (layer 2).** Every pack already
    depends on core, and core already owns `Tool`, `ToolRegistry`, the
-   deferred catalog and toolsets. `agentkit_core::ToolContributor` has
+   deferred catalog and toolsets. `agentkit_core::SessionToolContributor` has
    `namespace`, `toolsets`, `legacy_names`, `can_join_late` (same meaning as
    in governance) and `async fn tool_specs(&AvailabilityContext) ->
    Result<Vec<ToolSpec>, ContributionError>`.
@@ -94,11 +94,10 @@ which card and guide describe the tool, not whether the model sees it.
 Routed through the new contract in this change:
 
 - `agentkit_governance::StaticToolContributor` implements
-  `agentkit_core::ToolContributor`. Its governance `contribute` now reads
-  the core specs and maps the effect class (read to `ContributedTool::Read`,
-  write to `DirectWrite`) instead of matching effect strings itself. The
-  behaviour is unchanged: unknown effects stay out, proposal-only hosts
-  still prune writes.
+  `agentkit_core::SessionToolContributor`. Both interfaces filter using the
+  offered session definition. Governance retains the offered effect when it
+  stages the live implementation, so a mismatch is refused by the existing
+  guard. The core interface refuses that mismatch before producing a spec.
 
 Remaining callers of `agentkit_governance::ToolContributor`, each a later
 work package:

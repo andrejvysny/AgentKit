@@ -111,12 +111,16 @@ fn the_adr_table_is_the_generated_one() {
 
 struct Contributor {
     specs: Vec<ToolSpec>,
+    toolsets: Vec<Toolset>,
 }
 
 #[async_trait]
-impl ToolContributor for Contributor {
+impl SessionToolContributor for Contributor {
     fn namespace(&self) -> &str {
         "notes"
+    }
+    fn toolsets(&self) -> Vec<Toolset> {
+        self.toolsets.clone()
     }
     async fn tool_specs(
         &self,
@@ -128,7 +132,8 @@ impl ToolContributor for Contributor {
 
 #[tokio::test]
 async fn availability_withholds_a_spec_without_a_binding() {
-    let contributor: Arc<dyn ToolContributor> = Arc::new(Contributor {
+    let contributor: Arc<dyn SessionToolContributor> = Arc::new(Contributor {
+        toolsets: vec![],
         specs: vec![
             ToolSpec::new(stub("notes_list", "read", "notes.read")).unwrap(),
             ToolSpec::new(stub("notes_open", "read", "notes.read"))
@@ -161,7 +166,8 @@ async fn availability_withholds_a_spec_without_a_binding() {
 
 #[tokio::test]
 async fn one_contributor_naming_a_tool_twice_is_refused() {
-    let contributor: Arc<dyn ToolContributor> = Arc::new(Contributor {
+    let contributor: Arc<dyn SessionToolContributor> = Arc::new(Contributor {
+        toolsets: vec![],
         specs: vec![
             ToolSpec::new(stub("notes_list", "read", "notes.read")).unwrap(),
             ToolSpec::new(stub("notes_list", "read", "notes.read")).unwrap(),
@@ -178,4 +184,24 @@ async fn one_contributor_naming_a_tool_twice_is_refused() {
             second: "notes".into(),
         }
     );
+}
+
+#[tokio::test]
+async fn shared_toolset_preserves_all_members_in_either_order() {
+    let contribution = |name| -> Arc<dyn SessionToolContributor> {
+        Arc::new(Contributor {
+            specs: vec![ToolSpec::new(stub(name, "read", "fs.read")).unwrap()],
+            toolsets: vec![Toolset::new("files", "Files", "Read files").with_tools(&[name])],
+        })
+    };
+    for names in [["read_file", "list_dir"], ["list_dir", "read_file"]] {
+        let registry = assemble_tools(&names.map(contribution), &AvailabilityContext::default())
+            .await
+            .unwrap()
+            .into_registry(|tool| tool.spec.tool().clone())
+            .unwrap();
+        for name in names {
+            assert_eq!(registry.toolset_of(name).as_deref(), Some("files"));
+        }
+    }
 }

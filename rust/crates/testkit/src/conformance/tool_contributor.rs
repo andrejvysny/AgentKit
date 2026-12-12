@@ -1,4 +1,4 @@
-//! Conformance suite for `agentkit_core::ToolContributor` (ADR 0050,
+//! Conformance suite for `agentkit_core::SessionToolContributor` (ADR 0050,
 //! consolidation decision C1). Every contributor, static or a pack, must
 //! show the same three guarantees once assembled:
 //!
@@ -17,9 +17,9 @@
 
 use agentkit_core::{
     AssembledTool, AvailabilityContext, ChatProvider, ChatRequest, Classification, CoreError,
-    DirectSet, EffectClass, NetClass, ProviderEvent, ProviderStream, RunOptions, Tool, ToolCall,
-    ToolContext, ToolContributor, ToolDefinition, ToolLoadMode, ToolRegistry, ToolResult,
-    ToolSurface, assemble_tools, run_chat,
+    DirectSet, EffectClass, NetClass, ProviderEvent, ProviderStream, RunOptions,
+    SessionToolContributor, Tool, ToolCall, ToolContext, ToolDefinition, ToolLoadMode,
+    ToolRegistry, ToolResult, ToolSurface, assemble_tools, run_chat,
 };
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Builds a contributor that offers exactly `tools`, unchanged.
 pub trait ContributorFixture: Send + Sync {
-    fn contributor(&self, tools: Vec<Arc<dyn Tool>>) -> Arc<dyn ToolContributor>;
+    fn contributor(&self, tools: Vec<Arc<dyn Tool>>) -> Arc<dyn SessionToolContributor>;
 }
 
 type Log = Arc<Mutex<Vec<String>>>;

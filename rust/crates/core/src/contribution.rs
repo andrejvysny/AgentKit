@@ -251,12 +251,23 @@ pub async fn assemble(
             );
         }
         for toolset in contributor.toolsets() {
-            toolsets.entry(toolset.id.clone()).or_insert(toolset);
+            match toolsets.entry(toolset.id.clone()) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(toolset);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    entry.get_mut().tools.extend(toolset.tools);
+                }
+            }
         }
         for name in contributor.legacy_names() {
             legacy.entry(name.old.clone()).or_insert(name);
         }
         can_join_late |= contributor.can_join_late();
+    }
+    for toolset in toolsets.values_mut() {
+        toolset.tools.sort();
+        toolset.tools.dedup();
     }
     let (tools, unavailable) = by_name
         .into_values()

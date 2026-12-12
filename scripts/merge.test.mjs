@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { HOOKS_PATH, installHooks } from "./install-hooks.mjs";
 import {
+  changedPaths,
   parseArgs,
   planSteps,
   readMembers,
@@ -25,7 +26,7 @@ import {
 
 const metadata = {
   workspace_root: "/w/rust",
-  workspace_members: ["k", "c", "r", "f"],
+  workspace_members: ["k", "c", "r", "f", "h"],
   packages: [
     {
       id: "k",
@@ -52,6 +53,12 @@ const metadata = {
       dependencies: [],
     },
     {
+      id: "h",
+      name: "agentkit-http",
+      manifest_path: "/w/rust/crates/http/Cargo.toml",
+      dependencies: [],
+    },
+    {
       id: "x",
       name: "serde",
       manifest_path: "/reg/serde/Cargo.toml",
@@ -62,6 +69,47 @@ const metadata = {
 const members = readMembers(metadata);
 
 describe("merge crate selection", () => {
+  test("moving a source file selects its old and new crate", () => {
+    const repo = mkdtempSync(join(tmpdir(), "ak-merge-move-"));
+    const git = (...args) => {
+      const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    const from = "rust/crates/core/src/a file.rs";
+    const to = "rust/crates/runtime/src/a file.rs";
+    try {
+      git("init", "--quiet");
+      for (const dir of ["core", "runtime"]) {
+        mkdirSync(join(repo, `rust/crates/${dir}/src`), { recursive: true });
+      }
+      writeFileSync(join(repo, from), "pub fn source() {}\n");
+      git("add", ".");
+      const commit = (subject) =>
+        git(
+          "-c",
+          "user.name=Fixture",
+          "-c",
+          "user.email=fixture@example.invalid",
+          "commit",
+          "--no-gpg-sign",
+          "-qm",
+          subject,
+        );
+      commit("base");
+      const base = git("rev-parse", "HEAD");
+      git("mv", from, to);
+      commit("move");
+      assert.deepEqual(changedPaths(base, "HEAD", repo), [from, to]);
+      assert.deepEqual(
+        selectCrates(changedPaths(base, "HEAD", repo), members).crates,
+        ["agentkit-core", "agentkit-runtime"],
+      );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   test("maps files to package names, not directory names", () => {
     const sel = selectCrates(
       [
@@ -114,6 +162,38 @@ describe("merge crate selection", () => {
 });
 
 describe("merge step plan", () => {
+  test("selects compatibility suites for their non-Cargo inputs", () => {
+    for (const [path, names] of [
+      ["rust/crates/http/src/handler.rs", ["wire-rust"]],
+      ["packages/contracts/src/task-events.ts", ["wire-rust", "wire-ts"]],
+      ["docs/contracts.md", ["wire-rust", "wire-ts"]],
+      [
+        "rust/crates/contracts/tests/fixtures/wire/shapes.json",
+        ["wire-rust", "wire-ts"],
+      ],
+      ["docs/adr/0050-tool-contributor.md", ["contributor-adr"]],
+    ]) {
+      const selection = selectCrates([path], members);
+      const opts = { fast: false, base: "b", changed: [path] };
+      const steps = planSteps(selection, opts).slice(4);
+      assert.deepEqual(
+        steps.map((step) => step.name),
+        names,
+        path,
+      );
+      assert.ok(
+        steps.every((step) => step.skip === null),
+        path,
+      );
+      assert.ok(
+        planSteps(selection, { ...opts, fast: true })
+          .slice(4)
+          .every((step) => step.skip === "--fast"),
+        path,
+      );
+    }
+  });
+
   test("changed crates are passed with -p, arch always runs", () => {
     const steps = planSteps(
       { workspace: false, crates: ["agentkit-core"] },

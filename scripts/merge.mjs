@@ -9,6 +9,7 @@
 //   clippy cargo clippy --locked --all-targets --all-features -D warnings
 //   arch   node rust/scripts/check-arch.mjs --changed <base>
 //   test   cargo test --locked --all-features --no-fail-fast
+//   wire and contributor tests when their direct inputs change
 //
 // "Changed crates" are the workspace members (from `cargo metadata`) owning a
 // file in `git diff <merge-base> HEAD`. A change under rust/ outside every
@@ -18,7 +19,7 @@
 // crate are not built unless --dependents is given.
 //
 // The verdict is about HEAD, but cargo reads the working tree, so a dirty
-// tree (tracked changes, or untracked files under rust/) is refused unless
+// tree (tracked changes, or untracked Rust and contracts files) is refused unless
 // --allow-dirty.
 //
 // Usage:
@@ -142,7 +143,20 @@ export function withDependents(crates, members) {
   return [...out].sort();
 }
 
-export function planSteps(selection, { fast, base }) {
+export function changedPaths(mergeBase, head = "HEAD", cwd = ROOT) {
+  return git(["diff", "--no-renames", "--name-only", "-z", mergeBase, head], {
+    cwd,
+  })
+    .split("\0")
+    .filter(Boolean);
+}
+
+const WIRE_FIXTURES = "rust/crates/contracts/tests/fixtures/wire/";
+const WIRE_RUST_INPUT =
+  /^rust\/crates\/(?:agents|contracts|core|http|lsp|memory|runtime|sessions|toolpacks-coding|toolpacks-sandbox|toolpacks-web|workspaces)\/src\//;
+const CONTRIBUTOR_ADR = "docs/adr/0050-tool-contributor.md";
+
+export function planSteps(selection, { fast, base, changed = [] }) {
   const scope = selection.workspace
     ? ["--workspace"]
     : selection.crates.flatMap((c) => ["-p", c]);
@@ -194,6 +208,60 @@ export function planSteps(selection, { fast, base }) {
       skip: fast ? "--fast" : skip,
     },
   ];
+  const sharedWireInput = changed.some(
+    (path) =>
+      path === "docs/contracts.md" ||
+      path.startsWith(WIRE_FIXTURES) ||
+      path.startsWith("packages/contracts/") ||
+      path === "bun.lock",
+  );
+  if (
+    sharedWireInput ||
+    changed.some(
+      (path) =>
+        WIRE_RUST_INPUT.test(path) ||
+        path === "rust/crates/contracts/tests/wire_corpus.rs",
+    )
+  ) {
+    steps.push({
+      name: "wire-rust",
+      cmd: [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "agentkit-contracts",
+        "--test",
+        "wire_corpus",
+      ],
+      cwd: RUST,
+      skip: fast ? "--fast" : null,
+    });
+  }
+  if (sharedWireInput) {
+    steps.push({
+      name: "wire-ts",
+      cmd: ["bun", "test", "packages/contracts/tests/wire-corpus.test.ts"],
+      cwd: ROOT,
+      skip: fast ? "--fast" : null,
+    });
+  }
+  if (changed.includes(CONTRIBUTOR_ADR)) {
+    steps.push({
+      name: "contributor-adr",
+      cmd: [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "agentkit-core",
+        "--test",
+        "tool_contribution",
+      ],
+      cwd: RUST,
+      skip: fast ? "--fast" : null,
+    });
+  }
   return steps;
 }
 
@@ -202,11 +270,17 @@ function run(opts) {
   const head = git(["rev-parse", "--short", "HEAD"]).trim();
   const mergeBase = git(["merge-base", base, "HEAD"]).trim();
 
-  // Tracked changes anywhere, and untracked files under rust/ (cargo would
-  // compile an untracked module that HEAD only declares).
+  // An untracked source module can satisfy an import that is broken at HEAD.
   const dirty = [
     git(["status", "--porcelain", "--untracked-files=no"]).trim(),
-    git(["status", "--porcelain", "--untracked-files=all", "--", "rust"])
+    git([
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+      "--",
+      "rust",
+      "packages/contracts",
+    ])
       .split("\n")
       .filter((l) => l.startsWith("??"))
       .join("\n"),
@@ -218,9 +292,7 @@ function run(opts) {
       `the working tree has uncommitted changes, so cargo would not check HEAD:\n${dirty}\ncommit or stash them, or pass --allow-dirty`,
     );
 
-  const changed = git(["diff", "--name-only", mergeBase, "HEAD"])
-    .split("\n")
-    .filter(Boolean);
+  const changed = changedPaths(mergeBase);
 
   const meta = spawnSync(
     "cargo",
@@ -252,7 +324,7 @@ function run(opts) {
       `merge: changed crates${opts.dependents ? " and dependents" : ""}: ${selection.crates.join(", ") || "(none)"}`,
     );
 
-  const steps = planSteps(selection, { fast: opts.fast, base });
+  const steps = planSteps(selection, { fast: opts.fast, base, changed });
   if (opts.dryRun) {
     for (const s of steps)
       console.log(
@@ -312,7 +384,12 @@ function run(opts) {
     );
     return 1;
   }
-  console.log(`merge: OK — ${head} may merge into ${base}`);
+  if (opts.fast || dirty) {
+    const scope = opts.fast ? "fast" : "dirty-tree";
+    console.log(`merge: OK — ${head} passed the ${scope} checks`);
+  } else {
+    console.log(`merge: OK — ${head} may merge into ${base}`);
+  }
   return 0;
 }
 

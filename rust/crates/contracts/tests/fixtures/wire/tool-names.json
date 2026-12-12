@@ -151,6 +151,42 @@
         "read_output",
         "search_output"
       ]
+    },
+    {
+      "name": "advisor tool",
+      "rust": {
+        "const": {
+          "crate": "core",
+          "name": "ADVISOR_TOOL"
+        }
+      },
+      "values": [
+        "advisor"
+      ]
+    },
+    {
+      "name": "session_search tool",
+      "rust": {
+        "const": {
+          "crate": "runtime",
+          "name": "SESSION_SEARCH"
+        }
+      },
+      "values": [
+        "session_search"
+      ]
+    },
+    {
+      "name": "session_read tool",
+      "rust": {
+        "const": {
+          "crate": "runtime",
+          "name": "SESSION_READ"
+        }
+      },
+      "values": [
+        "session_read"
+      ]
     }
   ]
 }

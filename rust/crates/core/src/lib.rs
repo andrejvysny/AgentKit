@@ -86,9 +86,9 @@ pub use dialect::{
 // ADR 0050 (C1): the tool contribution contract and its classification table.
 pub use contribution::{
     AssembledTool, Availability, AvailabilityContext, CONNECTED_TOOL_PREFIX, ContributionError,
-    EFFECT_TABLE, EffectClass, NetClass, ToolAssembly, ToolContributor, ToolIdentity, ToolLoadMode,
-    ToolSpec, assemble as assemble_tools, classification_table_markdown, effect_class, load_mode,
-    net_class,
+    EFFECT_TABLE, EffectClass, NetClass, ToolAssembly, ToolContributor as SessionToolContributor,
+    ToolIdentity, ToolLoadMode, ToolSpec, assemble as assemble_tools,
+    classification_table_markdown, effect_class, load_mode, net_class,
 };
 pub use dispatch::{DispatchFence, DispatchGuard};
 pub use examples_render::{ExampleLane, RenderedExamples, presented_description, render_examples};

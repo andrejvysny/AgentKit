@@ -89,6 +89,20 @@ fn literal_in(crates: &[String], value: &str) -> bool {
         .any(|name| crate_source(name).contains(&needle))
 }
 
+fn crate_file(path: &str) -> String {
+    let path = manifest_dir().join("..").join(path);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+fn compact(source: &str) -> String {
+    source.chars().filter(|ch| !ch.is_whitespace()).collect()
+}
+
+fn literal_after(text: &str) -> Option<String> {
+    let rest = text.strip_prefix('"')?;
+    Some(rest[..rest.find('"')?].to_owned())
+}
+
 /// The text of a const initializer, from after `=` to its terminating `;`.
 fn const_initializer<'a>(source: &'a str, name: &str) -> Option<&'a str> {
     let marker = format!("const {name}:");
@@ -203,7 +217,12 @@ fn describe(schema: &Value, required: bool) -> String {
                 consts.sort();
                 format!("enum:{}", consts.join("|"))
             }
-            _ => "union".to_owned(),
+            _ => {
+                let mut kinds: Vec<_> = arms.iter().map(|arm| describe(arm, true)).collect();
+                kinds.sort();
+                kinds.dedup();
+                format!("union:{}", serde_json::to_string(&kinds).unwrap())
+            }
         }
     } else {
         match schema.get("type") {
@@ -296,9 +315,8 @@ fn shape_violation(path: &str, released: &str, current: Option<&str>) -> Option<
 }
 
 fn shape_violations(label: &str, released: &Value, current: &Map<String, Value>) -> Vec<String> {
-    released
-        .as_object()
-        .expect("released shape is an object")
+    let released = released.as_object().expect("released shape is an object");
+    let mut violations: Vec<_> = released
         .iter()
         .filter_map(|(path, descriptor)| {
             shape_violation(
@@ -308,7 +326,19 @@ fn shape_violations(label: &str, released: &Value, current: &Map<String, Value>)
             )
         })
         .map(|violation| format!("{label} {violation}"))
-        .collect()
+        .collect();
+    for (path, descriptor) in current {
+        if released.contains_key(path) || split_optional(descriptor.as_str().unwrap()).1 {
+            continue;
+        }
+        let parent = path
+            .strip_suffix("[]")
+            .or_else(|| path.rsplit_once('.').map(|(parent, _)| parent));
+        if parent.is_none_or(|parent| released.contains_key(parent)) {
+            violations.push(format!("{label} {path}: newly required"));
+        }
+    }
+    violations
 }
 
 fn frame_violations(released: &Value, union: &Value) -> Vec<String> {
@@ -417,12 +447,8 @@ fn corpus_violations(file: &str) -> Vec<String> {
 /// `Problem::new(status, "code")` calls, `Problem::host` match arms, and codes
 /// passed to `Problem::host` that fall to its default arm.
 fn problem_pairs(source: &str) -> Vec<(String, u64)> {
-    let compact: String = source.chars().filter(|c| !c.is_whitespace()).collect();
+    let compact = compact(source);
     let mut pairs = Vec::new();
-    let literal_after = |text: &str| -> Option<String> {
-        let rest = text.strip_prefix('"')?;
-        Some(rest[..rest.find('"')?].to_owned())
-    };
     for (at, _) in compact.match_indices("Problem::new(") {
         let rest = &compact[at + "Problem::new(".len()..];
         let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
@@ -480,6 +506,79 @@ fn problem_pairs(source: &str) -> Vec<(String, u64)> {
         }
     }
     pairs
+}
+
+// These two MCP paths pass computed codes to Problem::new. Keep each scan
+// attached to the match that supplies the arguments to that constructor.
+fn mcp_configuration_problem_pairs(source: &str) -> Vec<(String, u64)> {
+    let compact = compact(source);
+    let Some((arms, _)) = compact
+        .split_once("let(status,code)=matcherror{")
+        .and_then(|(_, tail)| tail.split_once("};Problem::new(status,code,"))
+    else {
+        return Vec::new();
+    };
+    arms.match_indices("=>(")
+        .filter_map(|(index, _)| {
+            let (status, rest) = arms[index + 3..].split_once(',')?;
+            Some((literal_after(rest)?, status.parse().ok()?))
+        })
+        .collect()
+}
+
+fn managed_input_problem_pairs(source: &str) -> Vec<(String, u64)> {
+    let compact = compact(source);
+    let Some((arms, constructor)) = compact
+        .split_once("letcode=matchreason{")
+        .and_then(|(_, tail)| tail.split_once("};Problem::new("))
+    else {
+        return Vec::new();
+    };
+    let Some(status) = constructor
+        .split_once(",code,")
+        .and_then(|(status, _)| status.parse().ok())
+    else {
+        return Vec::new();
+    };
+    arms.match_indices("=>")
+        .filter_map(|(index, _)| {
+            literal_after(arms[index + 2..].trim_start_matches('{')).map(|code| (code, status))
+        })
+        .collect()
+}
+
+fn problem_status_violation(code: &str, status: u64, pairs: &[(String, u64)]) -> Option<String> {
+    let mut actual: Vec<_> = pairs
+        .iter()
+        .filter(|(candidate, _)| candidate == code)
+        .map(|(_, status)| *status)
+        .collect();
+    actual.sort_unstable();
+    actual.dedup();
+    (actual != [status])
+        .then(|| format!("problem code `{code}` expected HTTP {status} (now: {actual:?})"))
+}
+
+fn sandbox_emitter_violations(released: &Value, source: &str) -> Vec<String> {
+    let compact = compact(source);
+    let arms = compact
+        .split_once("implSandboxError{")
+        .and_then(|(_, body)| body.split_once("pubfncode(&self)->&'staticstr{matchself{"))
+        .and_then(|(_, body)| body.split_once("}}"))
+        .map_or("", |(arms, _)| arms);
+    released
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter_map(|(variant, code)| {
+            let actual = arms
+                .split_once(&format!("SandboxError::{variant}"))
+                .and_then(|(_, tail)| tail.split_once("=>"))
+                .and_then(|(_, literal)| literal_after(literal));
+            (actual.as_deref() != code.as_str())
+                .then(|| format!("SandboxError::{variant} must emit {code}, found {actual:?}"))
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -541,22 +640,27 @@ fn error_codes_are_still_defined() {
             violations.push(format!("AiToolErrorPhase no longer accepts `{phase}`"));
         }
     }
-    let problems = &wire("error-codes.json")["problemCodes"];
+    let corpus = wire("error-codes.json");
+    let problems = &corpus["problemCodes"];
     let owner = problems["rust"]["problemIn"].as_str().unwrap();
-    let pairs = problem_pairs(&crate_source(owner));
+    let mut pairs = problem_pairs(&crate_source(owner));
+    pairs.extend(mcp_configuration_problem_pairs(&crate_file(
+        "http/src/desktop/mcp_configuration.rs",
+    )));
+    pairs.extend(managed_input_problem_pairs(&crate_file(
+        "http/src/desktop/error.rs",
+    )));
     for (code, status) in problems["values"].as_object().unwrap() {
-        let status = status.as_u64().unwrap();
-        if !pairs.iter().any(|(c, s)| c == code && *s == status) {
-            let now: Vec<u64> = pairs
-                .iter()
-                .filter(|(c, _)| c == code)
-                .map(|(_, s)| *s)
-                .collect();
-            violations.push(format!(
-                "problem code `{code}` ({status}) is not answered by {owner} (now: {now:?})"
-            ));
-        }
+        violations.extend(problem_status_violation(
+            code,
+            status.as_u64().unwrap(),
+            &pairs,
+        ));
     }
+    violations.extend(sandbox_emitter_violations(
+        &corpus["sandboxEmitter"],
+        &crate_file("workspaces/src/error.rs"),
+    ));
     assert_none(violations);
 }
 
@@ -610,6 +714,42 @@ fn optionality_changes_and_removed_enum_members_are_reported() {
 }
 
 #[test]
+fn union_arm_changes_and_required_additions_are_rejected() {
+    let name = "TaskEventEnvelopeSchema";
+    let released = &wire("shapes.json")["schemas"][name];
+    let mut current = schemas()[name].clone();
+    current["properties"]["usage"]["properties"]["promptTokens"]["anyOf"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    current["properties"]["optional"] = serde_json::json!({
+        "type": "object", "properties": { "inner": { "type": "string" } },
+        "required": ["inner"],
+    });
+    assert_none(shape_violations(name, released, &flatten(&current)));
+
+    current["properties"]["usage"]["properties"]["promptTokens"]["anyOf"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|arm| arm["type"] == "number")
+        .unwrap()["type"] = Value::from("string");
+    current["properties"]["added"] = serde_json::json!({ "type": "string" });
+    current["required"]
+        .as_array_mut()
+        .unwrap()
+        .push(Value::from("added"));
+    let violations = shape_violations(name, released, &flatten(&current));
+    assert_eq!(violations.len(), 2, "{violations:?}");
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.starts_with("TaskEventEnvelopeSchema usage.promptTokens: was"))
+    );
+    assert!(violations.contains(&"TaskEventEnvelopeSchema added: newly required".to_owned()));
+}
+
+#[test]
 fn const_resolution_follows_named_constants() {
     let source = r#"
         pub(crate) const RUN: &str = "sandbox_run";
@@ -622,6 +762,72 @@ fn const_resolution_follows_named_constants() {
     );
     assert_eq!(resolve_const(source, "ONE", 0).unwrap(), ["chat.turn"]);
     assert!(resolve_const(source, "MISSING", 0).is_err());
+}
+
+#[test]
+fn renamed_advisor_and_session_tools_are_rejected() {
+    for (crate_name, const_name, tool) in [
+        ("core", "ADVISOR_TOOL", "advisor"),
+        ("runtime", "SESSION_SEARCH", "session_search"),
+        ("runtime", "SESSION_READ", "session_read"),
+    ] {
+        let corpus = wire("tool-names.json");
+        let row = corpus["vocabularies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["rust"]["const"]["name"] == const_name)
+            .unwrap();
+        let released = strings(&row["values"]);
+        assert_eq!(released, [tool]);
+        let source = crate_source(crate_name);
+        assert_eq!(resolve_const(&source, const_name, 0).unwrap(), released);
+        let renamed = source.replace(&format!("\"{tool}\""), "\"renamed_tool\"");
+        assert!(
+            !resolve_const(&renamed, const_name, 0)
+                .unwrap()
+                .contains(&released[0])
+        );
+    }
+}
+
+#[test]
+fn changed_sandbox_emitter_fails_even_with_unchanged_catalog() {
+    let source = crate_file("workspaces/src/error.rs");
+    let catalog = crate_file("core/src/failure_table_sandbox.rs");
+    assert!(catalog.contains("\"sandbox_fenced\""));
+    let corpus = wire("error-codes.json");
+    let changed = source.replace("=> \"sandbox_fenced\"", "=> \"renamed_fenced\"");
+    let violations = sandbox_emitter_violations(&corpus["sandboxEmitter"], &changed);
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    assert!(violations[0].starts_with("SandboxError::Fenced must emit"));
+}
+
+#[test]
+fn every_occurrence_of_a_released_problem_code_must_preserve_its_status() {
+    let pairs = problem_pairs(
+        r#"
+        Problem::new(413, "body_too_large", "declared body overflow");
+        Problem::new(400, "body_too_large", "streamed body overflow");
+    "#,
+    );
+    assert!(problem_status_violation("body_too_large", 413, &pairs).is_some());
+    assert!(problem_status_violation("missing", 413, &pairs).is_some());
+}
+
+#[test]
+fn mcp_computed_status_changes_are_reported() {
+    let source = crate_file("http/src/desktop/mcp_configuration.rs");
+    let changed = source.replace("(409, \"conflict\")", "(400, \"conflict\")");
+    let pairs = mcp_configuration_problem_pairs(&changed);
+    assert!(pairs.contains(&("conflict".to_owned(), 400)));
+    assert!(problem_status_violation("conflict", 409, &pairs).is_some());
+
+    let source = crate_file("http/src/desktop/error.rs");
+    let changed = source.replace("Problem::new(400, code,", "Problem::new(409, code,");
+    let pairs = managed_input_problem_pairs(&changed);
+    assert!(pairs.contains(&("mcp_invalid_config".to_owned(), 409)));
+    assert!(problem_status_violation("mcp_invalid_config", 400, &pairs).is_some());
 }
 
 #[test]

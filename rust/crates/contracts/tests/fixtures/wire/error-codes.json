@@ -243,12 +243,14 @@
     "values": {
       "body_too_large": 413,
       "chat_busy": 409,
+      "conflict": 409,
       "connection_authority_poisoned": 503,
       "connection_mutation_pending": 503,
       "consent_required": 403,
       "consent_unavailable": 504,
       "credential_store_unavailable": 503,
       "duplicate_action_id": 409,
+      "duplicate_alias": 409,
       "duplicate_provider": 409,
       "duplicate_task": 409,
       "executor_not_found": 500,
@@ -268,6 +270,8 @@
       "invalid_template": 400,
       "invalid_template_arguments": 400,
       "lease_lost": 409,
+      "mcp_invalid_config": 400,
+      "mcp_runtime_unavailable": 503,
       "mcp_secret_missing": 400,
       "mcp_stale_connection": 409,
       "method_not_allowed": 405,
@@ -284,6 +288,7 @@
       "resume_unsupported": 501,
       "revision_conflict": 409,
       "run_not_interrupted": 409,
+      "secret_store_unavailable": 501,
       "secret_write_failed": 500,
       "seq_conflict": 409,
       "session_required": 400,
@@ -292,5 +297,23 @@
       "unsupported_model": 400,
       "usage_denied": 429
     }
+  },
+  "sandboxEmitter": {
+    "NotAttached": "sandbox_not_attached",
+    "Unavailable": "sandbox_unavailable",
+    "Busy": "sandbox_busy",
+    "Fenced": "sandbox_fenced",
+    "NetworkDenied": "network_denied",
+    "QuotaExceeded": "quota_exceeded",
+    "PathOutsideWorkspace": "path_outside_workspace",
+    "FileTooLarge": "file_too_large",
+    "NotARegularFile": "not_a_regular_file",
+    "OperationConflict": "sandbox_operation_conflict",
+    "StaleGeneration": "sandbox_stale_generation",
+    "ImageUnavailable": "sandbox_image_unavailable",
+    "NotFound": "sandbox_not_found",
+    "Cancelled": "sandbox_cancelled",
+    "Backend": "sandbox_backend_failed",
+    "Repository": "sandbox_store_failed"
   }
 }

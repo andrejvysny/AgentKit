@@ -81,13 +81,27 @@ impl StaticToolContributor {
             .map(|definition| definition.name)
             .collect()
     }
+
+    fn offered_tools(&self) -> impl Iterator<Item = (ToolDefinition, Arc<dyn Tool>)> + '_ {
+        self.registry
+            .definitions()
+            .into_iter()
+            .filter_map(|definition| {
+                match definition.effect.as_str() {
+                    "read" => {}
+                    "write" if self.allow_direct_writes => {}
+                    _ => return None,
+                }
+                let tool = self.registry.get(&definition.name)?;
+                Some((definition, tool))
+            })
+    }
 }
 
-/// The static contributor speaks the core contract (ADR 0050): its specs are
-/// classified by the core table, and the governance contribution below is
-/// read from them.
+/// Both contribution contracts filter against the frozen session surface.
+/// The core contract classifies the implementation after confirming its effect.
 #[async_trait]
-impl agentkit_core::ToolContributor for StaticToolContributor {
+impl agentkit_core::SessionToolContributor for StaticToolContributor {
     fn namespace(&self) -> &str {
         "static"
     }
@@ -101,69 +115,50 @@ impl agentkit_core::ToolContributor for StaticToolContributor {
         &self,
         _context: &agentkit_core::AvailabilityContext,
     ) -> Result<Vec<agentkit_core::ToolSpec>, agentkit_core::ContributionError> {
-        // A tool outside the effect vocabulary was never contributed; it
-        // stays out rather than failing the whole contributor.
-        Ok(self
-            .registry
-            .definitions()
-            .into_iter()
-            .filter_map(|definition| self.registry.get(&definition.name))
-            .filter_map(|tool| agentkit_core::ToolSpec::new(tool).ok())
-            .filter(|spec| {
-                self.allow_direct_writes || spec.effect() == agentkit_core::EffectClass::Read
+        self.offered_tools()
+            .map(|(offered, tool)| {
+                if offered.effect != tool.definition().effect {
+                    return Err(agentkit_core::ContributionError::Failed {
+                        namespace: "static".to_owned(),
+                        reason: format!(
+                            "tool {} changed effect after the surface froze",
+                            offered.name
+                        ),
+                    });
+                }
+                agentkit_core::ToolSpec::new(tool)
             })
-            .collect())
-    }
-}
-
-/// The governance contribution of core specs: a read spec is a read tool, a
-/// write spec a direct write that guards authorize.
-pub(crate) fn contributed_from_specs(specs: Vec<agentkit_core::ToolSpec>) -> Vec<ContributedTool> {
-    specs
-        .into_iter()
-        .map(|spec| match spec.effect() {
-            agentkit_core::EffectClass::Read => ContributedTool::Read(spec.tool().clone()),
-            agentkit_core::EffectClass::Write => ContributedTool::DirectWrite(spec.tool().clone()),
-        })
-        .collect()
-}
-
-fn governance_error(error: agentkit_core::ContributionError) -> GovernanceError {
-    match error {
-        agentkit_core::ContributionError::DuplicateName { .. } => {
-            GovernanceError::ToolNameCollision
-        }
-        agentkit_core::ContributionError::UnknownEffect { .. } => {
-            GovernanceError::ToolEffectOrActorMismatch
-        }
-        failed @ agentkit_core::ContributionError::Failed { .. } => {
-            GovernanceError::Port(failed.to_string())
-        }
+            .collect()
     }
 }
 
 #[async_trait]
 impl ToolContributor for StaticToolContributor {
     fn namespace(&self) -> &str {
-        agentkit_core::ToolContributor::namespace(self)
+        agentkit_core::SessionToolContributor::namespace(self)
     }
     fn toolsets(&self) -> Vec<agentkit_core::Toolset> {
-        agentkit_core::ToolContributor::toolsets(self)
+        agentkit_core::SessionToolContributor::toolsets(self)
     }
     fn legacy_names(&self) -> Vec<agentkit_core::LegacyName> {
-        agentkit_core::ToolContributor::legacy_names(self)
+        agentkit_core::SessionToolContributor::legacy_names(self)
     }
     async fn contribute(
         &self,
-        context: &ToolContributionContext,
+        _context: &ToolContributionContext,
     ) -> GovernanceResult<Vec<ContributedTool>> {
-        let availability = agentkit_core::AvailabilityContext {
-            has_primary_binding: context.has_primary_binding,
-        };
-        let specs = agentkit_core::ToolContributor::tool_specs(self, &availability)
-            .await
-            .map_err(governance_error)?;
-        Ok(contributed_from_specs(specs))
+        // Keep the advertised effect so the existing staging guard can
+        // compare it with the live implementation before authorization.
+        Ok(self
+            .offered_tools()
+            .map(|(offered, tool)| {
+                if offered.effect == "read" {
+                    ContributedTool::Read(tool)
+                } else {
+                    ContributedTool::DirectWrite(tool)
+                }
+            })
+            .collect())
     }
 }
 
