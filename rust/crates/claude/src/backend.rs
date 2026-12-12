@@ -150,9 +150,17 @@ impl NativeBackend for ClaudeCodeBackend {
                 ));
             }
             (expected, mode) => {
+                let observed = match mode {
+                    AuthMode::Subscription { .. } => "subscription sign-in",
+                    AuthMode::ApiKey => "API key",
+                    AuthMode::ApiKeyHelper => "API key helper",
+                    AuthMode::ThirdParty { .. } => "third-party provider",
+                    AuthMode::None => "signed out",
+                    AuthMode::Unknown => "unknown route",
+                };
                 return Err(NativeRefusal::new(
                     "auth_expectation_mismatch",
-                    format!("target expects {expected:?}, official status reports {mode:?}"),
+                    format!("target expects {expected:?}, official status reports {observed}"),
                     true,
                 ));
             }
@@ -516,6 +524,21 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, "auth_expectation_mismatch");
+        let mut third_party = auth_subscription();
+        third_party.mode = AuthMode::ThirdParty {
+            provider: "unexpected private provider detail".into(),
+        };
+        let err = preflight_with(
+            &t,
+            ScriptedLocator {
+                evidence: Ok(evidence()),
+                auth: Ok(third_party),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "auth_expectation_mismatch");
+        assert!(err.message.contains("third-party provider"));
+        assert!(!err.message.contains("unexpected private provider detail"));
         // A failed/unparseable official status must not silently fall back
         // to an environment or configured API credential for subscription
         // turns.

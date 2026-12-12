@@ -190,6 +190,9 @@ impl QualificationRecord {
 /// Default bound for one probe subprocess (`--version`, `auth status`).
 pub const DEFAULT_PROBE_TIMEOUT_MS: u64 = 10_000;
 
+/// Maximum stdout size for the CLI's short version and auth status replies.
+const MAX_PROBE_OUTPUT_BYTES: u64 = 64 * 1024;
+
 /// Executables larger than this are never digest-scanned (replacement
 /// recheck falls back to existence checks only, keeping probes bounded).
 const MAX_DIGEST_BYTES: u64 = 200 * 1024 * 1024;
@@ -357,14 +360,19 @@ impl ClaudeLocator {
                 }
             }
         };
-        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let stdout = child.stdout.take().expect("stdout is piped");
         let limit = Duration::from_millis(self.probe_timeout_ms);
         let outcome = tokio::time::timeout(limit, async {
             let mut buffer = Vec::new();
-            // Best effort: read whatever arrived even if the read errors.
-            let _ = stdout.read_to_end(&mut buffer).await;
-            let status = child.wait().await.map_err(|err| err.to_string());
-            (buffer, status)
+            let size = stdout
+                .take(MAX_PROBE_OUTPUT_BYTES + 1)
+                .read_to_end(&mut buffer)
+                .await?;
+            if size as u64 > MAX_PROBE_OUTPUT_BYTES {
+                return Ok(None);
+            }
+            let status = child.wait().await?;
+            Ok::<_, std::io::Error>(Some((status.code(), buffer)))
         })
         .await;
         match outcome {
@@ -379,16 +387,21 @@ impl ClaudeLocator {
                 ),
                 true,
             )),
-            Ok((_buffer, Err(_wait_err))) => Err(NativeRefusal::new(
+            Ok(Err(_)) => Err(NativeRefusal::new(
                 "probe_failed",
                 format!(
-                    "`{} {}` could not be waited on",
+                    "could not collect the result of `{} {}`",
                     exe.display(),
                     argv.join(" ")
                 ),
                 true,
             )),
-            Ok((buffer, Ok(status))) => Ok((status.code(), buffer)),
+            Ok(Ok(None)) => Err(NativeRefusal::new(
+                "probe_output_too_large",
+                format!("CLI probe output exceeded {MAX_PROBE_OUTPUT_BYTES} bytes"),
+                true,
+            )),
+            Ok(Ok(Some(result))) => Ok(result),
         }
     }
 }
@@ -399,12 +412,6 @@ fn is_regular_executable(path: &Path) -> bool {
         Ok(md) => md.is_file() && md.permissions().mode() & 0o111 != 0,
         Err(_) => false,
     }
-}
-
-/// Classify the documented `claude auth status` exit code: `0` means the
-/// status command reported a signed-in state, `1` means not logged in.
-pub(crate) fn classify_status_exit(code: Option<i32>) -> bool {
-    code == Some(0)
 }
 
 /// Streaming sha256 of the executable bytes (64 KiB chunks) for replacement
@@ -600,7 +607,7 @@ impl ExecutableLocator for ClaudeLocator {
         if parse_version_triple(&text).is_none() {
             return Err(NativeRefusal::new(
                 "unsupported_version",
-                format!("version unparseable: official `--version` output {text:?}"),
+                "version unparseable: official `--version` did not report a version",
                 false,
             ));
         }
@@ -625,11 +632,16 @@ impl ExecutableLocator for ClaudeLocator {
             policy: PolicyState::Unknown,
             config_directory: None,
         };
+        // The CLI documents 0 for status and 1 for signed out. A different
+        // exit code or termination by a signal cannot establish either route.
+        if !matches!(code, Some(0 | 1)) {
+            return Ok(unknown());
+        }
         let text = String::from_utf8_lossy(&stdout).trim().to_owned();
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
             // Documented: exit 1 means "not logged in"; unparseable output
             // with that code is therefore an honest signed-out observation.
-            if !classify_status_exit(code) {
+            if code == Some(1) {
                 return Ok(AuthEvidence {
                     mode: AuthMode::None,
                     policy: PolicyState::None,
@@ -664,8 +676,8 @@ impl ExecutableLocator for ClaudeLocator {
                 }
             }
         };
-        if !classify_status_exit(code) {
-            // Non-zero exit: documented "not logged in" regardless of body.
+        if code == Some(1) {
+            // Documented "not logged in" regardless of body.
             return Ok(AuthEvidence {
                 mode: AuthMode::None,
                 policy,
@@ -1433,7 +1445,7 @@ mod tests {
         let path = dir.path().join("claude");
         std::fs::write(
             &path,
-            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then sleep 30; fi\nexit 0\n",
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exec sleep 30; fi\nexit 0\n",
         )
         .unwrap();
         make_executable(&path);
@@ -1449,11 +1461,26 @@ mod tests {
     #[tokio::test]
     async fn unparseable_version_refuses() {
         let dir = tempfile::tempdir().unwrap();
-        let exe = write_fake_exe(dir.path(), "claude", "Claude Code (dev build)", "{}", 0);
+        let exe = write_fake_exe(dir.path(), "claude", "unexpected private output", "{}", 0);
         let err = locator(&exe).locate().await.unwrap_err();
         assert_eq!(err.code, "unsupported_version");
         assert!(!err.retryable);
         assert!(err.message.contains("version unparseable"));
+        assert!(!err.message.contains("unexpected private output"));
+    }
+
+    #[tokio::test]
+    async fn oversized_probe_output_refuses_before_parsing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\nexec dd if=/dev/zero bs=1024 count=65 2>/dev/null\n",
+        )
+        .unwrap();
+        make_executable(&path);
+        let err = locator(&path).auth_status().await.unwrap_err();
+        assert_eq!(err.code, "probe_output_too_large");
     }
 
     #[tokio::test]
@@ -1506,16 +1533,7 @@ mod tests {
 
     async fn auth_for(body: &str, exit: i32) -> AuthEvidence {
         let dir = tempfile::tempdir().unwrap();
-        // Leak the tempdir for the duration of the process: the fake
-        // executable embeds the body inline, so only the script file needs
-        // to persist until the call completes.
-        let exe = write_fake_exe(
-            dir.keep().as_path(),
-            "claude",
-            "2.1.310 (Claude Code)",
-            body,
-            exit,
-        );
+        let exe = write_fake_exe(dir.path(), "claude", "2.1.310 (Claude Code)", body, exit);
         locator(&exe).auth_status().await.unwrap()
     }
 
@@ -1561,6 +1579,8 @@ mod tests {
             (r#"{"authMethod":"oauth_token"}"#, 1, AuthMode::None),
             // Exit 1 + garbage = honest signed-out observation.
             ("status: not logged in", 1, AuthMode::None),
+            (r#"{"authMethod":"claude.ai"}"#, 2, AuthMode::Unknown),
+            ("status command failed", 2, AuthMode::Unknown),
             // Exit 0 + garbage = best-effort Unknown, never fatal.
             ("!!!garbage!!!", 0, AuthMode::Unknown),
             (
@@ -1597,6 +1617,20 @@ mod tests {
             let evidence = auth_for(body, exit).await;
             assert_eq!(evidence.mode, expected, "body={body} exit={exit}");
         }
+    }
+
+    #[tokio::test]
+    async fn signaled_auth_probe_cannot_certify_a_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\nprintf '%s\\n' '{\"authMethod\":\"claude.ai\"}'\nkill -TERM $$\n",
+        )
+        .unwrap();
+        make_executable(&path);
+        let auth = locator(&path).auth_status().await.unwrap();
+        assert_eq!(auth.mode, AuthMode::Unknown);
     }
 
     #[tokio::test]
