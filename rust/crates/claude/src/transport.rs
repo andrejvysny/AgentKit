@@ -104,6 +104,7 @@ const ALLOWED_PLAN_ENV_KEYS: &[&str] = &[
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
     "MCP_TOOL_TIMEOUT",
+    crate::launch::ADVISOR_GATE_ENV,
 ];
 
 /// Exit facts captured once by the reaper task.
@@ -947,14 +948,14 @@ impl ProcessSupervisor for OwnedProcessSupervisor {
         if cancellation.is_cancelled() {
             return Err(NativeError::Cancelled);
         }
-        if let Some((key, _)) = plan
+        if plan
             .env
             .iter()
-            .find(|(key, _)| !ALLOWED_PLAN_ENV_KEYS.iter().any(|allowed| key == allowed))
+            .any(|(key, _)| !ALLOWED_PLAN_ENV_KEYS.contains(&key.as_str()))
         {
             return Err(NativeError::Transport {
                 code: "launch_environment_forbidden".to_owned(),
-                message: format!("launch plan contains unsupported environment key {key:?}"),
+                message: "launch plan contains an unsupported environment key".to_owned(),
             });
         }
 
