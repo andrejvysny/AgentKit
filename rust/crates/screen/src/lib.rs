@@ -3,7 +3,7 @@
 //! This crate deliberately owns no identity, persistence, viewer, or VM implementation.
 //! The caller supplies authenticated bindings and a last-hop [`Transport`].
 pub mod frames;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use thiserror::Error;
 
@@ -125,8 +125,7 @@ pub struct Session {
     holder: Holder,
     lease_deadline: Tick,
     observation_max_age: Tick,
-    observations: BTreeMap<ObservationId, Observation>,
-    consumed: BTreeSet<ObservationId>,
+    observation: Option<Observation>,
     receipts: BTreeMap<OperationId, Receipt>,
     unresolved: bool,
     next_observation: ObservationId,
@@ -140,8 +139,7 @@ impl Session {
             holder: Holder::None,
             lease_deadline,
             observation_max_age,
-            observations: BTreeMap::new(),
-            consumed: BTreeSet::new(),
+            observation: None,
             receipts: BTreeMap::new(),
             unresolved: false,
             next_observation: 1,
@@ -184,7 +182,7 @@ impl Session {
             captured_at: at,
             geometry_revision: self.epochs.geometry,
         };
-        self.observations.insert(id, observation);
+        self.observation = Some(observation);
         Ok(observation)
     }
 
@@ -208,8 +206,8 @@ impl Session {
         }
         let now = transport.monotonic_now();
         let obs = self
-            .observations
-            .get(&action.observation)
+            .observation
+            .filter(|o| o.id == action.observation)
             .ok_or(Error::Observation)?;
         if self.lifecycle != Lifecycle::Agent
             || self.holder != Holder::Agent
@@ -219,29 +217,27 @@ impl Session {
             || now < obs.captured_at
             || now - obs.captured_at > self.observation_max_age
             || now >= self.lease_deadline
-            || self.consumed.contains(&obs.id)
         {
             return Err(Error::Observation);
         }
-        // Consume before crossing the transport boundary; a failure cannot reuse the pixels.
-        self.consumed.insert(obs.id);
+        // A transport unwind may occur after injection. Preserve an unresolved
+        // receipt and invalidate every observation before crossing that boundary.
+        self.observation = None;
+        self.unresolved = true;
+        let receipt = self.receipts.entry(action.operation).or_insert(Receipt {
+            operation: action.operation,
+            fingerprint: action.fingerprint,
+            delivery: Delivery::Uncertain,
+            verification: Verification::Pending,
+        });
         let delivery = match transport.inject(action, self.lease_deadline) {
             InjectResult::Refused => Delivery::NotDispatched,
             InjectResult::Acknowledged => Delivery::Delivered,
             InjectResult::AckLost => Delivery::Uncertain,
         };
-        // Any mutation may alter focus, layout, or target state.
-        self.observations.clear();
-        self.consumed.clear();
+        receipt.delivery = delivery;
         self.unresolved = delivery == Delivery::Uncertain;
-        let receipt = Receipt {
-            operation: action.operation,
-            fingerprint: action.fingerprint,
-            delivery,
-            verification: Verification::Pending,
-        };
-        self.receipts.insert(action.operation, receipt.clone());
-        Ok(receipt)
+        Ok(receipt.clone())
     }
 
     pub fn verify(
@@ -300,8 +296,7 @@ impl Session {
         self.lifecycle = Lifecycle::TakingOver;
         self.holder = Holder::None;
         self.epochs.controller = self.epochs.controller.checked_add(1).ok_or(Error::State)?;
-        self.observations.clear();
-        self.consumed.clear();
+        self.observation = None;
         if !transport.revoke(self.epochs) || !transport.release_all_inputs(self.epochs) {
             self.lifecycle = Lifecycle::Fenced;
             self.holder = Holder::None;
@@ -323,15 +318,17 @@ impl Session {
         self.lifecycle = Lifecycle::Paused;
         self.holder = Holder::None;
         self.epochs.controller = self.epochs.controller.checked_add(1).ok_or(Error::State)?;
-        self.observations.clear();
-        self.consumed.clear();
+        self.observation = None;
         if !transport.revoke(self.epochs) || !transport.release_all_inputs(self.epochs) {
             self.lifecycle = Lifecycle::Fenced;
             return Err(Error::RevokeUnacknowledged);
         }
         self.lifecycle = Lifecycle::Agent;
         self.holder = Holder::Agent;
-        self.observe(transport)
+        self.observe(transport).inspect_err(|_| {
+            self.lifecycle = Lifecycle::Paused;
+            self.holder = Holder::None;
+        })
     }
 
     pub fn pause<T: Transport>(&mut self, transport: &mut T) -> Result<(), Error> {
@@ -341,7 +338,7 @@ impl Session {
         self.holder = Holder::None;
         self.lifecycle = Lifecycle::Paused;
         self.epochs.controller = self.epochs.controller.checked_add(1).ok_or(Error::State)?;
-        self.observations.clear();
+        self.observation = None;
         if !transport.revoke(self.epochs) || !transport.release_all_inputs(self.epochs) {
             self.lifecycle = Lifecycle::Fenced;
             return Err(Error::RevokeUnacknowledged);
@@ -350,13 +347,18 @@ impl Session {
     }
 
     pub fn stop<T: Transport>(&mut self, transport: &mut T) -> Result<(), Error> {
+        if self.lifecycle == Lifecycle::Stopped {
+            return Ok(());
+        }
         self.holder = Holder::None;
         self.lifecycle = Lifecycle::Stopping;
-        self.epochs.controller = self.epochs.controller.checked_add(1).ok_or(Error::State)?;
-        self.observations.clear();
-        if !transport.revoke(self.epochs) {
-            self.lifecycle = Lifecycle::Fenced;
-            return Err(Error::RevokeUnacknowledged);
+        self.observation = None;
+        // A broken guest channel or exhausted counter must never disable
+        // the independent host stop. Only a proven stop counts as success.
+        if let Some(next) = self.epochs.controller.checked_add(1) {
+            self.epochs.controller = next;
+            transport.revoke(self.epochs);
+            transport.release_all_inputs(self.epochs);
         }
         if !transport.stop() {
             self.lifecycle = Lifecycle::Fenced;
@@ -388,6 +390,7 @@ mod tests {
         events: Vec<&'static str>,
         now: Tick,
         lookup: Option<Delivery>,
+        lose_bridge: bool,
     }
     impl Transport for FakeTransport {
         fn monotonic_now(&self) -> Tick {
@@ -407,6 +410,7 @@ mod tests {
                 return InjectResult::Refused;
             }
             self.dispatches.push(a.operation);
+            assert!(!self.lose_bridge, "bridge failed after injection");
             self.next
         }
         fn lookup_receipt(&self, _: OperationId, _: u128) -> Option<Delivery> {
@@ -615,5 +619,57 @@ mod tests {
         stale.epochs.fence += 1;
         assert_eq!(s.act(&mut t, stale).unwrap_err(), Error::Observation);
         assert!(t.dispatches.is_empty());
+    }
+
+    #[test]
+    fn host_stop_survives_failed_guest_revocation_and_counter_exhaustion() {
+        for epoch in [1, u64::MAX] {
+            let mut s = session();
+            s.epochs.controller = epoch;
+            let mut t = fake();
+            t.revoke_ok = false;
+            s.stop(&mut t).unwrap();
+            s.stop(&mut t).unwrap();
+            assert_eq!(t.events.iter().filter(|e| **e == "stop").count(), 1);
+            assert_eq!(s.lifecycle(), Lifecycle::Stopped);
+        }
+    }
+
+    #[test]
+    fn expired_handback_leaves_no_controller() {
+        let mut s = session();
+        let mut t = fake();
+        s.take_over(&mut t).unwrap();
+        t.now = 100;
+        assert_eq!(s.return_to_agent(&mut t), Err(Error::Authority));
+        assert_eq!(s.holder(), Holder::None);
+        assert_eq!(s.lifecycle(), Lifecycle::Paused);
+    }
+
+    #[test]
+    fn newer_observation_supersedes_even_unexpired_pixels() {
+        let mut s = session();
+        let mut t = fake();
+        s.grant_agent(true).unwrap();
+        let stale = s.observe(&t).unwrap();
+        let latest = s.observe(&t).unwrap();
+        assert_eq!(s.act(&mut t, action(stale, 1, 0)), Err(Error::Observation));
+        s.act(&mut t, action(latest, 2, 0)).unwrap();
+        assert_eq!(t.dispatches, [2]);
+    }
+
+    #[test]
+    fn bridge_unwind_preserves_uncertainty() {
+        let mut s = session();
+        let mut t = fake();
+        s.grant_agent(true).unwrap();
+        let a = action(s.observe(&t).unwrap(), 1, 0);
+        t.lose_bridge = true;
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.act(&mut t, a))).is_err()
+        );
+        assert_eq!(s.act(&mut t, a).unwrap().delivery, Delivery::Uncertain);
+        assert_eq!(s.observe(&t), Err(Error::Authority));
+        assert_eq!(t.dispatches, [1]);
     }
 }
