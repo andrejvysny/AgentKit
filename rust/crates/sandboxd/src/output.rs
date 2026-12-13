@@ -103,13 +103,14 @@ impl OpLog {
         workspace_root: &Path,
         op: &str,
         limit: OutputLimit,
+        check: impl Fn() -> Result<(), FsError>,
     ) -> Result<Self, FsError> {
         let root = open_root(workspace_root)?;
         let name = format!("{op}.log");
-        let file = match create_log(&root, &name, DIR_MODE) {
+        let file = match create_log(&root, &name, DIR_MODE, &check) {
             Err(error) if is_broken(&error) => {
-                set_aside(&root)?;
-                create_log(&root, &name, REPAIRED_DIR_MODE)?
+                set_aside(&root, &check)?;
+                create_log(&root, &name, REPAIRED_DIR_MODE, &check)?
             }
             other => other?,
         };
@@ -217,12 +218,20 @@ impl OpLog {
 
 /// Create `name` in the log directory below `root`, making missing
 /// directories with `mode`.
-fn create_log(root: &File, name: &str, mode: u32) -> Result<File, FsError> {
-    let mut dir = enter_log_dir(root, LOG_DIR[0], mode)?;
-    dir = enter_log_dir(&dir, LOG_DIR[1], mode)?;
+fn create_log(
+    root: &File,
+    name: &str,
+    mode: u32,
+    check: impl Fn() -> Result<(), FsError>,
+) -> Result<File, FsError> {
+    let mut dir = enter_log_dir(root, LOG_DIR[0], mode, &check)?;
+    dir = enter_log_dir(&dir, LOG_DIR[1], mode, &check)?;
+    check()?;
     match create_new_rw_file_at(&dir, name, LOG_MODE) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            check()?;
             unlink_at(&dir, name).map_err(FsError::from_io)?;
+            check()?;
             create_new_rw_file_at(&dir, name, LOG_MODE)
         }
         other => other,
@@ -233,8 +242,13 @@ fn create_log(root: &File, name: &str, mode: u32) -> Result<File, FsError> {
 /// Enter (making it when missing) the log directory `name` below `dir`.
 /// A directory the supervisor does not own, or cannot search, list and
 /// write through its owner bits, is refused as `PermissionDenied`.
-fn enter_log_dir(dir: &File, name: &str, mode: u32) -> Result<File, FsError> {
-    let next = step(dir, name, Some(mode))?;
+fn enter_log_dir(
+    dir: &File,
+    name: &str,
+    mode: u32,
+    check: impl FnOnce() -> Result<(), FsError>,
+) -> Result<File, FsError> {
+    let next = step(dir, name, Some(mode), check)?;
     let meta = next.metadata().map_err(FsError::Io)?;
     let owned = agentkit_sys::effective_uid().is_ok_and(|uid| uid == meta.uid());
     if !(meta.is_dir() && owned && (meta.mode() & 0o700) == 0o700) {
@@ -268,8 +282,9 @@ fn is_broken(error: &FsError) -> bool {
 /// rename moves the entry itself, whatever it is, and follows no link; in
 /// one directory it needs no permission on the entry, so a directory with
 /// mode 000 moves too.
-fn set_aside(root: &File) -> Result<(), FsError> {
+fn set_aside(root: &File, check: impl FnOnce() -> Result<(), FsError>) -> Result<(), FsError> {
     let aside = format!("{SET_ASIDE_PREFIX}{}", uuid::Uuid::new_v4().simple());
+    check()?;
     match rename_at(root, LOG_DIR[0], &aside) {
         Ok(()) => {
             eprintln!("agentkit-sandboxd: the log directory was unusable; moved it to {aside}");

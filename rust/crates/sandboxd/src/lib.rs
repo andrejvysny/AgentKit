@@ -35,6 +35,7 @@ mod conn;
 mod envfile;
 mod error;
 mod exec;
+mod fence;
 mod files;
 mod listing;
 mod optable;

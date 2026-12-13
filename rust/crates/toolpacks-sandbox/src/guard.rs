@@ -6,7 +6,7 @@
 //! | Plan | allow | refuse, final | refuse, final | not reachable |
 //! | Ask before changes | allow | allow | approval | approval |
 //! | Edit automatically | allow | allow | approval | approval |
-//! | Full access | allow | allow | allow (D-29) | approval |
+//! | Full access | allow | allow | approval | approval |
 //!
 //! An export asks with its path, title, size, type, SHA-256 and a text
 //! preview: the model chose path, title and content, so they are escaped
@@ -280,10 +280,7 @@ impl ToolGuard for SandboxPermissionGuard {
         };
         let args = args_sha256(input);
         match kind {
-            ToolKind::ExportFile if mode.export_needs_approval() => {
-                self.export_ask(context, &binding, args).await
-            }
-            ToolKind::ExportFile => Ok(ToolGuardVerdict::Allowed),
+            ToolKind::ExportFile => self.export_ask(context, &binding, args).await,
             _ => self.network_ask(context, &binding, kind, args).await,
         }
     }

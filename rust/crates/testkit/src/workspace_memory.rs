@@ -268,6 +268,12 @@ impl WorkspaceRepository for InMemoryWorkspaceRepository {
         }
     }
 
+    async fn last_fencing(&self, workspace_id: &WorkspaceId) -> Outcome<u64> {
+        let state = self.lock();
+        state.workspace(workspace_id)?;
+        Ok(state.fencing.get(workspace_id).copied().unwrap_or(0))
+    }
+
     async fn lease(&self, workspace_id: &WorkspaceId, now: i64) -> Outcome<Option<LeaseInfo>> {
         let state = self.lock();
         Ok(state

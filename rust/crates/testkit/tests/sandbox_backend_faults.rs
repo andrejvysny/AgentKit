@@ -18,12 +18,17 @@ fn ws() -> WorkspaceId {
 }
 
 fn spec(generation: u64) -> MachineSpec {
+    spec_epoch(generation, 1)
+}
+
+fn spec_epoch(generation: u64, fence_epoch: u64) -> MachineSpec {
     MachineSpec {
         workspace_id: ws(),
         generation: Generation(generation),
         image_digest: "sha256:image".into(),
         limits: ResourceLimits::DEFAULT,
         network: NetworkPolicy::default(),
+        fence_epoch,
     }
 }
 
@@ -37,6 +42,8 @@ fn exec_limited(
         id: OperationId::new(id),
         workspace_id: m.workspace_id.clone(),
         generation: m.generation,
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(command.as_bytes()),
         kind: OperationKind::Exec {
             command: command.into(),
@@ -62,6 +69,8 @@ fn write(
         id: OperationId::new(id),
         workspace_id: m.workspace_id.clone(),
         generation: m.generation,
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(bytes),
         kind: OperationKind::WriteFile {
             root: PathRoot::Workspace,
@@ -79,6 +88,216 @@ async fn started() -> (FakeSandboxBackend, MachineHandle) {
         .script("hi", Program::exit(0).stdout("hi"));
     let m = fake.ensure_machine(&spec(1)).await.unwrap();
     (fake, m)
+}
+
+#[tokio::test]
+async fn fence_rejects_old_owner_before_and_after_successor_dispatch() {
+    let (fake, m) = started().await;
+    let mut before = exec("before", &m, "hi");
+    before.lease_expires_at = i64::MAX;
+    fake.fence(&ws(), 2).await.unwrap();
+    assert_eq!(
+        fake.dispatch(&m, &before).await,
+        Err(SandboxError::StaleEpoch {
+            requested: 1,
+            current: 2
+        })
+    );
+
+    let successor = fake.ensure_machine(&spec_epoch(1, 2)).await.unwrap();
+    let mut current = exec("successor", &successor, "hi");
+    current.fence_epoch = 2;
+    assert!(!fake.dispatch(&successor, &current).await.unwrap().existing);
+
+    // A delayed old-host dispatch cannot land after the successor's write.
+    let mut after = exec("after", &m, "hi");
+    after.fence_epoch = 1;
+    assert_eq!(
+        fake.dispatch(&m, &after).await,
+        Err(SandboxError::StaleEpoch {
+            requested: 1,
+            current: 2
+        })
+    );
+}
+
+#[tokio::test]
+async fn expired_or_zero_epoch_does_not_advance_the_floor() {
+    let clock = ManualClock::new(50);
+    let fake = FakeSandboxBackend::with_clock(clock);
+    let m = fake.ensure_machine(&spec(1)).await.unwrap();
+    assert!(matches!(
+        fake.ensure_machine(&spec_epoch(2, 0)).await,
+        Err(SandboxError::StaleEpoch {
+            requested: 0,
+            current: 1
+        })
+    ));
+    let mut expired = exec("expired", &m, "hi");
+    expired.fence_epoch = 9;
+    expired.lease_expires_at = 50;
+    assert!(matches!(
+        fake.dispatch(&m, &expired).await,
+        Err(SandboxError::StaleEpoch {
+            requested: 9,
+            current: 1
+        })
+    ));
+    let mut zero = exec("zero", &m, "hi");
+    zero.fence_epoch = 0;
+    assert!(matches!(
+        fake.dispatch(&m, &zero).await,
+        Err(SandboxError::StaleEpoch {
+            requested: 0,
+            current: 1
+        })
+    ));
+    assert!(
+        fake.dispatch(&m, &exec("still-current", &m, "hi"))
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn epoch_floor_survives_stop_restart_and_storage_destruction() {
+    let (fake, _) = started().await;
+    fake.fence(&ws(), 4).await.unwrap();
+    fake.stop_machine(&ws(), Generation(1)).await.unwrap();
+    fake.destroy_storage(&ws()).await.unwrap();
+    assert!(matches!(
+        fake.ensure_machine(&spec_epoch(2, 3)).await,
+        Err(SandboxError::StaleEpoch {
+            requested: 3,
+            current: 4
+        })
+    ));
+    assert!(fake.ensure_machine(&spec_epoch(2, 4)).await.is_ok());
+}
+
+#[tokio::test]
+async fn randomized_epoch_interleavings_preserve_the_monotonic_floor() {
+    let clock = ManualClock::new(0);
+    let fake = FakeSandboxBackend::with_clock(clock);
+    let mut m = fake.ensure_machine(&spec(1)).await.unwrap();
+    let mut expected = 1_u64;
+    let mut now = 0_i64;
+    let mut expires_at = 40_i64;
+    let mut state = 0x5eed_u64;
+    for step in 0..256_u64 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        match state % 5 {
+            // Renewal replaces the lease expiry for the current owner.
+            0 => expires_at = now + 10 + ((state >> 16) % 60) as i64,
+            // Let the current lease expire, then verify its delayed write is
+            // rejected without creating a file.
+            1 => {
+                if expires_at > now {
+                    let elapsed = u64::try_from(expires_at - now).unwrap();
+                    fake.advance(elapsed);
+                    now = expires_at;
+                }
+                let path = format!("expired-{step}.txt");
+                let expired = epoch_write(
+                    &format!("expired-{step}"),
+                    &m,
+                    &path,
+                    b"expired",
+                    expected,
+                    expires_at,
+                );
+                assert!(matches!(
+                    fake.dispatch(&m, &expired).await,
+                    Err(SandboxError::StaleEpoch { requested, current })
+                        if requested == expected && current == expected
+                ));
+                assert_eq!(fake.volume_file(&ws(), &path), None);
+            }
+            // A lease takeover raises the floor, then the new owner ensures
+            // its machine and receives a fresh lease.
+            2 => {
+                expected += 1;
+                fake.fence(&ws(), expected).await.unwrap();
+                m = fake.ensure_machine(&spec_epoch(1, expected)).await.unwrap();
+                expires_at = now + 10 + ((state >> 24) % 60) as i64;
+            }
+            // A simulated host crash drops its handle; re-ensure at the
+            // durable backend floor before continuing with the same lease.
+            3 => {
+                let restarted_host = fake.clone();
+                m = restarted_host
+                    .ensure_machine(&spec_epoch(1, expected))
+                    .await
+                    .unwrap();
+            }
+            // Dispatches mix the current owner, a stale owner, and expired
+            // leases. Successful writes are the model's visible effects.
+            _ => {
+                let requested = if state & 0x100 != 0 {
+                    expected
+                } else {
+                    expected.saturating_sub(1)
+                };
+                let lease_expiry = if state & 0x200 != 0 {
+                    now.saturating_sub(1)
+                } else {
+                    expires_at
+                };
+                let path = format!("effect-{step}.txt");
+                let op = epoch_write(
+                    &format!("effect-{step}"),
+                    &m,
+                    &path,
+                    format!("epoch-{requested}").as_bytes(),
+                    requested,
+                    lease_expiry,
+                );
+                let may_run = requested == expected && lease_expiry > now;
+                let outcome = fake.dispatch(&m, &op).await;
+                if may_run {
+                    outcome.unwrap();
+                    fake.observe(&m, &op.id, 0).await.unwrap();
+                    assert_eq!(
+                        fake.volume_file(&ws(), &path),
+                        Some(format!("epoch-{requested}").as_bytes().to_vec()),
+                        "accepted write at step {step} did not land"
+                    );
+                } else {
+                    assert!(matches!(outcome, Err(SandboxError::StaleEpoch { .. })));
+                    assert_eq!(
+                        fake.volume_file(&ws(), &path),
+                        None,
+                        "rejected write at step {step} had an effect"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn epoch_write(
+    id: &str,
+    m: &MachineHandle,
+    path: &str,
+    bytes: &[u8],
+    fence_epoch: u64,
+    lease_expires_at: i64,
+) -> OperationRequest {
+    OperationRequest {
+        id: OperationId::new(id),
+        workspace_id: m.workspace_id.clone(),
+        generation: m.generation,
+        fence_epoch,
+        lease_expires_at,
+        args_sha256: Sha256::of(bytes),
+        kind: OperationKind::WriteFile {
+            root: PathRoot::Workspace,
+            path: RelPath::parse(path).unwrap(),
+            sha256: Sha256::of(bytes),
+            bytes: ByteSource::Inline(bytes.to_vec()),
+            mode: FileMode::REGULAR,
+        },
+    }
 }
 
 async fn state(fake: &FakeSandboxBackend, m: &MachineHandle, id: &str) -> OperationState {

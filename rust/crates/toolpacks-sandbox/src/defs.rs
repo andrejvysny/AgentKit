@@ -240,7 +240,7 @@ fn export_file() -> Parts {
     );
     let examples = vec![json!({"file_path": "out/report.pdf", "title": "Quarterly report"})];
     (
-        "Give a file from your sandbox to the user as a file or artifact they keep. Use it for results the user should get, such as a report, a chart or cleaned data. Do not use it for scratch files. Unless the run has full access, the user approves the exact content first, and a file changed after that approval is refused. Regular files only, at most 64 MiB. Returns the id the host stored the file under.",
+        "Give a file from your sandbox to the user as a file or artifact they keep. Use it for results the user should get, such as a report, a chart or cleaned data. Do not use it for scratch files. The user approves the exact content first, and a file changed after that approval is refused. Regular files only, at most 64 MiB. Returns the id the host stored the file under.",
         schema,
         examples,
     )

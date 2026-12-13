@@ -118,6 +118,10 @@ impl WorkspaceRepository for StallingRepo {
     async fn release_lease(&self, lease: &LeaseToken) -> Outcome<()> {
         self.inner.release_lease(lease).await
     }
+    async fn last_fencing(&self, workspace_id: &WorkspaceId) -> Outcome<u64> {
+        self.inner.last_fencing(workspace_id).await
+    }
+
     async fn lease(&self, workspace_id: &WorkspaceId, now: i64) -> Outcome<Option<LeaseInfo>> {
         self.inner.lease(workspace_id, now).await
     }

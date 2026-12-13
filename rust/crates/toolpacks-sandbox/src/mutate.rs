@@ -17,14 +17,12 @@ use serde_json::Value;
 use crate::asks::{AskKey, Shown};
 use crate::defs::ToolKind;
 use crate::envelope::Refusal;
-use crate::mode::SandboxMode;
 use crate::ports::SandboxBinding;
 use crate::tool::Staged;
 
 /// A write-effect call that passed the prelude.
 pub(crate) struct Admitted {
     pub(crate) binding: SandboxBinding,
-    pub(crate) mode: SandboxMode,
     /// The ledger's `execution_id`: the operation id (INV-2).
     pub(crate) execution_id: String,
     /// The canonical argument hash the ledger admitted the call under.
@@ -82,7 +80,6 @@ pub(crate) async fn admit(
     }
     Ok(Admitted {
         binding,
-        mode,
         execution_id,
         args_sha256: args_sha256(input),
     })

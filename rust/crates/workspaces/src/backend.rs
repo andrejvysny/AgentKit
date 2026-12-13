@@ -28,6 +28,12 @@ pub trait SandboxBackend: Send + Sync {
     /// capability the host advertises.
     fn describe(&self) -> BackendDescriptor;
 
+    /// Install a nonzero, monotonic writer floor for this workspace. Success
+    /// means the floor is durable and a live guest has acknowledged it or
+    /// was proven stopped. Equal epochs are idempotent. A lower epoch is
+    /// [`SandboxError::StaleEpoch`]. Never infer absence from a cold cache.
+    async fn fence(&self, ws: &WorkspaceId, fence_epoch: u64) -> Result<(), SandboxError>;
+
     /// Idempotent. Starts a machine for `(workspace, generation)` or returns
     /// the live one. MUST refuse a generation lower than the one it last
     /// served for this workspace (INV-8), and MUST refuse with
@@ -46,6 +52,9 @@ pub trait SandboxBackend: Send + Sync {
     /// nothing; the same id with a different hash is
     /// [`SandboxError::OperationConflict`] (INV-2). A generation mismatch
     /// with `m` is [`SandboxError::StaleGeneration`].
+    /// Reject obsolete or expired authority at the final effect boundary.
+    /// Only a proven refusal before starting may return [`SandboxError::StaleEpoch`].
+    /// An ambiguous delivery must return a different fault.
     async fn dispatch(
         &self,
         m: &MachineHandle,

@@ -241,6 +241,7 @@ async fn a_newer_generation_served_elsewhere_fences() {
     let ws = svc.resolve(&home("a1")).await.unwrap();
     // Another host starts generation 5 of the same workspace.
     let spec = MachineSpec {
+        fence_epoch: 1,
         workspace_id: ws.id.clone(),
         generation: Generation(5),
         image_digest: ws.image_digest.clone(),

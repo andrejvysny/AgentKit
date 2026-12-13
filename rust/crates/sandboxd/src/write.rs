@@ -33,8 +33,9 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 use crate::conn::error_reply;
-use crate::optable::{Admission, OpKind, failed};
-use crate::paths::{FsError, components, open_root, walk};
+use crate::fence::{Authorization, Dispatch, Fence, Floor};
+use crate::optable::{OpKind, failed};
+use crate::paths::{FsError, components, open_root, walk_checked};
 use crate::server::Server;
 
 /// Largest file one write takes: the host's copy-in limit.
@@ -55,6 +56,14 @@ enum Failure {
     Digest,
     /// A file operation failed.
     Fs(FsError),
+    /// Preparation was possible, but a later effect lost its fence.
+    Superseded,
+}
+
+impl Failure {
+    fn task_failed() -> Self {
+        Self::Fs(FsError::Io(io::Error::other("write task failed")))
+    }
 }
 
 /// Handle one `write` request; `frames` carries its data stream.
@@ -69,24 +78,44 @@ pub(crate) async fn handle_write(
         server.out.reply(id, reply).await;
         return;
     }
-    let entry = match server.ops.admit(&req.op, &req.args_sha256, OpKind::Write) {
-        Admission::New(entry) => entry,
-        Admission::Existing(state) => {
-            drain(&mut frames).await;
-            let reply = Reply::Accepted {
-                state,
-                existing: true,
+    let req = Arc::new(req);
+    let prepared = {
+        let (server, req) = (server.clone(), req.clone());
+        tokio::task::spawn_blocking(move || {
+            let dispatch = Dispatch {
+                op: &req.op,
+                args_sha256: &req.args_sha256,
+                epoch: req.fence_epoch,
+                permit: req.permit,
             };
+            server.begin_effect(dispatch, OpKind::Write, |authorization, floor| {
+                prepare(
+                    server.root(req.root),
+                    &req.path,
+                    &server,
+                    authorization,
+                    floor,
+                )
+            })
+        })
+        .await
+        .unwrap_or_else(|_| Err(error_reply(GuestErrorCode::Internal, "write task failed")))
+    };
+    let (entry, authorization, target) = match prepared {
+        Ok(prepared) => prepared,
+        Err(reply) => {
+            drain(&mut frames).await;
             server.out.reply(id, reply).await;
             return;
         }
-        Admission::Conflict => {
+    };
+    let outcome = match target {
+        Ok(target) => commit(&server, authorization, id, &req, &mut frames, target).await,
+        Err(failure) => {
             drain(&mut frames).await;
-            server.out.reply(id, Reply::Conflict).await;
-            return;
+            Err(failure)
         }
     };
-    let outcome = commit(&server, id, &req, &mut frames).await;
     let reply = match outcome {
         Ok(()) => {
             entry.finish(OperationState::Succeeded { exit: 0 });
@@ -100,7 +129,7 @@ pub(crate) async fn handle_write(
             entry.finish(failed(NO_SPACE_EXIT));
             accepted()
         }
-        Err(Failure::Digest | Failure::Fs(_)) => {
+        Err(Failure::Digest | Failure::Fs(_) | Failure::Superseded) => {
             entry.finish(failed(1));
             accepted()
         }
@@ -150,30 +179,18 @@ struct Target {
     dir: File,
     leaf: String,
     temp: String,
-    file: File,
+    file: Arc<File>,
 }
 
 async fn commit(
     server: &Arc<Server>,
+    authorization: Authorization,
     id: u64,
     req: &WriteRequest,
     frames: &mut mpsc::Receiver<DataFrame>,
+    target: Target,
 ) -> Result<(), Failure> {
-    let target = {
-        let (server, path) = (server.clone(), req.path.clone());
-        let root = server.root(req.root).to_path_buf();
-        tokio::task::spawn_blocking(move || prepare(&root, &path, &server))
-            .await
-            .unwrap_or_else(|_| Err(FsError::Io(io::Error::other("write task failed"))))
-    };
-    let target = match target {
-        Ok(target) => target,
-        Err(error) => {
-            drain(frames).await;
-            return Err(Failure::Fs(error));
-        }
-    };
-    let received = receive(id, req.size, frames, &target.file).await;
+    let received = receive(server, authorization, id, req.size, frames, &target).await;
     let checked = received.and_then(|digest| {
         if digest == req.sha256 {
             Ok(())
@@ -181,30 +198,36 @@ async fn commit(
             Err(Failure::Digest)
         }
     });
-    let mode = req.mode;
+    let (server, mode) = (server.clone(), req.mode);
     tokio::task::spawn_blocking(move || match checked {
-        Ok(()) => publish(target, mode),
+        Ok(()) => publish(target, mode, &server.fence, authorization),
         Err(failure) => {
             discard(&target);
             Err(failure)
         }
     })
     .await
-    .unwrap_or_else(|_| {
-        Err(Failure::Fs(FsError::Io(io::Error::other(
-            "write task failed",
-        ))))
-    })
+    .unwrap_or_else(|_| Err(Failure::task_failed()))
 }
 
 /// Reach the target's directory, making missing parents, and create the
 /// temp file in it. Blocking.
-fn prepare(root: &Path, path: &str, server: &Server) -> Result<Target, FsError> {
-    let names = components(path)?;
+fn prepare(
+    root: &Path,
+    path: &str,
+    server: &Server,
+    authorization: Authorization,
+    floor: &Floor,
+) -> Result<Target, Failure> {
+    let names = components(path).map_err(Failure::Fs)?;
     let Some((leaf, parents)) = names.split_last() else {
-        return Err(FsError::Invalid);
+        return Err(Failure::Fs(FsError::Invalid));
     };
-    let dir = walk(open_root(root)?, parents, true)?;
+    let root = open_root(root).map_err(Failure::Fs)?;
+    let dir = walk_checked(root, parents, true, || {
+        floor.check(authorization).map_err(FsError::from)
+    })
+    .map_err(Failure::Fs)?;
     for _ in 0..TEMP_ATTEMPTS {
         // The random part keeps the workload from planting the next names.
         let temp = format!(
@@ -213,6 +236,9 @@ fn prepare(root: &Path, path: &str, server: &Server) -> Result<Target, FsError> 
             server.next_temp(),
             uuid::Uuid::new_v4().simple()
         );
+        floor
+            .check(authorization)
+            .map_err(|_| Failure::Superseded)?;
         match create_new_file_at(&dir, &temp, TEMP_MODE) {
             Ok(file) => {
                 let leaf = (*leaf).to_owned();
@@ -220,23 +246,27 @@ fn prepare(root: &Path, path: &str, server: &Server) -> Result<Target, FsError> 
                     dir,
                     leaf,
                     temp,
-                    file,
+                    file: Arc::new(file),
                 });
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(FsError::from_io(error)),
+            Err(error) => return Err(Failure::Fs(FsError::from_io(error))),
         }
     }
-    Err(FsError::Io(io::Error::other("no free temp file name")))
+    Err(Failure::Fs(FsError::Io(io::Error::other(
+        "no free temp file name",
+    ))))
 }
 
 /// Stream the frames into `file`, checking their framing, until the
 /// terminator; answers the SHA-256 hex digest of the bytes.
 async fn receive(
+    server: &Arc<Server>,
+    authorization: Authorization,
     id: u64,
     size: u64,
     frames: &mut mpsc::Receiver<DataFrame>,
-    mut file: &File,
+    target: &Target,
 ) -> Result<String, Failure> {
     let mut check = StreamCheck::new(id, size);
     let mut hasher = Sha256::new();
@@ -256,9 +286,17 @@ async fn receive(
             }
             Ok(()) if failure.is_none() && !last => {
                 hasher.update(&frame.bytes);
-                if let Err(error) = file.write_all(&frame.bytes) {
-                    failure = Some(Failure::Fs(FsError::from_io(error)));
-                }
+                let (writing, file) = (server.clone(), target.file.clone());
+                failure = tokio::task::spawn_blocking(move || {
+                    writing
+                        .fence
+                        .effect(authorization, || (&*file).write_all(&frame.bytes))
+                        .map_err(|_| Failure::Superseded)?
+                        .map_err(|error| Failure::Fs(FsError::from_io(error)))
+                })
+                .await
+                .unwrap_or_else(|_| Err(Failure::task_failed()))
+                .err();
             }
             Ok(()) => {}
         }
@@ -277,15 +315,33 @@ async fn receive(
 }
 
 /// Mode, `fsync`, rename over the target, `fsync` of the directory.
-fn publish(target: Target, mode: u32) -> Result<(), Failure> {
-    let done = target
-        .file
-        .set_permissions(Permissions::from_mode(mode))
-        .and_then(|()| target.file.sync_all())
-        .and_then(|()| rename_at(&target.dir, &target.temp, &target.leaf));
-    if let Err(error) = done {
+fn publish(
+    target: Target,
+    mode: u32,
+    fence: &Fence,
+    authorization: Authorization,
+) -> Result<(), Failure> {
+    let prepared = fence
+        .effect(authorization, || {
+            target.file.set_permissions(Permissions::from_mode(mode))
+        })
+        .map_err(|_| Failure::Superseded)
+        .and_then(|result| {
+            result
+                .and_then(|()| target.file.sync_all())
+                .map_err(|error| Failure::Fs(FsError::from_io(error)))
+        });
+    let renamed = prepared.and_then(|()| {
+        fence
+            .effect(authorization, || {
+                rename_at(&target.dir, &target.temp, &target.leaf)
+            })
+            .map_err(|_| Failure::Superseded)?
+            .map_err(|error| Failure::Fs(FsError::from_io(error)))
+    });
+    if let Err(failure) = renamed {
         discard(&target);
-        return Err(Failure::Fs(FsError::from_io(error)));
+        return Err(failure);
     }
     // The rename happened; a directory that cannot be synced does not
     // undo it.

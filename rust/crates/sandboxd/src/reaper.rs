@@ -29,7 +29,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::process::{Child, Command};
+use std::process::Child;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -79,13 +79,14 @@ impl Reaper {
         self.mode != ProcessMode::Embedded
     }
 
-    /// Spawn `cmd` and register its pid. Refused once shutdown began.
-    pub(crate) fn spawn(&self, cmd: &mut Command) -> io::Result<u32> {
+    /// Spawn a child and register its pid. The callback runs after the
+    /// reaper lock is held, so it can check its permit just before spawn.
+    pub(crate) fn spawn(&self, spawn: impl FnOnce() -> io::Result<Child>) -> io::Result<u32> {
         let mut children = self.lock();
         if children.closed {
             return Err(io::Error::other("the supervisor is shutting down"));
         }
-        let pid = pid_of(cmd.spawn()?);
+        let pid = pid_of(spawn()?);
         children.slots.insert(pid, None);
         Ok(pid)
     }

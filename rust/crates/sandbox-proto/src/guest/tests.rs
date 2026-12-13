@@ -20,6 +20,8 @@ fn digest() -> String {
 
 fn exec_request() -> ExecRequest {
     ExecRequest {
+        fence_epoch: 3,
+        permit: 41,
         op: "op-1".into(),
         args_sha256: digest(),
         command: "echo \"hi\" | tr a-z A-Z\n".into(),
@@ -41,6 +43,8 @@ fn requests() -> Vec<Request> {
         },
         Request::Exec(exec_request()),
         Request::Write(WriteRequest {
+            fence_epoch: 3,
+            permit: 42,
             op: "op-2".into(),
             args_sha256: digest(),
             root: PathRoot::Home,
@@ -49,6 +53,10 @@ fn requests() -> Vec<Request> {
             size: 5,
             mode: 0o755,
         }),
+        Request::Fence {
+            fence_epoch: u64::MAX,
+        },
+        Request::Permit { fence_epoch: 3 },
         Request::Status { op: "op-1".into() },
         Request::Output {
             op: "op-1".into(),
@@ -107,6 +115,7 @@ fn error_codes() -> Vec<GuestErrorCode> {
         GuestErrorCode::InvalidRequest,
         GuestErrorCode::ProtocolMismatch,
         GuestErrorCode::GenerationMismatch,
+        GuestErrorCode::StaleEpoch { current: u64::MAX },
         GuestErrorCode::NoSpace,
         GuestErrorCode::Busy,
         GuestErrorCode::Internal,
@@ -130,11 +139,13 @@ fn entries() -> Vec<Entry> {
 fn replies() -> Vec<Reply> {
     let mut replies = vec![
         Reply::Hello {
-            protocol: 1,
+            protocol: crate::PROTOCOL_VERSION,
             generation: 3,
             image_digest: format!("sha256:{}", digest()),
             channel_token: "t0k3n".into(),
         },
+        Reply::Fenced { fence_epoch: 3 },
+        Reply::Permit { permit: u64::MAX },
         Reply::Conflict,
         Reply::Unknown,
         Reply::FileData(FileData {
@@ -198,6 +209,8 @@ fn every_reply_round_trips() {
 fn wire_shapes_are_tagged_snake_case() {
     let exec = serde_json::to_value(RequestEnvelope::new(1, requests().remove(1))).unwrap();
     assert_eq!(exec["body"]["type"], "exec");
+    assert_eq!(exec["body"]["fence_epoch"], 3);
+    assert_eq!(exec["body"]["permit"], 41);
     assert_eq!(exec["body"]["output_limit"]["max_lines"], json!(null));
     assert_eq!(exec["body"]["timeout_ms"], 120_000);
     let usage = serde_json::to_value(Request::Usage).unwrap();
@@ -224,6 +237,20 @@ fn wire_shapes_are_tagged_snake_case() {
 }
 
 #[test]
+fn mutating_requests_require_both_fence_fields() {
+    for request in requests()
+        .into_iter()
+        .filter(|request| matches!(request, Request::Exec(_) | Request::Write(_)))
+    {
+        for field in ["fence_epoch", "permit"] {
+            let mut json = serde_json::to_value(&request).unwrap();
+            json.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<Request>(json).is_err());
+        }
+    }
+}
+
+#[test]
 fn error_codes_sit_beside_the_message() {
     let error = Reply::Error(GuestError {
         code: GuestErrorCode::FileTooLarge { size: 11 },
@@ -232,6 +259,14 @@ fn error_codes_sit_beside_the_message() {
     assert_eq!(
         serde_json::to_value(error).unwrap(),
         json!({"type": "error", "code": "file_too_large", "size": 11, "message": "big"})
+    );
+    let stale = Reply::Error(GuestError {
+        code: GuestErrorCode::StaleEpoch { current: 3 },
+        message: "old permit".into(),
+    });
+    assert_eq!(
+        serde_json::to_value(stale).unwrap(),
+        json!({"type": "error", "code": "stale_epoch", "current": 3, "message": "old permit"})
     );
     let busy: Reply =
         serde_json::from_value(json!({"type": "error", "code": "busy", "message": ""})).unwrap();

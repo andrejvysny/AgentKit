@@ -65,6 +65,7 @@ pub fn spec(ws: &str, generation: u64) -> MachineSpec {
     MachineSpec {
         workspace_id: WorkspaceId::new(ws),
         generation: Generation(generation),
+        fence_epoch: 1,
         image_digest: DIGEST.to_owned(),
         limits: ResourceLimits::DEFAULT,
         network: NetworkPolicy::default(),

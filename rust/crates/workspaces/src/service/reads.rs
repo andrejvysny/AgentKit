@@ -295,7 +295,14 @@ impl WorkspaceService {
             if let WorkspaceState::Fenced { .. } | WorkspaceState::Deleted = workspace.state {
                 return Err(state_error(&workspace.state, &workspace.id));
             }
-            match self.ensure(&workspace).await {
+            let fence_epoch = self.repo.last_fencing(&workspace.id).await?;
+            if fence_epoch == 0 {
+                // A never-started machine has no epoch yet. Bootstrap it
+                // under a real lease rather than inventing a writer.
+                return self.read_restart(&workspace).await.map(Some);
+            }
+            match self.ensure(&workspace, fence_epoch).await {
+                Err(SandboxError::StaleEpoch { .. }) => continue,
                 Ok(handle) => {
                     if self.load(&workspace.id).await?.generation == handle.generation {
                         return Ok(Some((workspace, handle)));

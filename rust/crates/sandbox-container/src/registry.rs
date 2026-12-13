@@ -1,9 +1,9 @@
-//! Per-workspace state: the generation served, the highest generation
-//! proven stopped, the live machine and the last limits. Two locks: a
-//! plain mutex over the state, never held across an `.await`, and one
-//! async lifecycle lock per workspace that serializes `ensure_machine`,
-//! `stop_machine` and the volume calls of that workspace. Calls on a
-//! machine take only the first, briefly.
+//! Per-workspace state: the ownership epoch, the generation served, the
+//! highest generation proven stopped, the live machine and the last limits.
+//! A plain mutex guards the state without spanning an `.await`. An async
+//! lifecycle lock per workspace serializes guest epoch changes,
+//! `ensure_machine`, `stop_machine` and the volume calls of that workspace.
+//! Guest dispatch releases the lifecycle lock before asking for a permit.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -21,6 +21,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[derive(Default)]
 struct WsState {
+    /// The highest ownership epoch confirmed by the launcher.
+    fence_epoch: u64,
     /// The highest generation the launcher started for this backend.
     served: Option<Generation>,
     /// The highest generation answered `Stopped`: none at or below it
@@ -56,6 +58,24 @@ impl Registry {
 
     fn with<T>(&self, ws: &WorkspaceId, f: impl FnOnce(&mut WsState) -> T) -> T {
         f(lock(&self.states).entry(ws.clone()).or_default())
+    }
+
+    pub(crate) fn epoch(&self, ws: &WorkspaceId) -> u64 {
+        self.with(ws, |state| state.fence_epoch)
+    }
+
+    pub(crate) fn check_epoch(&self, ws: &WorkspaceId, requested: u64) -> Result<(), SandboxError> {
+        let current = self.epoch(ws);
+        if requested == 0 || requested < current {
+            return Err(SandboxError::StaleEpoch { requested, current });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn record_epoch(&self, ws: &WorkspaceId, current: u64) {
+        self.with(ws, |state| {
+            state.fence_epoch = state.fence_epoch.max(current)
+        });
     }
 
     /// The generation rules of `ensure_machine`, in the fake's order: a

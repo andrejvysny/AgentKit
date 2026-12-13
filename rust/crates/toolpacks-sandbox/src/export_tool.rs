@@ -1,4 +1,4 @@
-//! `sandbox_export_file`: a boundary crossing. Outside Full access the
+//! `sandbox_export_file`: a boundary crossing. In every writable mode the
 //! owner approves the exact content first (F-14, SBX-08): the body reads the
 //! file once, and exports those bytes only when their SHA-256 and path are
 //! the ones the guard showed in an ask raised before this attempt, and this
@@ -164,7 +164,8 @@ pub(crate) async fn export(staged: &Staged, context: &ToolContext, input: &Value
             );
         }
     };
-    if admitted.mode.export_needs_approval() {
+    // The boundary check is unconditional, even when local edits are automatic.
+    {
         let grant = grant(staged, context, &admitted.args_sha256);
         let approval = Approval {
             grant: grant.as_ref(),

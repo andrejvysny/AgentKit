@@ -70,6 +70,7 @@ pub agentkit_workspaces::OperationState::Cancelled
 pub agentkit_workspaces::OperationState::Failed
 pub agentkit_workspaces::OperationState::Failed::exit: core::option::Option<i32>
 pub agentkit_workspaces::OperationState::Failed::signal: core::option::Option<i32>
+pub agentkit_workspaces::OperationState::NotDispatched
 pub agentkit_workspaces::OperationState::OutputLimit
 pub agentkit_workspaces::OperationState::Running
 pub agentkit_workspaces::OperationState::Succeeded
@@ -161,6 +162,9 @@ pub agentkit_workspaces::SandboxError::QuotaExceeded
 pub agentkit_workspaces::SandboxError::QuotaExceeded::quota_bytes: u64
 pub agentkit_workspaces::SandboxError::QuotaExceeded::used_bytes: u64
 pub agentkit_workspaces::SandboxError::Repository(agentkit_workspaces::RepositoryError)
+pub agentkit_workspaces::SandboxError::StaleEpoch
+pub agentkit_workspaces::SandboxError::StaleEpoch::current: u64
+pub agentkit_workspaces::SandboxError::StaleEpoch::requested: u64
 pub agentkit_workspaces::SandboxError::StaleGeneration
 pub agentkit_workspaces::SandboxError::StaleGeneration::current: agentkit_workspaces::Generation
 pub agentkit_workspaces::SandboxError::StaleGeneration::requested: agentkit_workspaces::Generation
@@ -335,6 +339,7 @@ pub agentkit_workspaces::MachineHandle::generation: agentkit_workspaces::Generat
 pub agentkit_workspaces::MachineHandle::opaque: alloc::string::String
 pub agentkit_workspaces::MachineHandle::workspace_id: agentkit_workspaces::WorkspaceId
 pub struct agentkit_workspaces::MachineSpec
+pub agentkit_workspaces::MachineSpec::fence_epoch: u64
 pub agentkit_workspaces::MachineSpec::generation: agentkit_workspaces::Generation
 pub agentkit_workspaces::MachineSpec::image_digest: alloc::string::String
 pub agentkit_workspaces::MachineSpec::limits: agentkit_workspaces::ResourceLimits
@@ -405,6 +410,7 @@ pub agentkit_workspaces::Operation::summary: alloc::string::String
 pub agentkit_workspaces::Operation::truncated: bool
 pub agentkit_workspaces::Operation::workspace_id: agentkit_workspaces::WorkspaceId
 impl agentkit_workspaces::Operation
+pub fn agentkit_workspaces::Operation::apply_update(&mut self, &agentkit_workspaces::OperationUpdate) -> core::result::Result<(), agentkit_workspaces::RepositoryError>
 pub fn agentkit_workspaces::Operation::same_identity(&self, &agentkit_workspaces::Operation) -> bool
 pub struct agentkit_workspaces::OperationId(_)
 impl agentkit_workspaces::OperationId
@@ -431,9 +437,11 @@ pub agentkit_workspaces::OperationOutcome::workspace_id: agentkit_workspaces::Wo
 pub agentkit_workspaces::OperationOutcome::written: core::option::Option<agentkit_workspaces::FileRef>
 pub struct agentkit_workspaces::OperationRequest
 pub agentkit_workspaces::OperationRequest::args_sha256: agentkit_workspaces::Sha256
+pub agentkit_workspaces::OperationRequest::fence_epoch: u64
 pub agentkit_workspaces::OperationRequest::generation: agentkit_workspaces::Generation
 pub agentkit_workspaces::OperationRequest::id: agentkit_workspaces::OperationId
 pub agentkit_workspaces::OperationRequest::kind: agentkit_workspaces::OperationKind
+pub agentkit_workspaces::OperationRequest::lease_expires_at: i64
 pub agentkit_workspaces::OperationRequest::workspace_id: agentkit_workspaces::WorkspaceId
 pub struct agentkit_workspaces::OperationUpdate
 pub agentkit_workspaces::OperationUpdate::ended_at: core::option::Option<i64>
@@ -652,6 +660,7 @@ pub fn agentkit_workspaces::SandboxBackend::destroy_storage<'life0, 'life1, 'asy
 pub fn agentkit_workspaces::SandboxBackend::dispatch<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::OperationRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::DispatchAck, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::drain_denials<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::DenialBatch, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::ensure_machine<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineSpec) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::MachineHandle, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_workspaces::SandboxBackend::fence<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::inventory<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_workspaces::BackendResource>, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::list<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::ListEntries) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Listing, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::observe<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::OperationId, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Observation, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
@@ -670,6 +679,7 @@ pub fn agentkit_workspaces::WorkspaceRepository::decide_request<'life0, 'life1, 
 pub fn agentkit_workspaces::WorkspaceRepository::fence<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, &'life2 str, agentkit_workspaces::Generation, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Workspace, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::insert_grant<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::NetworkGrant) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::NetworkGrant, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::insert_operation<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, &'life2 agentkit_workspaces::Operation, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<bool, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_workspaces::WorkspaceRepository::last_fencing<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<u64, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::lease<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<agentkit_workspaces::LeaseInfo>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::list_active_grants<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_workspaces::NetworkGrant>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::list_leases<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_workspaces::LeaseInfo>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

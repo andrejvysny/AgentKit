@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -70,6 +71,8 @@ pub(crate) struct Machine {
     pub(crate) handle: MachineHandle,
     pub(crate) channel: Channel,
     pub(crate) request_timeout: Duration,
+    /// The last epoch acknowledged by the guest.
+    pub(crate) fence_epoch: AtomicU64,
     egress: Mutex<Option<EgressProxy>>,
     book: Mutex<OpBook>,
     control_path: PathBuf,
@@ -89,6 +92,7 @@ impl Machine {
             handle,
             channel,
             request_timeout,
+            fence_epoch: AtomicU64::new(0),
             egress: Mutex::new(Some(egress)),
             book: Mutex::new(OpBook::default()),
             control_path,

@@ -40,7 +40,7 @@ fn admit_stops_after_the_last_allowed_line() {
 }
 
 fn log_in(root: &Path, op: &str, limit: OutputLimit) -> OpLog {
-    OpLog::create(root, op, limit).unwrap()
+    OpLog::create(root, op, limit, || Ok(())).unwrap()
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn a_repair_that_fails_leaves_the_log_refused() {
     let _unlock = Unlock(root.path().to_path_buf());
     symlink(outside.path(), root.path().join(".sandbox")).unwrap();
     std::fs::set_permissions(root.path(), Permissions::from_mode(0o555)).unwrap();
-    let refused = OpLog::create(root.path(), "op-1", BYTES_4);
+    let refused = OpLog::create(root.path(), "op-1", BYTES_4, || Ok(()));
     assert!(refused.is_err());
     assert!(
         std::fs::symlink_metadata(root.path().join(".sandbox"))

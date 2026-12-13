@@ -23,6 +23,9 @@ mod request;
 pub use reply::{FileData, GuestError, GuestErrorCode, OutputData, Reply};
 pub use request::{ExecRequest, ListRequest, ReadRequest, Request, WriteRequest};
 
+/// How long a guest-issued dispatch permit remains valid, from issuance.
+pub const PERMIT_TTL_MS: u64 = 5_000;
+
 /// A request with its id, host to guest.
 pub type RequestEnvelope = Envelope<Request>;
 /// A reply with its request's id, guest to host.

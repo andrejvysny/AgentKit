@@ -47,7 +47,7 @@ fn output_limit(limit: OutputLimit) -> guest::OutputLimit {
 }
 
 /// The guest request of `op`, and the bytes of a write.
-pub(crate) fn dispatch_request(op: &OperationRequest) -> (Request, Option<Vec<u8>>) {
+pub(crate) fn dispatch_request(op: &OperationRequest, permit: u64) -> (Request, Option<Vec<u8>>) {
     let id = op.id.as_str().to_owned();
     let args_sha256 = op.args_sha256.as_str().to_owned();
     match &op.kind {
@@ -60,6 +60,8 @@ pub(crate) fn dispatch_request(op: &OperationRequest) -> (Request, Option<Vec<u8
             let exec = ExecRequest {
                 op: id,
                 args_sha256,
+                fence_epoch: op.fence_epoch,
+                permit,
                 command: command.clone(),
                 cwd: cwd.as_str().to_owned(),
                 timeout_ms: *timeout_ms,
@@ -78,6 +80,8 @@ pub(crate) fn dispatch_request(op: &OperationRequest) -> (Request, Option<Vec<u8
             let write = WriteRequest {
                 op: id,
                 args_sha256,
+                fence_epoch: op.fence_epoch,
+                permit,
                 root: root(*tree),
                 path: path.as_str().to_owned(),
                 sha256: sha256.as_str().to_owned(),
@@ -132,6 +136,7 @@ pub(crate) fn code_name(code: GuestErrorCode) -> &'static str {
         GuestErrorCode::InvalidRequest => "invalid_request",
         GuestErrorCode::ProtocolMismatch => "protocol_mismatch",
         GuestErrorCode::GenerationMismatch => "generation_mismatch",
+        GuestErrorCode::StaleEpoch { .. } => "stale_epoch",
         GuestErrorCode::NoSpace => "no_space",
         GuestErrorCode::Busy => "busy",
         GuestErrorCode::Internal => "internal",
@@ -192,6 +197,9 @@ pub(crate) fn launcher(failure: LauncherFailure, requested: Option<Generation>) 
             };
         }
         LauncherFailure::Refused(error) => error,
+        LauncherFailure::Fenced { requested, current } => {
+            return SandboxError::StaleEpoch { requested, current };
+        }
     };
     let text = message(&error);
     match error.code {

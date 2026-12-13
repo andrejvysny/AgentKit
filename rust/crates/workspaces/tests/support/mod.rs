@@ -134,6 +134,10 @@ impl SandboxBackend for Recording {
         self.fake.describe()
     }
 
+    async fn fence(&self, ws: &WorkspaceId, fence_epoch: u64) -> Result<(), SandboxError> {
+        self.fake.fence(ws, fence_epoch).await
+    }
+
     async fn ensure_machine(&self, spec: &MachineSpec) -> Result<MachineHandle, SandboxError> {
         {
             let mut proofs = self.proofs();

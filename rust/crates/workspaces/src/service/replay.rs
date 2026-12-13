@@ -59,8 +59,13 @@ pub(super) fn outcome(
     finished: Finished,
     written: Option<FileRef>,
 ) -> OperationOutcome {
+    let refused = matches!(
+        finished.settlement,
+        Settlement::Settled(crate::OperationState::NotDispatched)
+    );
     OperationOutcome {
         settlement: finished.settlement,
+        log_path: if refused { None } else { row.log_path.clone() },
         output: finished.output,
         output_cut: finished.output_cut,
         log_truncated: finished.log_truncated,

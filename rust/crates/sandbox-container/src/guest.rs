@@ -2,10 +2,14 @@
 //! and checked against the book and [`crate::verify`] before it reaches
 //! the port.
 
-use agentkit_sandbox_proto::guest::{ListRequest, ReadRequest, Reply, Request};
+use std::sync::atomic::Ordering;
+
+use agentkit_sandbox_proto::guest::{
+    GuestError, GuestErrorCode, ListRequest, PERMIT_TTL_MS, ReadRequest, Reply, Request,
+};
 use agentkit_sandbox_proto::valid_operation_id;
 use agentkit_workspaces::{
-    COPY_IN_MAX_BYTES, DispatchAck, EXPORT_FILE_MAX_BYTES, FileChunk, LIST_DEPTH_MAX,
+    ByteSource, COPY_IN_MAX_BYTES, DispatchAck, EXPORT_FILE_MAX_BYTES, FileChunk, LIST_DEPTH_MAX,
     LIST_DEPTH_MIN, LIST_MAX_ENTRIES, ListEntries, Listing, OBSERVE_CHUNK_MAX_BYTES, Observation,
     OperationId, OperationKind, OperationRequest, OperationState, ReadFile, SandboxError,
 };
@@ -20,6 +24,12 @@ use crate::verify::{self, Broken, ReadAsked};
 pub(crate) const OBSERVE_MAX_BYTES: u64 = OBSERVE_CHUNK_MAX_BYTES;
 /// Most bytes one read asks for: the guest's own read bound.
 const READ_MAX_BYTES: u64 = EXPORT_FILE_MAX_BYTES;
+
+/// A permit's full lifetime must fit before the host's lease deadline.
+pub(crate) fn lease_allows_dispatch(expires_at: i64, now: i64) -> bool {
+    let remaining = expires_at.saturating_sub(now);
+    u64::try_from(remaining).unwrap_or_default() > PERMIT_TTL_MS
+}
 
 fn unknown(after_seq: u64) -> Observation {
     Observation {
@@ -45,6 +55,76 @@ impl Machine {
             .map_err(|error| self.channel_error(error, what))
     }
 
+    /// Advance the guest's epoch before admitting work or acknowledging a fence.
+    /// Calls are serialized by the workspace lifecycle lock.
+    pub(crate) async fn fence(&self, requested: u64) -> Result<(), SandboxError> {
+        if let Some(why) = self.unreachable() {
+            return Err(self.unavailable(&why));
+        }
+        let current = self.fence_epoch.load(Ordering::Acquire);
+        if requested == 0 || requested < current {
+            return Err(SandboxError::StaleEpoch { requested, current });
+        }
+        if requested == current {
+            return Ok(());
+        }
+        let response = self
+            .call(
+                &Request::Fence {
+                    fence_epoch: requested,
+                },
+                None,
+                Expect::Fence,
+                "fence",
+            )
+            .await?;
+        match response.reply {
+            Reply::Fenced { fence_epoch } if fence_epoch == requested => {
+                self.fence_epoch.store(fence_epoch, Ordering::Release);
+                Ok(())
+            }
+            Reply::Error(error) => Err(self.epoch_error("fence", requested, &error)),
+            _ => Err(self.violation("an invalid fence acknowledgement")),
+        }
+    }
+
+    async fn dispatch_permit(&self, requested: u64) -> Result<u64, SandboxError> {
+        let response = self
+            .call(
+                &Request::Permit {
+                    fence_epoch: requested,
+                },
+                None,
+                Expect::Permit,
+                "permit",
+            )
+            .await?;
+        match response.reply {
+            Reply::Permit { permit } if permit > 0 => Ok(permit),
+            Reply::Error(error) => Err(self.epoch_error("permit", requested, &error)),
+            _ => Err(self.violation("an invalid dispatch permit")),
+        }
+    }
+
+    fn epoch_error(&self, what: &str, requested: u64, error: &GuestError) -> SandboxError {
+        match error.code {
+            GuestErrorCode::StaleEpoch { current } if current >= requested => {
+                SandboxError::StaleEpoch { requested, current }
+            }
+            GuestErrorCode::StaleEpoch { .. } => self.violation("the guest's epoch regressed"),
+            _ => mapping::guest_failure(what, error),
+        }
+    }
+
+    fn check_dispatch_lease(&self, op: &OperationRequest) -> Result<(), SandboxError> {
+        let requested = op.fence_epoch;
+        let current = self.fence_epoch.load(Ordering::Acquire);
+        if current > requested || !lease_allows_dispatch(op.lease_expires_at, self.now_ms()) {
+            return Err(SandboxError::StaleEpoch { requested, current });
+        }
+        Ok(())
+    }
+
     /// `exec` or `write`. The operation is marked current for egress
     /// before it is sent, so a refusal it causes at once names it.
     pub(crate) async fn dispatch(
@@ -57,16 +137,23 @@ impl Machine {
                 reason: format!("operation id {id} cannot be sent to the guest"),
             });
         }
-        let (request, data) = mapping::dispatch_request(op);
-        if data
-            .as_ref()
-            .is_some_and(|bytes| bytes.len() as u64 > COPY_IN_MAX_BYTES)
+        if let OperationKind::WriteFile {
+            bytes: ByteSource::Inline(bytes),
+            ..
+        } = &op.kind
+            && bytes.len() as u64 > COPY_IN_MAX_BYTES
         {
             return Err(SandboxError::FileTooLarge {
-                size: data.map_or(0, |bytes| bytes.len() as u64),
+                size: bytes.len() as u64,
                 limit: COPY_IN_MAX_BYTES,
             });
         }
+        self.check_dispatch_lease(op)?;
+        let permit = self.dispatch_permit(op.fence_epoch).await?;
+        let (request, data) = mapping::dispatch_request(op, permit);
+        // The guest timestamps its permit before answering, so its full TTL fits
+        // within the lease when the lease still has this much time remaining.
+        self.check_dispatch_lease(op)?;
         let previous = self.mark_current(id);
         let dispatched_ms = self.now_ms();
         // On a lost answer the operation may run: the mark stays.
@@ -92,7 +179,7 @@ impl Machine {
             }
             Reply::Error(error) => {
                 self.restore_current(id, previous);
-                Err(mapping::guest_failure("the dispatch", &error))
+                Err(self.epoch_error("the dispatch", op.fence_epoch, &error))
             }
             _ => Err(self.violation("a reply of the wrong kind")),
         }

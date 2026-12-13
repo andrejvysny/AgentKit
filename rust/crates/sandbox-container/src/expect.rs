@@ -11,6 +11,10 @@ use agentkit_sandbox_proto::guest::Reply;
 pub(crate) enum Expect {
     /// `hello`: `hello` or `error`.
     Hello,
+    /// `fence`: `fenced` or `error`.
+    Fence,
+    /// `permit`: `permit` or `error`.
+    Permit,
     /// `exec` or `write`: `accepted`, `conflict` or `error`.
     Dispatch,
     /// `output`: `output_data` with at most `max` bytes, `unknown` or
@@ -53,6 +57,8 @@ impl Expect {
         }
         match (self, reply) {
             (Expect::Hello, Reply::Hello { .. })
+            | (Expect::Fence, Reply::Fenced { .. })
+            | (Expect::Permit, Reply::Permit { .. })
             | (Expect::Dispatch, Reply::Accepted { .. } | Reply::Conflict)
             | (Expect::Output { .. } | Expect::Cancel, Reply::Unknown)
             | (Expect::Cancel, Reply::State { .. })
@@ -97,6 +103,18 @@ mod tests {
             message: String::new(),
         });
         assert_eq!(Expect::List.verdict(&error), Verdict::Complete);
+        assert_eq!(
+            Expect::Fence.verdict(&Reply::Fenced { fence_epoch: 2 }),
+            Verdict::Complete
+        );
+        assert_eq!(
+            Expect::Permit.verdict(&Reply::Permit { permit: 1 }),
+            Verdict::Complete
+        );
+        assert!(matches!(
+            Expect::Dispatch.verdict(&Reply::Permit { permit: 1 }),
+            Verdict::Violation(_)
+        ));
         assert_eq!(
             Expect::Dispatch.verdict(&Reply::Conflict),
             Verdict::Complete

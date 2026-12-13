@@ -1,5 +1,5 @@
-//! One lock per workspace id, so `ensure`, `stop`, `reset_home` and
-//! `destroy` of one workspace never interleave while other workspaces
+//! One lock per workspace id, so requests that change launcher state and
+//! `inspect` never interleave for one workspace while other workspaces
 //! proceed. An entry lives only while someone holds or waits for it.
 
 use std::collections::HashMap;

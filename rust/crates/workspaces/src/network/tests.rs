@@ -58,10 +58,10 @@ fn host_port_validates_on_deserialize() {
 }
 
 #[test]
-fn default_grants_cover_the_registries() {
+fn development_grants_cover_only_the_registries() {
     let runtime = Counter(0.into());
     let workspace = WorkspaceId::new("w1");
-    let grants = default_grants(&workspace, &runtime, 5);
+    let grants = grants_for(NetworkProfile::Development, &workspace, &runtime, 5);
     let targets: Vec<String> = grants.iter().map(|g| g.target.to_string()).collect();
     assert_eq!(
         targets,
@@ -82,7 +82,13 @@ fn default_grants_cover_the_registries() {
 #[test]
 fn grant_flattens_its_target_on_the_wire() {
     let runtime = Counter(0.into());
-    let grant = default_grants(&WorkspaceId::new("w1"), &runtime, 5).remove(0);
+    let grant = grants_for(
+        NetworkProfile::Development,
+        &WorkspaceId::new("w1"),
+        &runtime,
+        5,
+    )
+    .remove(0);
     let value = serde_json::to_value(&grant).unwrap();
     assert_eq!(value["host"], "pypi.org");
     assert_eq!(value["port"], 443);
@@ -94,11 +100,31 @@ fn grant_flattens_its_target_on_the_wire() {
 #[test]
 fn policy_is_the_active_grants_only() {
     let runtime = Counter(0.into());
-    let mut grants = default_grants(&WorkspaceId::new("w1"), &runtime, 5);
+    let mut grants = grants_for(
+        NetworkProfile::Development,
+        &WorkspaceId::new("w1"),
+        &runtime,
+        5,
+    );
     grants[0].revoked_at = Some(6);
     let policy = NetworkPolicy::from_grants(&grants);
     assert_eq!(policy.grants.len(), 2);
     assert!(!policy.allows(&HostPort::new("pypi.org", 443).unwrap()));
     assert!(policy.allows(&HostPort::new("registry.npmjs.org", 443).unwrap()));
     assert!(NetworkPolicy::default().grants.is_empty());
+}
+
+#[test]
+fn no_registry_access_without_development_opt_in() {
+    let runtime = Counter(0.into());
+    assert!(default_grants(&WorkspaceId::new("w"), &runtime, 5).is_empty());
+    assert_eq!(NetworkProfile::default(), NetworkProfile::Standard);
+    for profile in [NetworkProfile::Sensitive, NetworkProfile::Standard] {
+        assert!(profile.targets().is_empty());
+    }
+    assert!(
+        crate::ServiceConfig::new("digest")
+            .default_grants
+            .is_empty()
+    );
 }

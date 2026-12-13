@@ -237,6 +237,7 @@ async fn probe_guest(backend: ContainerBackend, ws: WorkspaceId, digest: String)
     let spec = MachineSpec {
         workspace_id: ws,
         generation: Generation(1),
+        fence_epoch: 1,
         image_digest: digest,
         limits: ResourceLimits::DEFAULT,
         network: NetworkPolicy::default(),
@@ -273,6 +274,8 @@ async fn run_probe(
         id: OperationId::new(format!("op-{name}")),
         workspace_id: m.workspace_id.clone(),
         generation: m.generation,
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(command.as_bytes()),
         kind: OperationKind::Exec {
             command: command.to_owned(),

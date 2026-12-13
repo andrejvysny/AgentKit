@@ -17,6 +17,17 @@ pub enum Request {
         /// The generation the host believes the machine serves.
         generation: u64,
     },
+    /// Install the minimum epoch for new effects. Answers `fenced` or
+    /// `stale_epoch`. The epoch is nonzero and cannot decrease.
+    Fence {
+        /// The epoch acquired from the workspace lease.
+        fence_epoch: u64,
+    },
+    /// Request one short-lived permit for a dispatch at the installed epoch.
+    Permit {
+        /// The exact installed epoch.
+        fence_epoch: u64,
+    },
     /// Start a command. Answers `accepted` or `conflict`.
     Exec(ExecRequest),
     /// Replace a file. `size` bytes follow as a data stream with this
@@ -56,6 +67,10 @@ pub enum Request {
 /// Run shell text through the image's non-login shell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecRequest {
+    /// The installed epoch under which the permit was issued.
+    pub fence_epoch: u64,
+    /// A single-use permit issued by the guest.
+    pub permit: u64,
     /// Operation id (the ledger's `execution_id`).
     pub op: String,
     /// The ledger's argument hash, 64 lowercase hex characters; the same
@@ -77,6 +92,10 @@ pub struct ExecRequest {
 /// Atomically replace one file, creating parent directories.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriteRequest {
+    /// The installed epoch under which the permit was issued.
+    pub fence_epoch: u64,
+    /// A single-use permit issued by the guest.
+    pub permit: u64,
     /// Operation id.
     pub op: String,
     /// The ledger's argument hash.

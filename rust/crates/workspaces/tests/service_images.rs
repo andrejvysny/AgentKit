@@ -209,6 +209,7 @@ async fn orphans_are_reported_and_left_alone() {
     let gone = world.workspace(&home("a1")).await;
     svc.delete(&gone.id).await.unwrap();
     let spec = MachineSpec {
+        fence_epoch: 9,
         workspace_id: gone.id.clone(),
         generation: Generation(9),
         image_digest: IMAGE.into(),

@@ -50,7 +50,6 @@ fn expected(mode: SandboxMode, tool: &str) -> &'static str {
     match mode {
         _ if !changes => "allow",
         SandboxMode::ReadOnly | SandboxMode::Plan => "refuse",
-        SandboxMode::FullAccess => "allow",
         _ if tool == "sandbox_export_file" => "ask",
         _ => "allow",
     }

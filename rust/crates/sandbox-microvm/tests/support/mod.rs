@@ -44,7 +44,16 @@ exec sleep 600
 pub const DIES: &str = r#"IFS= read -r line || exit 2
 echo '{"event":"started"}'
 echo '{"event":"connected"}'
-exit 1
+# Wait for the test to observe the successful connection. Otherwise
+# Connected and Ended can coalesce in the launcher's watch channel.
+case "$line" in
+  */ws-a/*)
+    flag="$(dirname "$0")/crash"
+    while [ -f "$0" ] && [ ! -f "$flag" ]; do sleep 0.02; done
+    exit 1 ;;
+esac
+cat > /dev/null
+echo '{"event":"stopped","reason":"stdin closed"}'
 "#;
 /// Fails before it connects.
 pub const EARLY_EXIT: &str = r#"IFS= read -r line || exit 2
@@ -144,8 +153,16 @@ pub fn ensure(ws: &str, generation: u64, image_digest: &str) -> Request {
     Request::Ensure {
         workspace_id: ws.to_owned(),
         generation,
+        fence_epoch: 1,
         image_digest: image_digest.to_owned(),
         tier: tier(),
+    }
+}
+
+pub fn fence(ws: &str, fence_epoch: u64) -> Request {
+    Request::Fence {
+        workspace_id: ws.to_owned(),
+        fence_epoch,
     }
 }
 
@@ -153,6 +170,7 @@ pub fn stop(ws: &str, generation: u64, grace_ms: u64) -> Request {
     Request::Stop {
         workspace_id: ws.to_owned(),
         generation,
+        if_epoch: None,
         grace_ms,
     }
 }

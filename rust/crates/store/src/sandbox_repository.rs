@@ -227,6 +227,11 @@ impl WorkspaceRepository for SqliteWorkspaceRepository {
         self.run(move |db| leases::release(db, &lease)).await
     }
 
+    async fn last_fencing(&self, workspace_id: &WorkspaceId) -> Outcome<u64> {
+        let id = workspace_id.clone();
+        self.run(move |db| leases::last_fencing(db, &id)).await
+    }
+
     async fn lease(&self, workspace_id: &WorkspaceId, now: i64) -> Outcome<Option<LeaseInfo>> {
         let id = workspace_id.clone();
         self.run(move |db| leases::current(db, &id, now)).await

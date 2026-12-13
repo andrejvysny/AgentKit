@@ -15,7 +15,7 @@ fn sleeper() -> Command {
 #[tokio::test]
 async fn an_ended_operation_takes_its_group_and_releases_the_leader() {
     let reaper = Reaper::new(ProcessMode::Embedded);
-    let pid = reaper.spawn(&mut sleeper()).unwrap();
+    let pid = reaper.spawn(|| sleeper().spawn()).unwrap();
     let group = ProcessGroup::from_leader_pid(pid).unwrap();
     assert!(reaper.poll_exit(pid).is_none(), "still running");
     reaper.end_operation(pid).await;
@@ -30,7 +30,7 @@ async fn an_exit_is_seen_without_reaping_until_release() {
     let reaper = Reaper::new(ProcessMode::Embedded);
     let mut cmd = Command::new("/bin/sh");
     cmd.args(["-c", "exit 5"]);
-    let pid = reaper.spawn(&mut cmd).unwrap();
+    let pid = reaper.spawn(|| cmd.spawn()).unwrap();
     assert_eq!(reaper.wait_exit(pid).await, ChildExit::Exited { code: 5 });
     let probe = i32::try_from(pid).unwrap();
     assert_eq!(
@@ -45,14 +45,14 @@ async fn an_exit_is_seen_without_reaping_until_release() {
 #[tokio::test]
 async fn nothing_starts_after_shutdown_began() {
     let reaper = Reaper::new(ProcessMode::Embedded);
-    let pid = reaper.spawn(&mut sleeper()).unwrap();
+    let pid = reaper.spawn(|| sleeper().spawn()).unwrap();
     reaper.end_all().await;
     assert!(matches!(
         reaper.wait_exit(pid).await,
         ChildExit::Killed { .. }
     ));
     reaper.end_operation(pid).await;
-    let refused = reaper.spawn(&mut sleeper());
+    let refused = reaper.spawn(|| sleeper().spawn());
     assert!(refused.is_err(), "a spawn after end_all is refused");
 }
 
@@ -61,7 +61,7 @@ async fn a_cancelled_leader_gets_sigterm_first() {
     let reaper = Reaper::new(ProcessMode::Embedded);
     let mut cmd = Command::new("/bin/sleep");
     cmd.arg("3600").process_group(0);
-    let pid = reaper.spawn(&mut cmd).unwrap();
+    let pid = reaper.spawn(|| cmd.spawn()).unwrap();
     reaper.terminate(pid).await;
     assert_eq!(
         reaper.wait_exit(pid).await,
@@ -84,3 +84,4 @@ fn only_a_platform_without_proc_spares_the_descendant_sweep() {
         assert!(scan_failure_is_fatal(&error(kind)), "{kind:?}");
     }
 }
+use std::process::Command;

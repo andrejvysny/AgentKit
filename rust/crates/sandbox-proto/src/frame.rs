@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
 /// Protocol version both ends send in `hello`.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 3;
 /// Kind byte of a control frame (JSON envelope).
 pub const KIND_CONTROL: u8 = 1;
 /// Kind byte of a data frame (raw bytes of one request's stream).

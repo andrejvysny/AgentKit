@@ -154,3 +154,27 @@ fn a_refused_connection_names_host_and_port_and_the_recorded_request() {
         json!([{"host": "example.com", "port": 443}])
     );
 }
+
+#[test]
+fn a_proven_epoch_refusal_is_a_not_started_receipt_for_commands_and_writes() {
+    let outcome = outcome(Settlement::Settled(OperationState::NotDispatched));
+    let limits = ToolLimits::default();
+    let written = Written {
+        path: "note.txt".into(),
+        bytes: 1,
+        sha256: Sha256::of(b"x"),
+    };
+    for result in [
+        command(&outcome, &limits),
+        write(&outcome, &written, &limits),
+    ] {
+        assert!(!result.ok);
+        let data = result.data.unwrap();
+        assert_eq!(data["state"], "not_dispatched");
+        assert_eq!(data["errorCode"], "command_not_started");
+        assert_eq!(data["started"], false);
+        assert_eq!(data["phase"], "before_spawn");
+        assert_eq!(data["code"], "sandbox_stale_epoch");
+        assert_eq!(data["operationId"], "exec-1");
+    }
+}

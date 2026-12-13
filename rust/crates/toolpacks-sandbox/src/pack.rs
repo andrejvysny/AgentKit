@@ -71,7 +71,7 @@ pub(crate) struct Shared {
 
 /// The sandbox tool pack. Build once per host; register it as a contributor
 /// and its [`SandboxToolPack::permission_guard`] among the guards (without
-/// the guard nothing asks, so an export outside Full access is refused).
+/// the guard nothing asks, so any export is refused).
 pub struct SandboxToolPack {
     shared: Arc<Shared>,
 }

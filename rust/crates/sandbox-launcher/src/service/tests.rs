@@ -59,14 +59,27 @@ impl Harness {
     }
 
     async fn ensure(&self, ws: &str, generation: u64) -> Reply {
+        self.ensure_at_epoch(ws, generation, 1).await
+    }
+
+    async fn ensure_at_epoch(&self, ws: &str, generation: u64, fence_epoch: u64) -> Reply {
         self.launcher()
             .handle(Request::Ensure {
                 workspace_id: ws.into(),
                 generation,
+                fence_epoch,
                 image_digest: DIGEST.into(),
                 tier: tier(),
             })
             .await
+    }
+
+    async fn fence(&self, ws: &str, fence_epoch: u64) -> Reply {
+        self.simple(Request::Fence {
+            workspace_id: ws.into(),
+            fence_epoch,
+        })
+        .await
     }
 
     async fn stop(&self, ws: &str, generation: u64) -> Reply {
@@ -79,6 +92,7 @@ impl Harness {
                 workspace_id: ws.into(),
                 generation,
                 grace_ms,
+                if_epoch: None,
             })
             .await
     }

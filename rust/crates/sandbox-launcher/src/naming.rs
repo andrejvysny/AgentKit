@@ -53,6 +53,16 @@ pub(crate) fn check_generation(generation: u64) -> Result<u64, ServiceError> {
     Ok(generation)
 }
 
+/// Check a requested ownership epoch, which starts at 1.
+pub(crate) fn check_fence_epoch(fence_epoch: u64) -> Result<u64, ServiceError> {
+    if fence_epoch == 0 {
+        return Err(ServiceError::Invalid(
+            "fence epoch must be at least 1".into(),
+        ));
+    }
+    Ok(fence_epoch)
+}
+
 /// A generation label as the launcher writes it: canonical decimal, at
 /// least 1. Anything else is `None` (a container the launcher cannot place).
 pub(crate) fn parse_generation_label(text: &str) -> Option<u64> {

@@ -181,6 +181,8 @@ fn exec_with_timeout(id: &str, timeout_ms: u64) -> OperationRequest {
         id: OperationId::new(id),
         workspace_id: WorkspaceId::new("ws-1"),
         generation: Generation(1),
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(b"true"),
         kind: OperationKind::Exec {
             command: "true".to_owned(),

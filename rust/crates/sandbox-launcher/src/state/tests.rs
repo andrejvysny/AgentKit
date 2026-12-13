@@ -7,16 +7,28 @@ fn ws(id: &str) -> WorkspaceId {
 #[tokio::test]
 async fn records_survive_a_reopen_and_only_grow() {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(FILE_NAME),
+        br#"{"version":1,"workspaces":{"a":{"stopped_through":1}}}"#,
+    )
+    .unwrap();
     let store = StateStore::open(dir.path()).unwrap();
-    assert_eq!(store.get(&ws("a")).await, Fence::default());
+    let legacy = store.get(&ws("a")).await;
+    assert_eq!((legacy.stopped_through, legacy.fence_epoch), (1, 0));
+    assert_eq!(store.get(&ws("b")).await, Fence::default());
     store.record_stopped(&ws("a"), 3).await.unwrap();
     store.record_stopped(&ws("a"), 2).await.unwrap();
     store.record_created(&ws("a"), 4).await.unwrap();
+    store.record_fence_epoch(&ws("a"), 5).await.unwrap();
+    store.record_fence_epoch(&ws("a"), 3).await.unwrap();
     store.record_created(&ws("b"), 1).await.unwrap();
     drop(store);
     let reopened = StateStore::open(dir.path()).unwrap();
     let a = reopened.get(&ws("a")).await;
-    assert_eq!((a.stopped_through, a.created_through), (3, 4));
+    assert_eq!(
+        (a.stopped_through, a.created_through, a.fence_epoch),
+        (3, 4, 5)
+    );
     assert_eq!(reopened.get(&ws("b")).await.created_through, 1);
     assert_eq!(reopened.len().await, 2);
     assert!(!dir.path().join(TEMP_NAME).exists());

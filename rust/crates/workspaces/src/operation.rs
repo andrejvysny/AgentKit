@@ -5,14 +5,18 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::RepositoryError;
 use crate::ids::{AgentId, Generation, OperationId, Sha256, WorkspaceId};
 use crate::limits::OutputLimit;
 use crate::path::{PathRoot, RelPath};
 
-/// The guest's state of one operation, as a backend reports it.
+/// The state of one operation, including a definitive pre-dispatch refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum OperationState {
+    /// The original dispatch was definitively refused before any effect.
+    /// This host receipt cannot be inferred from a missing guest record.
+    NotDispatched,
     /// The guest recorded the operation; it has not started.
     Accepted,
     /// The process tree is alive.
@@ -45,7 +49,8 @@ impl OperationState {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
-            OperationState::Succeeded { .. }
+            OperationState::NotDispatched
+                | OperationState::Succeeded { .. }
                 | OperationState::Failed { .. }
                 | OperationState::TimedOut
                 | OperationState::Cancelled
@@ -91,10 +96,10 @@ impl OperationPhase {
             .then_some(OperationPhase::Terminal(state))
     }
 
-    /// False only for a `Terminal` or `Interrupted` holding a non-terminal
-    /// state.
+    /// Only terminal receipts settle a row. A refusal cannot be interrupted.
     pub fn is_valid(&self) -> bool {
         match self {
+            OperationPhase::Interrupted(OperationState::NotDispatched) => false,
             OperationPhase::Terminal(state) | OperationPhase::Interrupted(state) => {
                 state.is_terminal()
             }
@@ -125,7 +130,11 @@ impl OperationPhase {
         }
         match self {
             OperationPhase::Dispatching => !matches!(next, OperationPhase::Dispatching),
-            OperationPhase::Running => !matches!(next, OperationPhase::Dispatching),
+            OperationPhase::Running => !matches!(
+                next,
+                OperationPhase::Dispatching
+                    | OperationPhase::Terminal(OperationState::NotDispatched)
+            ),
             OperationPhase::Uncertain => next.is_settled(),
             OperationPhase::Terminal(_) | OperationPhase::Interrupted(_) => false,
         }
@@ -186,6 +195,30 @@ pub struct Operation {
 }
 
 impl Operation {
+    /// Apply a projection update after the repository validates the lease.
+    /// A definitive refusal clears the provisional command log location.
+    pub fn apply_update(&mut self, update: &OperationUpdate) -> Result<(), RepositoryError> {
+        if !self.phase.can_transition_to(&update.phase) {
+            return Err(RepositoryError::OperationTransition {
+                operation_id: self.id.clone(),
+                from: self.phase,
+                to: update.phase,
+            });
+        }
+        self.phase = update.phase;
+        self.ended_at = update.ended_at.or(self.ended_at);
+        if self.phase == OperationPhase::Terminal(OperationState::NotDispatched) {
+            self.log_path = None;
+            self.truncated = false;
+        } else {
+            if let Some(path) = &update.log_path {
+                self.log_path = Some(path.clone());
+            }
+            self.truncated |= update.truncated;
+        }
+        Ok(())
+    }
+
     /// True when `other` describes the same operation: every identity field
     /// matches (times, phase and output fields may differ).
     pub fn same_identity(&self, other: &Operation) -> bool {
@@ -208,9 +241,9 @@ pub struct OperationUpdate {
     /// Set when the phase settles or becomes uncertain; `None` keeps the
     /// stored value.
     pub ended_at: Option<i64>,
-    /// Log location, once known; `None` keeps the stored value.
+    /// Log location, once known. A refusal clears the provisional path.
     pub log_path: Option<RelPath>,
-    /// Output passed a limit; `false` keeps the stored value.
+    /// Output passed a limit. A refusal clears this flag.
     pub truncated: bool,
 }
 
@@ -315,6 +348,11 @@ pub struct OperationRequest {
     pub workspace_id: WorkspaceId,
     /// Generation the caller believes current; a stale one is refused.
     pub generation: Generation,
+    /// Writer epoch from the last successful lease renewal.
+    pub fence_epoch: u64,
+    /// Exclusive host deadline in epoch milliseconds. Never compare this
+    /// with a guest wall clock.
+    pub lease_expires_at: i64,
     /// The ledger's argument hash; the same id with another hash is a
     /// conflict.
     pub args_sha256: Sha256,

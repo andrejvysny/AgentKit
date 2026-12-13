@@ -24,12 +24,17 @@ pub const INVENTORY_MAX: usize = 10_000;
 pub enum Request {
     /// Start the workspace's container for `generation`, or confirm it
     /// runs. Refused for a generation at or below one proven stopped, and
-    /// while a container of another generation runs. Answers `ensured`.
+    /// while a container of another generation runs. Answers `ensured`
+    /// or, for an epoch below the workspace's floor, `fenced`.
+    #[serde(rename = "v3_ensure")]
     Ensure {
         /// Workspace id.
         workspace_id: String,
         /// Generation the container serves.
         generation: u64,
+        /// Backend ownership epoch, at least 1. Raises the workspace's
+        /// durable floor before accessing its machine.
+        fence_epoch: u64,
         /// Expected image digest; refused unless it is one of the images
         /// the launcher was configured with (the current one or a retained
         /// older one).
@@ -37,7 +42,18 @@ pub enum Request {
         /// Resources.
         tier: Tier,
     },
-    /// Stop and remove the container of `generation`. Answers `stopped`.
+    /// Raise the workspace's durable ownership epoch. Answers `fenced`
+    /// with the current epoch even when the requested epoch is older.
+    #[serde(rename = "v3_fence")]
+    Fence {
+        /// Workspace id.
+        workspace_id: String,
+        /// Backend ownership epoch, at least 1.
+        fence_epoch: u64,
+    },
+    /// Stop and remove the container of `generation`. Answers `stopped`
+    /// or, if the ownership epoch condition fails, `fenced`.
+    #[serde(rename = "v3_stop")]
     Stop {
         /// Workspace id.
         workspace_id: String,
@@ -45,31 +61,40 @@ pub enum Request {
         generation: u64,
         /// Grace period before the runtime kills it, in milliseconds.
         grace_ms: u64,
+        /// When set, the durable ownership epoch must equal this value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        if_epoch: Option<u64>,
     },
-    /// What runs for the workspace. Answers `inspected`.
+    /// What runs or might still run for the workspace. Answers `inspected`
+    /// if the launcher can identify every potentially live generation.
+    #[serde(rename = "v3_inspect")]
     Inspect {
         /// Workspace id.
         workspace_id: String,
     },
     /// Bytes used by the workspace's volumes. Answers `usage`.
+    #[serde(rename = "v3_usage")]
     Usage {
         /// Workspace id.
         workspace_id: String,
     },
     /// Recreate the home volume. Refused while a container exists.
     /// Answers `done`.
+    #[serde(rename = "v3_reset_home")]
     ResetHome {
         /// Workspace id.
         workspace_id: String,
     },
     /// Remove both volumes. Refused while a container exists. Answers
     /// `done`.
+    #[serde(rename = "v3_destroy")]
     Destroy {
         /// Workspace id.
         workspace_id: String,
     },
     /// Every workspace the launcher holds a container or volume for, as
     /// the runtime lists them. Changes nothing. Answers `inventory`.
+    #[serde(rename = "v3_inventory")]
     Inventory,
 }
 
@@ -108,6 +133,12 @@ pub enum Reply {
         /// `hello`.
         channel_token: String,
     },
+    /// Answer to `fence`, to `ensure` below the current epoch, or to a
+    /// conditional `stop` whose epoch did not match.
+    Fenced {
+        /// The workspace's durable ownership epoch, zero if none was recorded.
+        current: u64,
+    },
     /// Answer to `stop`.
     Stopped {
         /// True only when the runtime lists no container for that
@@ -118,7 +149,7 @@ pub enum Reply {
     },
     /// Answer to `inspect`.
     Inspected {
-        /// Generation of the running container, if any.
+        /// Highest generation that is running or could still resume, if any.
         running: Option<u64>,
         /// Highest generation proven stopped, if any.
         stopped_through: Option<u64>,

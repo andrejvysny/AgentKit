@@ -1,10 +1,9 @@
 //! The launcher's durable records, in one JSON file in `<data_root>/state`,
 //! replaced atomically (temp file, `fsync`, rename, directory `fsync`):
 //!
-//! - per workspace, the generation fences `stopped_through` and
-//!   `created_through`, which only ever grow and survive `destroy`, so a
-//!   destroyed and recreated workspace id still refuses its old
-//!   generations;
+//! - per workspace, the generation and ownership fences, which only ever
+//!   grow and survive `destroy`, so a destroyed and recreated workspace id
+//!   still refuses its old generations and epochs;
 //! - per workspace, the record of its live helper (generation, pid and
 //!   process start time), written after the spawn and removed once the
 //!   helper is proven gone, so a restart can find and kill it.
@@ -60,6 +59,9 @@ pub(crate) struct Record {
     /// for this one.
     #[serde(default)]
     pub created_through: u64,
+    /// Highest backend ownership epoch seen for the workspace.
+    #[serde(default)]
+    pub fence_epoch: u64,
     /// The live helper, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<HelperRecord>,
@@ -88,7 +90,7 @@ pub(crate) enum StateError {
 #[derive(Debug)]
 pub(crate) struct StateStore {
     dir: PathBuf,
-    records: Mutex<BTreeMap<String, Record>>,
+    records: Arc<Mutex<BTreeMap<String, Record>>>,
     /// The directory's lock, held until the store and every write it
     /// started are gone.
     lock: Arc<std::fs::File>,
@@ -107,7 +109,7 @@ impl StateStore {
         };
         Ok(Self {
             dir: dir.to_path_buf(),
-            records: Mutex::new(records),
+            records: Arc::new(Mutex::new(records)),
             lock: Arc::new(lock),
         })
     }
@@ -135,6 +137,18 @@ impl StateStore {
     ) -> Result<(), StateError> {
         self.update(ws.as_str(), |record| {
             record.created_through = record.created_through.max(generation);
+        })
+        .await
+    }
+
+    /// Raise the ownership epoch of `ws` to at least `fence_epoch`, durably.
+    pub(crate) async fn record_fence_epoch(
+        &self,
+        ws: &WorkspaceId,
+        fence_epoch: u64,
+    ) -> Result<(), StateError> {
+        self.update(ws.as_str(), |record| {
+            record.fence_epoch = record.fence_epoch.max(fence_epoch);
         })
         .await
     }
@@ -169,14 +183,15 @@ impl StateStore {
     }
 
     async fn update(&self, ws: &str, change: impl FnOnce(&mut Record)) -> Result<(), StateError> {
-        let mut records = self.records.lock().await;
-        let mut next = records.clone();
-        let entry = next.entry(ws.to_owned()).or_default();
-        let before = *entry;
-        change(entry);
-        if *entry == before {
+        let mut records = Arc::clone(&self.records).lock_owned().await;
+        let before = records.get(ws).copied().unwrap_or_default();
+        let mut entry = before;
+        change(&mut entry);
+        if entry == before {
             return Ok(());
         }
+        let mut next = records.clone();
+        next.insert(ws.to_owned(), entry);
         let file = StateFile {
             version: VERSION,
             workspaces: next,
@@ -184,15 +199,15 @@ impl StateStore {
         let bytes = serde_json::to_vec_pretty(&file)
             .map_err(|error| StateError::Invalid(error.to_string()))?;
         let (dir, lock) = (self.dir.clone(), Arc::clone(&self.lock));
+        // Keep both locks through publication if the calling task is cancelled.
         tokio::task::spawn_blocking(move || {
-            let written = write_atomic(&dir, &bytes);
+            write_atomic(&dir, &bytes)?;
+            *records = file.workspaces;
             drop(lock);
-            written
+            Ok(())
         })
         .await
-        .map_err(|error| StateError::Io(io::Error::other(error.to_string())))??;
-        *records = file.workspaces;
-        Ok(())
+        .map_err(|error| StateError::Io(io::Error::other(error.to_string())))?
     }
 }
 
@@ -255,6 +270,9 @@ fn write_atomic(dir: &Path, bytes: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::future::{Future, poll_fn};
+    use std::task::Poll;
+
     use super::*;
 
     fn ws(id: &str) -> WorkspaceId {
@@ -264,7 +282,14 @@ mod tests {
     #[tokio::test]
     async fn records_persist_grow_and_lock_the_directory() {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(FILE_NAME),
+            br#"{"version":1,"workspaces":{"a":{"stopped_through":1}}}"#,
+        )
+        .unwrap();
         let store = StateStore::open(dir.path()).unwrap();
+        let legacy = store.get(&ws("a")).await;
+        assert_eq!((legacy.stopped_through, legacy.fence_epoch), (1, 0));
         assert!(matches!(
             StateStore::open(dir.path()),
             Err(StateError::Locked)
@@ -277,16 +302,55 @@ mod tests {
         store.record_created(&ws("a"), 2).await.unwrap();
         store.record_helper(&ws("a"), helper).await.unwrap();
         store.record_created(&ws("a"), 1).await.unwrap();
+        store.record_fence_epoch(&ws("a"), 5).await.unwrap();
+        store.record_fence_epoch(&ws("a"), 3).await.unwrap();
         assert_eq!(store.helpers().await, vec![("a".to_owned(), helper)]);
         drop(store);
         let reopened = StateStore::open(dir.path()).unwrap();
         let record = reopened.get(&ws("a")).await;
-        assert_eq!((record.created_through, record.helper), (2, Some(helper)));
+        assert_eq!(
+            (record.created_through, record.helper, record.fence_epoch),
+            (2, Some(helper), 5)
+        );
         reopened.record_stopped("a", 1).await.unwrap();
         assert!(reopened.get(&ws("a")).await.helper.is_some(), "g2 > g1");
         reopened.record_stopped("a", 2).await.unwrap();
         let record = reopened.get(&ws("a")).await;
-        assert_eq!((record.stopped_through, record.helper), (2, None));
+        assert_eq!(
+            (record.stopped_through, record.helper, record.fence_epoch),
+            (2, None, 5)
+        );
+    }
+
+    #[test]
+    fn a_cancelled_write_is_published_before_the_next_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let store = StateStore::open(dir.path()).unwrap();
+            let workspace = ws("a");
+            let (release, blocked) = std::sync::mpsc::channel();
+            // Occupy the blocking thread until the queued write loses its caller.
+            let blocker = tokio::task::spawn_blocking(move || blocked.recv());
+            let mut first = Box::pin(store.record_fence_epoch(&workspace, 5));
+            poll_fn(|cx| {
+                assert!(first.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            drop(first);
+            release.send(()).unwrap();
+            blocker.await.unwrap().unwrap();
+
+            store.record_created(&workspace, 2).await.unwrap();
+            drop(store);
+            let reopened = StateStore::open(dir.path()).unwrap();
+            let record = reopened.get(&workspace).await;
+            assert_eq!((record.created_through, record.fence_epoch), (2, 5));
+        });
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
-//! The six launcher requests over helper processes. Every request checks
+//! The launcher requests over helper processes. Every request checks
 //! its workspace id and generation before it builds a name or path;
-//! `ensure`, `stop`, `reset_home` and `destroy` hold the workspace's lock
-//! for their whole run. At most one machine per workspace is held: the
+//! `ensure`, `fence`, `stop`, `reset_home` and `destroy` hold the
+//! workspace's lock for their whole run. At most one machine per workspace is held: the
 //! running one, or one whose helper exited and that no stop has proven
 //! gone yet. Once a shutdown began ([`Service::close_and_held`]) every
 //! request is refused and no machine is held any more.
@@ -24,7 +24,7 @@ use crate::error::{ServiceError, bounded};
 use crate::images::Images;
 use crate::locks::WorkspaceLocks;
 use crate::machine::Machine;
-use crate::naming::WorkspaceId;
+use crate::naming::{WorkspaceId, check_fence_epoch};
 use crate::state::StateStore;
 
 /// The request handler shared by every connection.
@@ -82,20 +82,26 @@ impl Service {
             Request::Ensure {
                 workspace_id,
                 generation,
+                fence_epoch,
                 image_digest,
                 tier,
-            } => self
-                .ensure(&workspace_id, generation, &image_digest, &tier)
-                .await
-                .map(|started| Reply::Ensured {
-                    container_id: started.machine_id,
-                    channel_token: started.channel_token,
-                }),
+            } => {
+                self.ensure(&workspace_id, generation, fence_epoch, &image_digest, &tier)
+                    .await
+            }
+            Request::Fence {
+                workspace_id,
+                fence_epoch,
+            } => self.fence(&workspace_id, fence_epoch).await,
             Request::Stop {
                 workspace_id,
                 generation,
                 grace_ms,
-            } => self.stop(&workspace_id, generation, grace_ms).await,
+                if_epoch,
+            } => {
+                self.stop(&workspace_id, generation, grace_ms, if_epoch)
+                    .await
+            }
             Request::Inspect { workspace_id } => self.inspect(&workspace_id).await,
             Request::Usage { workspace_id } => self.usage(&workspace_id),
             Request::ResetHome { workspace_id } => {
@@ -111,6 +117,33 @@ impl Service {
             log(&format!("{summary}: {}", outcome_text(&reply)));
         }
         reply
+    }
+
+    async fn fence(&self, ws: &str, fence_epoch: u64) -> Result<Reply, ServiceError> {
+        let ws = WorkspaceId::parse(ws)?;
+        let fence_epoch = check_fence_epoch(fence_epoch)?;
+        let _guard = self.locks.lock(&ws).await;
+        let current = self.state.get(&ws).await.fence_epoch;
+        self.advance_fence_epoch(&ws, current, fence_epoch).await?;
+        Ok(Reply::Fenced {
+            current: current.max(fence_epoch),
+        })
+    }
+
+    /// Advance the durable ownership epoch while the workspace lock is held.
+    async fn advance_fence_epoch(
+        &self,
+        ws: &WorkspaceId,
+        current: u64,
+        fence_epoch: u64,
+    ) -> Result<(), ServiceError> {
+        if fence_epoch > current {
+            self.state
+                .record_fence_epoch(ws, fence_epoch)
+                .await
+                .map_err(|error| ServiceError::Local(error.to_string()))?;
+        }
+        Ok(())
     }
 
     /// The machine held for `ws`, running or exited.
@@ -187,6 +220,10 @@ fn describe(request: &Request) -> Option<String> {
             generation,
             ..
         } => format!("ensure {} g{generation}", bounded(workspace_id)),
+        Request::Fence {
+            workspace_id,
+            fence_epoch,
+        } => format!("fence {} epoch {fence_epoch}", bounded(workspace_id)),
         Request::Stop {
             workspace_id,
             generation,

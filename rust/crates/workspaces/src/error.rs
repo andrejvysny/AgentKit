@@ -170,6 +170,14 @@ pub enum SandboxError {
     /// The operation id is known with another argument hash.
     #[error("operation {0} was already dispatched with different arguments")]
     OperationConflict(OperationId),
+    /// A writer was fenced out, or its dispatch permit expired before use.
+    #[error("workspace writer epoch {requested} is stale or expired; current is {current}")]
+    StaleEpoch {
+        /// Epoch offered by the caller.
+        requested: u64,
+        /// Highest installed epoch, possibly the same for an expired permit.
+        current: u64,
+    },
     /// The request names a generation older than the current one (INV-8).
     #[error("generation {requested} is stale; current is {current}")]
     StaleGeneration {
@@ -222,6 +230,7 @@ impl SandboxError {
             SandboxError::FileTooLarge { .. } => "file_too_large",
             SandboxError::NotARegularFile { .. } => "not_a_regular_file",
             SandboxError::OperationConflict(_) => "sandbox_operation_conflict",
+            SandboxError::StaleEpoch { .. } => "sandbox_stale_epoch",
             SandboxError::StaleGeneration { .. } => "sandbox_stale_generation",
             SandboxError::ImageUnavailable { .. } => "sandbox_image_unavailable",
             SandboxError::NotFound { .. } => "sandbox_not_found",

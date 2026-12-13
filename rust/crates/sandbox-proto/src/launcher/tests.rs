@@ -21,6 +21,7 @@ fn requests() -> Vec<Request> {
         Request::Ensure {
             workspace_id: ws(),
             generation: 2,
+            fence_epoch: 7,
             image_digest: "sha256:00".into(),
             tier: Tier {
                 cpus_milli: 2000,
@@ -28,10 +29,21 @@ fn requests() -> Vec<Request> {
                 pids: 512,
             },
         },
+        Request::Fence {
+            workspace_id: ws(),
+            fence_epoch: u64::MAX,
+        },
         Request::Stop {
             workspace_id: ws(),
             generation: u64::MAX,
             grace_ms: 5000,
+            if_epoch: None,
+        },
+        Request::Stop {
+            workspace_id: ws(),
+            generation: 1,
+            grace_ms: 0,
+            if_epoch: Some(7),
         },
         Request::Inspect { workspace_id: ws() },
         Request::Usage { workspace_id: ws() },
@@ -47,6 +59,7 @@ fn replies() -> Vec<Reply> {
             container_id: "c0ffee".into(),
             channel_token: "t0k3n".into(),
         },
+        Reply::Fenced { current: u64::MAX },
         Reply::Stopped {
             proven: true,
             reason: None,
@@ -101,6 +114,27 @@ fn replies() -> Vec<Reply> {
 }
 
 #[test]
+fn launcher_tags_are_versioned_and_legacy_tags_do_not_parse() {
+    let v3 = serde_json::to_value(Request::Stop {
+        workspace_id: "ws-1".into(),
+        generation: 1,
+        grace_ms: 0,
+        if_epoch: None,
+    })
+    .unwrap();
+    assert_eq!(v3["type"], "v3_stop");
+    assert!(
+        serde_json::from_value::<Request>(json!({
+            "type": "stop",
+            "workspace_id": "ws-1",
+            "generation": 1,
+            "grace_ms": 0
+        }))
+        .is_err()
+    );
+}
+
+#[test]
 fn every_request_round_trips() {
     for (id, body) in requests().into_iter().enumerate() {
         let envelope = RequestEnvelope::new(id as u64, body);
@@ -118,10 +152,24 @@ fn every_reply_round_trips() {
 
 #[test]
 fn wire_shapes_are_tagged_snake_case() {
-    let reset = serde_json::to_value(RequestEnvelope::new(4, requests().remove(4))).unwrap();
+    let reset = Request::ResetHome {
+        workspace_id: "019a7c3e-ws".into(),
+    };
     assert_eq!(
-        reset,
+        serde_json::to_value(RequestEnvelope::new(4, reset)).unwrap(),
         json!({"id": 4, "body": {"type": "reset_home", "workspace_id": "019a7c3e-ws"}})
+    );
+    let fence = Request::Fence {
+        workspace_id: "019a7c3e-ws".into(),
+        fence_epoch: 9,
+    };
+    assert_eq!(
+        serde_json::to_value(RequestEnvelope::new(4, fence)).unwrap(),
+        json!({"id": 4, "body": {"type": "fence", "workspace_id": "019a7c3e-ws", "fence_epoch": 9}})
+    );
+    assert_eq!(
+        serde_json::to_value(Reply::Fenced { current: 9 }).unwrap(),
+        json!({"type": "fenced", "current": 9})
     );
     let stale = Reply::Error(LauncherError {
         code: LauncherErrorCode::StaleGeneration { current: 4 },
@@ -138,6 +186,8 @@ fn refuses_requests_outside_the_closed_api() {
     for bad in [
         json!({"type": "run", "image": "evil"}),
         json!({"type": "ensure", "workspace_id": "w", "generation": 1, "image_digest": "d"}),
+        json!({"type": "ensure", "workspace_id": "w", "generation": 1, "image_digest": "d", "tier": {"cpus_milli": 1, "memory_bytes": 1, "pids": 1}}),
+        json!({"type": "fence", "workspace_id": "w"}),
         json!({"type": "stop", "workspace_id": "w", "generation": -1, "grace_ms": 0}),
     ] {
         assert!(
@@ -151,4 +201,12 @@ fn refuses_requests_outside_the_closed_api() {
 fn inventory_is_a_bare_tagged_request() {
     let inventory = serde_json::to_value(RequestEnvelope::new(9, Request::Inventory)).unwrap();
     assert_eq!(inventory, json!({"id": 9, "body": {"type": "inventory"}}));
+}
+
+#[test]
+fn an_unconditional_stop_omits_the_epoch_condition() {
+    let stop = json!({"type": "stop", "workspace_id": "w", "generation": 1, "grace_ms": 0});
+    let decoded: Request = serde_json::from_value(stop.clone()).unwrap();
+    assert!(matches!(decoded, Request::Stop { if_epoch: None, .. }));
+    assert_eq!(serde_json::to_value(decoded).unwrap(), stop);
 }

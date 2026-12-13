@@ -25,9 +25,10 @@ use tokio::net::UnixStream;
 use tokio::sync::{Notify, mpsc};
 
 use crate::config::{Config, Link, ProcessMode, Transport};
-use crate::conn::{FrameReader, Replier, spawn_writer};
+use crate::conn::{FrameReader, Replier, error_reply, spawn_writer};
 use crate::error::{HandshakeError, StartupError};
-use crate::optable::{OpTable, is_terminal};
+use crate::fence::{Authorization, Dispatch, Fence, Floor};
+use crate::optable::{Admission, OpEntry, OpKind, OpTable, is_terminal};
 use crate::reaper::Reaper;
 use crate::shim::{SHIM_MAX_CONNECTIONS, Upstream, bind, run_shim};
 #[cfg(target_os = "linux")]
@@ -64,6 +65,7 @@ pub(crate) struct Server {
     /// The command environment from the image's environment file.
     pub(crate) env: Vec<(String, String)>,
     pub(crate) ops: OpTable,
+    pub(crate) fence: Fence,
     pub(crate) reaper: Arc<Reaper>,
     pub(crate) out: Replier,
     /// Held while a command's log is set up, so a repair of the log
@@ -84,6 +86,38 @@ impl Server {
     /// A number for the next temp file name.
     pub(crate) fn next_temp(&self) -> u64 {
         self.temp_seq.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Redeem a permit, deduplicate and start preparing the operation as
+    /// one serialized step against a concurrent fence advance. A refused
+    /// new dispatch leaves no operation record and takes no effect.
+    pub(crate) fn begin_effect<T>(
+        &self,
+        dispatch: Dispatch<'_>,
+        kind: OpKind,
+        prepare: impl FnOnce(Authorization, &Floor) -> T,
+    ) -> Result<(Arc<OpEntry>, Authorization, T), Reply> {
+        let mut floor = self.fence.lock();
+        if dispatch.epoch == 0 {
+            return Err(floor.stale().reply());
+        }
+        let admission = self
+            .ops
+            .admit(dispatch.op, dispatch.args_sha256, kind, || {
+                floor.redeem(dispatch.epoch, dispatch.permit)
+            })
+            .map_err(|stale| stale.reply())?;
+        match admission {
+            Admission::New(entry, authorization) => {
+                let prepared = prepare(authorization, &floor);
+                Ok((entry, authorization, prepared))
+            }
+            Admission::Existing(state) => Err(Reply::Accepted {
+                state,
+                existing: true,
+            }),
+            Admission::Conflict => Err(Reply::Conflict),
+        }
     }
 }
 
@@ -193,12 +227,15 @@ where
         env: envfile::load(&config.env_file),
         config,
         ops: OpTable::default(),
+        fence: Fence::default(),
         reaper,
         out,
         log_setup: Mutex::new(()),
         temp_seq: AtomicU64::new(0),
     });
     let ending = serve_loop(&server, &mut reader, &broken).await;
+    let closing = server.clone();
+    let _ = tokio::task::spawn_blocking(move || closing.fence.close()).await;
     end_everything(&server).await;
     if let Some(background) = background {
         background.abort();
@@ -319,6 +356,19 @@ async fn on_control(server: &Arc<Server>, routes: &mut Routes, json: &str) -> Fl
     let server = server.clone();
     match body {
         Request::Shutdown => return Flow::Shutdown(id),
+        Request::Fence { .. } | Request::Permit { .. } => {
+            // Apply fence and permit requests in channel order. The
+            // serialization point may be held by a blocking syscall.
+            let controlling = server.clone();
+            let reply = tokio::task::spawn_blocking(move || match body {
+                Request::Fence { fence_epoch } => controlling.fence.install(fence_epoch),
+                Request::Permit { fence_epoch } => controlling.fence.issue(fence_epoch),
+                _ => unreachable!("only fence and permit requests are routed here"),
+            })
+            .await
+            .unwrap_or_else(|_| error_reply(GuestErrorCode::Internal, "fence task failed"));
+            server.out.reply(id, reply).await;
+        }
         Request::Write(req) => {
             let Some(frames) = routes.open(id) else {
                 return Flow::Violation;
@@ -384,7 +434,7 @@ async fn handle(server: Arc<Server>, id: u64, request: Request) {
                 .await;
         }
         // Routed by `on_control`.
-        Request::Write(_) | Request::Shutdown => {}
+        Request::Fence { .. } | Request::Permit { .. } | Request::Write(_) | Request::Shutdown => {}
     }
 }
 

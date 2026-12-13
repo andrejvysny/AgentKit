@@ -124,6 +124,7 @@ async fn bad_requests_touch_nothing() {
         .simple(Request::Ensure {
             workspace_id: "ws-1".into(),
             generation: 1,
+            fence_epoch: 1,
             image_digest: format!("{}0", &DIGEST[..DIGEST.len() - 1]),
             tier: tier(),
         })
@@ -133,6 +134,7 @@ async fn bad_requests_touch_nothing() {
         .simple(Request::Ensure {
             workspace_id: "ws-1".into(),
             generation: 1,
+            fence_epoch: 1,
             image_digest: DIGEST.into(),
             tier: Tier { pids: 0, ..tier() },
         })
@@ -141,6 +143,10 @@ async fn bad_requests_touch_nothing() {
     for ws in ["../etc", "", "WS", "a/b", &"a".repeat(65)] {
         assert_eq!(
             code(&h.ensure(ws, 1).await),
+            LauncherErrorCode::InvalidRequest
+        );
+        assert_eq!(
+            code(&h.fence(ws, 1).await),
             LauncherErrorCode::InvalidRequest
         );
         assert_eq!(
@@ -158,14 +164,110 @@ async fn bad_requests_touch_nothing() {
         LauncherErrorCode::InvalidRequest
     );
     assert_eq!(
+        code(&h.ensure_at_epoch("ws-1", 1, 0).await),
+        LauncherErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        code(&h.fence("ws-1", 0).await),
+        LauncherErrorCode::InvalidRequest
+    );
+    assert_eq!(
         code(&h.stop("ws-1", 0).await),
         LauncherErrorCode::InvalidRequest
     );
     assert!(h.fake.calls().is_empty(), "{:?}", h.fake.calls());
+    assert_eq!(h.launcher().state.len().await, 0);
     assert_eq!(
         std::fs::read_dir(h.root.join("sockets")).unwrap().count(),
         0
     );
+}
+
+#[tokio::test]
+async fn ownership_epoch_survives_destroy_and_restart() {
+    let mut h = Harness::new();
+    assert_eq!(h.fence("ws-1", 5).await, Reply::Fenced { current: 5 });
+    assert_eq!(h.fence("ws-1", 3).await, Reply::Fenced { current: 5 });
+    assert_eq!(
+        h.ensure_at_epoch("ws-1", 1, 4).await,
+        Reply::Fenced { current: 5 }
+    );
+    assert!(h.fake.calls().is_empty());
+
+    let created = ensured_with_token(h.ensure_at_epoch("ws-1", 1, 5).await);
+    assert_eq!(
+        ensured_with_token(h.ensure_at_epoch("ws-1", 1, 7).await),
+        created
+    );
+    let before = h.fake.calls();
+    assert_eq!(
+        h.ensure_at_epoch("ws-1", 1, 5).await,
+        Reply::Fenced { current: 7 }
+    );
+    assert_eq!(h.fake.calls(), before);
+    assert!(proven(&h.stop("ws-1", 1).await));
+    assert_eq!(
+        h.simple(Request::Destroy {
+            workspace_id: "ws-1".into()
+        })
+        .await,
+        Reply::Done
+    );
+
+    h.restart();
+    assert_eq!(h.fence("ws-1", 6).await, Reply::Fenced { current: 7 });
+    assert_eq!(
+        h.ensure_at_epoch("ws-1", 2, 6).await,
+        Reply::Fenced { current: 7 }
+    );
+    assert_eq!(code(&h.ensure_at_epoch("ws-1", 1, 7).await), stale(1));
+    ensured(h.ensure_at_epoch("ws-1", 2, 7).await);
+    ensured(h.ensure("ws-2", 1).await);
+}
+
+#[tokio::test]
+async fn ownership_epoch_write_failure_prevents_a_start() {
+    let h = Harness::new();
+    assert_eq!(h.fence("ws-1", 1).await, Reply::Fenced { current: 1 });
+    let temp_path = h.config.state_dir.join("generations.json.tmp");
+    // The writer cannot replace its temporary file when that path is a directory.
+    std::fs::create_dir(&temp_path).unwrap();
+    assert_eq!(
+        code(&h.fence("ws-1", 2).await),
+        LauncherErrorCode::RuntimeFailed
+    );
+    assert_eq!(
+        code(&h.ensure_at_epoch("ws-1", 1, 2).await),
+        LauncherErrorCode::RuntimeFailed
+    );
+    assert!(h.fake.calls().is_empty());
+    assert_eq!(h.fence("ws-1", 1).await, Reply::Fenced { current: 1 });
+    std::fs::remove_dir(temp_path).unwrap();
+    ensured(h.ensure_at_epoch("ws-1", 1, 2).await);
+    assert_eq!(h.fence("ws-1", 1).await, Reply::Fenced { current: 2 });
+}
+
+#[tokio::test]
+async fn conditional_stop_requires_the_exact_ownership_epoch() {
+    let h = Harness::new();
+    let stop = |if_epoch| Request::Stop {
+        workspace_id: "ws-1".into(),
+        generation: 1,
+        grace_ms: 0,
+        if_epoch: Some(if_epoch),
+    };
+    assert_eq!(h.simple(stop(1)).await, Reply::Fenced { current: 0 });
+    assert_eq!(
+        code(&h.simple(stop(0)).await),
+        LauncherErrorCode::InvalidRequest
+    );
+    ensured(h.ensure_at_epoch("ws-1", 1, 1).await);
+    assert_eq!(h.fence("ws-1", 2).await, Reply::Fenced { current: 2 });
+    let before = h.fake.calls();
+    assert_eq!(h.simple(stop(1)).await, Reply::Fenced { current: 2 });
+    assert_eq!(h.simple(stop(3)).await, Reply::Fenced { current: 2 });
+    assert_eq!(h.fake.calls(), before);
+    assert!(proven(&h.simple(stop(2)).await));
 }
 
 /// INV-5 and INV-8, across a launcher restart.
@@ -253,14 +355,13 @@ async fn an_unlabelled_generation_blocks_ensure_until_a_stop_removes_it() {
     );
     assert_eq!(code(&h.ensure("ws-1", 1).await), LauncherErrorCode::Busy);
     assert_eq!(
-        h.simple(Request::Inspect {
-            workspace_id: "ws-1".into()
-        })
-        .await,
-        Reply::Inspected {
-            running: None,
-            stopped_through: None
-        }
+        code(
+            &h.simple(Request::Inspect {
+                workspace_id: "ws-1".into()
+            })
+            .await
+        ),
+        LauncherErrorCode::RuntimeFailed
     );
     h.fake.with(|s| s.sticky = true);
     let reply = h.stop("ws-1", 1).await;
@@ -288,7 +389,7 @@ async fn stop_covers_every_lower_generation_and_spares_higher_ones() {
     };
     let leftover = h.fake.insert("aks-ws-1-g1", "created", &labels("1"));
     let old = h.fake.insert("aks-ws-1-g2", "running", &labels("2"));
-    let newer = h.fake.insert("aks-ws-1-g7", "running", &labels("7"));
+    let newer = h.fake.insert("aks-ws-1-g7", "paused", &labels("7"));
     assert!(proven(&h.stop("ws-1", 3).await));
     let left: Vec<String> = h
         .fake
@@ -581,6 +682,7 @@ async fn a_retained_image_still_starts_containers() {
         .simple(Request::Ensure {
             workspace_id: "ws-1".into(),
             generation: 1,
+            fence_epoch: 1,
             image_digest: OLD.into(),
             tier: tier(),
         })
@@ -599,6 +701,7 @@ async fn a_retained_image_still_starts_containers() {
         .simple(Request::Ensure {
             workspace_id: "ws-1".into(),
             generation: 1,
+            fence_epoch: 1,
             image_digest: DIGEST.into(),
             tier: tier(),
         })
@@ -609,6 +712,7 @@ async fn a_retained_image_still_starts_containers() {
         .simple(Request::Ensure {
             workspace_id: "ws-2".into(),
             generation: 1,
+            fence_epoch: 1,
             image_digest: unknown.into(),
             tier: tier(),
         })

@@ -2,7 +2,7 @@
 //! ask that showed its exact content. The ask shows path, size, type and
 //! SHA-256; a file changed after it was shown is refused as stale and the
 //! sink never sees it; a lost ask (restart) or a call without its own
-//! answer fails closed; Full access exports without asking (D-29).
+//! answer fails closed; Full access also requires approval.
 
 mod support;
 
@@ -202,19 +202,19 @@ async fn a_lost_ask_or_a_missing_answer_exports_nothing() {
 }
 
 #[tokio::test]
-async fn full_access_exports_without_an_ask() {
+async fn full_access_cannot_spend_an_unanswered_ask() {
     let world = world_with_file(SandboxMode::FullAccess).await;
     let tools = world.stage().await;
     let verdict = world
         .verdict(tools["sandbox_export_file"].as_ref(), args())
         .await;
-    assert!(matches!(verdict, ToolGuardVerdict::Allowed));
+    assert!(matches!(verdict, ToolGuardVerdict::AwaitingHuman(_)));
     let done = tools["sandbox_export_file"]
         .execute(call("c1", Some("exec-x")), args())
         .await
         .unwrap();
-    assert!(done.ok, "{}", text(&done));
-    assert_eq!(world.sink.count(), 1);
+    assert!(!done.ok);
+    assert_eq!(world.sink.count(), 0);
 }
 
 #[tokio::test]

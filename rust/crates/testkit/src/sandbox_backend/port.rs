@@ -36,7 +36,6 @@ impl State {
             .dispatch_calls
             .entry(op.id.clone())
             .or_default() += 1;
-        self.machine(m, now)?;
         if op.workspace_id != m.workspace_id {
             return Err(SandboxError::Backend {
                 reason: format!("operation {} names another workspace", op.id),
@@ -48,6 +47,8 @@ impl State {
                 current: m.generation,
             });
         }
+        self.check_operation_epoch(&op.workspace_id, op.fence_epoch, op.lease_expires_at, now)?;
+        self.machine(m, now)?;
         if let Some(ack) = self.replay(m, op, now)? {
             return Ok((ack, Armed::Ack));
         }
@@ -127,6 +128,10 @@ impl SandboxBackend for FakeSandboxBackend {
 
     async fn ensure_machine(&self, spec: &MachineSpec) -> Result<MachineHandle, SandboxError> {
         self.lock().ensure(spec)
+    }
+
+    async fn fence(&self, ws: &WorkspaceId, fence_epoch: u64) -> Result<(), SandboxError> {
+        self.lock().raise_fence_epoch(ws, fence_epoch)
     }
 
     async fn dispatch(

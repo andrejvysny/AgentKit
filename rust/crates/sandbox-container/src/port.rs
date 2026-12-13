@@ -1,5 +1,5 @@
 //! `SandboxBackend` for [`ContainerBackend`]. Every call that takes a
-//! handle first checks it against the registry: a generation below the
+//! handle checks it against the registry: a generation below the
 //! served one is `StaleGeneration` (INV-8), a handle of no live machine or
 //! of an unreachable one is `Unavailable`.
 
@@ -41,6 +41,12 @@ impl SandboxBackend for ContainerBackend {
         descriptor(self.inner.config.microvm_disk_bytes)
     }
 
+    async fn fence(&self, ws: &WorkspaceId, fence_epoch: u64) -> Result<(), SandboxError> {
+        check_workspace(ws)?;
+        let (inner, ws) = (self.inner.clone(), ws.clone());
+        detached(async move { inner.fence(&ws, fence_epoch).await }).await
+    }
+
     async fn ensure_machine(&self, spec: &MachineSpec) -> Result<MachineHandle, SandboxError> {
         check_workspace(&spec.workspace_id)?;
         let config = &self.inner.config;
@@ -62,7 +68,6 @@ impl SandboxBackend for ContainerBackend {
         m: &MachineHandle,
         op: &OperationRequest,
     ) -> Result<DispatchAck, SandboxError> {
-        let machine = self.inner.registry.machine(m)?;
         if op.workspace_id != m.workspace_id {
             return Err(SandboxError::Backend {
                 reason: format!("operation {} names another workspace", op.id),
@@ -74,6 +79,8 @@ impl SandboxBackend for ContainerBackend {
                 current: m.generation,
             });
         }
+        check_workspace(&m.workspace_id)?;
+        let machine = self.inner.admit_dispatch(m, op).await?;
         machine.dispatch(op).await
     }
 

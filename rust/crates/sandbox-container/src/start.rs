@@ -34,7 +34,7 @@ use tokio::time::Instant;
 use crate::backend::Inner;
 use crate::channel::Channel;
 use crate::expect::Expect;
-use crate::launcher::Ensured;
+use crate::launcher::{Ensured, LauncherFailure};
 use crate::machine::Machine;
 use crate::mapping;
 use crate::token::ChannelToken;
@@ -78,17 +78,30 @@ impl Inner {
         let tier = mapping::tier(&spec.limits);
         let ensured = self
             .launcher
-            .ensure(ws, spec.generation.0, &spec.image_digest, tier)
+            .ensure(
+                ws,
+                spec.generation.0,
+                spec.fence_epoch,
+                &spec.image_digest,
+                tier,
+            )
             .await
-            .map_err(|failure| mapping::launcher(failure, Some(spec.generation)))?;
+            .map_err(|failure| {
+                if let LauncherFailure::Fenced { current, .. } = &failure {
+                    self.registry.record_epoch(&spec.workspace_id, *current);
+                }
+                mapping::launcher(failure, Some(spec.generation))
+            })?;
         self.registry
             .served(&spec.workspace_id, spec.generation, spec.limits);
         let dir = machine_dir(&self.config.socket_dir, ws, spec.generation.0);
         match self.connect(spec, &dir, ensured).await {
             Ok(machine) => Ok(Arc::new(machine)),
             Err(error) => {
-                let _ = fs::remove_file(dir.join(CONTROL_SOCKET));
-                self.stop_container(&spec.workspace_id, spec.generation)
+                // A successor may already own the generation. The launcher
+                // removes its sockets only when the conditional stop succeeds.
+                let _ = self
+                    .stop_container(&spec.workspace_id, spec.generation, Some(spec.fence_epoch))
                     .await;
                 Err(error)
             }
@@ -126,14 +139,18 @@ impl Inner {
             generation: spec.generation,
             opaque: format!("container:{}:{serial}", ensured.container_id),
         };
-        Ok(Machine::new(
+        let machine = Machine::new(
             handle,
             channel,
             egress,
             self.config.request_timeout,
             control_path,
             self.now.clone(),
-        ))
+        );
+        tokio::time::timeout_at(deadline, machine.fence(spec.fence_epoch))
+            .await
+            .map_err(|_| unavailable(spec, "the guest did not acknowledge its epoch in time"))??;
+        Ok(machine)
     }
 }
 

@@ -451,12 +451,16 @@ async fn release_drops_only_the_matching_lease<T: WorkspaceRepository>(repo: Arc
 
 async fn fencing_increases_across_acquire_release_and_break<T: WorkspaceRepository>(repo: Arc<T>) {
     let ws = create(&*repo, "ws-1").await;
+    assert_eq!(port(repo.last_fencing(&ws.id).await), 0);
     let first = acquire(&*repo, &ws.id).await;
     port(repo.release_lease(&first).await);
+    assert_eq!(port(repo.last_fencing(&ws.id).await), first.fencing);
     let second = acquire_at(&*repo, &ws.id, "token-1", ACQUIRED).await;
     assert!(second.fencing > first.fencing);
     assert!(port(repo.break_lease(&ws.id, second.fencing).await));
+    assert_eq!(port(repo.last_fencing(&ws.id).await), second.fencing);
     let third = acquire_at(&*repo, &ws.id, "token-1", ACQUIRED).await;
+    assert_eq!(port(repo.last_fencing(&ws.id).await), third.fencing);
     assert!(third.fencing > second.fencing);
     // Same token text, older fencing numbers: never current again.
     assert_lost(repo.renew_lease(&first, DURING, TTL).await, &ws.id);

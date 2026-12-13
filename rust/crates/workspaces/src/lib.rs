@@ -15,6 +15,7 @@ mod backend;
 mod error;
 mod ids;
 mod lease;
+mod lifetime;
 mod limits;
 mod machine;
 mod network;
@@ -30,6 +31,7 @@ pub use ids::{
     AgentId, Generation, GrantId, OperationId, RequestId, Sha256, Sha256Error, WorkspaceId,
 };
 pub use lease::{LeaseAcquire, LeaseHolder, LeaseInfo, LeaseToken};
+pub use lifetime::{ComputerBinding, ComputerLifetime};
 pub use limits::{
     COPY_IN_MAX_BYTES, DENIALS_PER_OPERATION_MAX, EXEC_TIMEOUT_DEFAULT_MS, EXEC_TIMEOUT_MAX_MS,
     EXPORT_FILE_MAX_BYTES, LEASE_WAIT_MS, LIST_DEPTH_MAX, LIST_DEPTH_MIN, LIST_MAX_ENTRIES,
@@ -42,8 +44,8 @@ pub use machine::{
 };
 pub use network::{
     DEFAULT_GRANTS, Denial, DenialBatch, DenialRecord, GrantSource, HOST_MAX_BYTES, HostPort,
-    HostPortError, NetworkGrant, NetworkPolicy, NetworkRequest, RequestDecided, RequestDecision,
-    RequestState, default_grants,
+    HostPortError, NetworkGrant, NetworkPolicy, NetworkProfile, NetworkRequest, RequestDecided,
+    RequestDecision, RequestState, default_grants,
 };
 pub use operation::{
     ByteSource, FileMode, FileModeError, Operation, OperationKind, OperationKindTag,

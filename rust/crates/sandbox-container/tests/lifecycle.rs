@@ -95,12 +95,20 @@ async fn a_bad_hello_is_refused_and_the_container_stopped() {
             message: "another generation".into(),
         })
     });
-    let answers: [(&str, Answer); 5] = [
+    let answers: [(&str, Answer); 6] = [
         (
-            "protocol",
+            "protocol 1",
             hello_but(|r| {
                 if let Reply::Hello { protocol, .. } = r {
-                    *protocol += 1;
+                    *protocol = 1;
+                }
+            }),
+        ),
+        (
+            "protocol 2",
+            hello_but(|r| {
+                if let Reply::Hello { protocol, .. } = r {
+                    *protocol = 2;
                 }
             }),
         ),
@@ -158,7 +166,7 @@ async fn a_bad_hello_is_refused_and_the_container_stopped() {
         );
         assert_eq!(
             f.launcher.calls(),
-            ["ensure ws-1 1", "stop ws-1 1"],
+            ["fence ws-1 1", "ensure ws-1 1", "stop ws-1 1"],
             "{shown}"
         );
         let again = f.backend.ensure_machine(&spec("ws-1", 1)).await;
@@ -182,7 +190,10 @@ async fn a_guest_that_never_dials_times_out_and_is_stopped() {
         started.elapsed() < Duration::from_secs(3),
         "the handshake is bounded"
     );
-    assert_eq!(f.launcher.calls(), ["ensure ws-1 1", "stop ws-1 1"]);
+    assert_eq!(
+        f.launcher.calls(),
+        ["fence ws-1 1", "ensure ws-1 1", "stop ws-1 1"]
+    );
 }
 
 #[tokio::test]
@@ -262,7 +273,11 @@ async fn impostors_that_connect_first_are_refused_and_the_guest_gets_in() {
             started.elapsed() < Duration::from_secs(3),
             "{token:?}: no wait on a silent peer"
         );
-        assert_eq!(f.launcher.calls(), ["ensure ws-1 1"], "{token:?}");
+        assert_eq!(
+            f.launcher.calls(),
+            ["fence ws-1 1", "ensure ws-1 1"],
+            "{token:?}"
+        );
         let dispatched = f.backend.dispatch(&m, &exec(1, "op-1")).await.unwrap();
         assert!(
             !dispatched.existing,
@@ -303,7 +318,10 @@ async fn the_handshake_takes_a_bounded_number_of_connections() {
         started.elapsed() < Duration::from_secs(3),
         "no wait for the deadline"
     );
-    assert_eq!(f.launcher.calls(), ["ensure ws-1 1", "stop ws-1 1"]);
+    assert_eq!(
+        f.launcher.calls(),
+        ["fence ws-1 1", "ensure ws-1 1", "stop ws-1 1"]
+    );
 }
 
 #[tokio::test]
@@ -371,7 +389,10 @@ async fn a_retained_digest_passes_the_pin() {
     let ports = EgressPorts::system();
     let (launcher, backend) = backend_with(dir.path(), starter(honest()), tune, ports);
     backend.ensure_machine(&spec("ws-1", 1)).await.unwrap();
-    assert_eq!(launcher.calls(), vec!["ensure ws-1 1".to_owned()]);
+    assert_eq!(
+        launcher.calls(),
+        vec!["fence ws-1 1".to_owned(), "ensure ws-1 1".to_owned()]
+    );
 }
 
 /// A stop of a generation covers every lower one, here as at the
@@ -395,7 +416,14 @@ async fn a_stop_takes_a_live_machine_of_a_lower_generation() {
     assert_eq!(next.generation, Generation(3));
     assert_eq!(
         f.launcher.calls(),
-        ["ensure ws-1 1", "stop ws-1 2", "ensure ws-1 3"]
+        [
+            "fence ws-1 1",
+            "ensure ws-1 1",
+            "stop ws-1 2",
+            "fence ws-1 1",
+            "fence ws-1 1",
+            "ensure ws-1 3",
+        ]
     );
 }
 
@@ -420,7 +448,12 @@ async fn stop_shuts_the_guest_down_and_repeats() {
     );
     assert_eq!(
         f.launcher.calls(),
-        ["ensure ws-1 1", "stop ws-1 1", "stop ws-1 1"]
+        [
+            "fence ws-1 1",
+            "ensure ws-1 1",
+            "stop ws-1 1",
+            "stop ws-1 1",
+        ]
     );
 }
 
@@ -430,6 +463,8 @@ fn exec(m_generation: u64, id: &str) -> OperationRequest {
         id: OperationId::new(id),
         workspace_id: WorkspaceId::new("ws-1"),
         generation: Generation(m_generation),
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(command.as_bytes()),
         kind: OperationKind::Exec {
             command: command.to_owned(),
@@ -447,6 +482,75 @@ fn assert_stale<T: std::fmt::Debug>(outcome: Result<T, SandboxError>) {
         }
         other => panic!("expected stale 1 < 2, got {other:?}"),
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn embedded_adapter_refuses_dispatch_from_a_fenced_epoch() {
+    let dir = tempfile::tempdir().unwrap();
+    let starter = support::embedded::starter(dir.path().join("data"), DIGEST);
+    let (_launcher, backend) = backend_with(dir.path(), starter, |_| {}, EgressPorts::system());
+    let mut machine_spec = spec("ws-epoch", 1);
+    machine_spec.fence_epoch = 2;
+    let machine = backend.ensure_machine(&machine_spec).await.unwrap();
+
+    let mut stale = exec(1, "op-stale-epoch");
+    stale.workspace_id = machine.workspace_id.clone();
+    let result = backend.dispatch(&machine, &stale).await;
+    assert_eq!(
+        result,
+        Err(SandboxError::StaleEpoch {
+            requested: 1,
+            current: 2,
+        }),
+        "an old operation epoch is rejected before the guest starts it"
+    );
+
+    let mut expired_newer = exec(1, "op-expired-newer-epoch");
+    expired_newer.workspace_id = machine.workspace_id.clone();
+    expired_newer.fence_epoch = 3;
+    expired_newer.lease_expires_at = 0;
+    assert_eq!(
+        backend.dispatch(&machine, &expired_newer).await,
+        Err(SandboxError::StaleEpoch {
+            requested: 3,
+            current: 2,
+        }),
+        "an expired higher epoch is refused without raising the launcher's floor"
+    );
+
+    let mut current = exec(1, "op-current-epoch");
+    current.workspace_id = machine.workspace_id.clone();
+    current.fence_epoch = 2;
+    let ack = backend.dispatch(&machine, &current).await.unwrap();
+    assert!(
+        !ack.existing,
+        "a live lease at the installed epoch still dispatches"
+    );
+}
+
+#[tokio::test]
+async fn cold_takeover_rejects_dispatch_through_the_previous_adapter() {
+    let f = fixture(honest());
+    let old = f.backend.ensure_machine(&spec("ws-1", 1)).await.unwrap();
+    let config = agentkit_sandbox_container::ContainerBackendConfig {
+        stop_grace_ms: 50,
+        ..support::config(&f.launcher)
+    };
+    let successor = ContainerBackend::new(config, EgressPorts::system()).unwrap();
+
+    successor.fence(&old.workspace_id, 2).await.unwrap();
+    let operation = exec(1, "op-prior-writer");
+    assert!(matches!(
+        f.backend.observe(&old, &operation.id, 0).await,
+        Err(SandboxError::Unavailable { .. })
+    ));
+    assert_eq!(
+        f.backend.dispatch(&old, &operation).await,
+        Err(SandboxError::StaleEpoch {
+            requested: 1,
+            current: 2,
+        })
+    );
 }
 
 #[tokio::test]

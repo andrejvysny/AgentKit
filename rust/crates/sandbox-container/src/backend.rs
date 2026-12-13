@@ -8,12 +8,14 @@ use agentkit_egress::EgressPorts;
 use agentkit_sandbox_proto::launcher::{LauncherErrorCode, Request};
 use agentkit_sandbox_proto::valid_workspace_id;
 use agentkit_workspaces::{
-    Generation, MachineHandle, MachineSpec, SandboxError, StopProof, StorageUsage, WorkspaceId,
+    Generation, MachineHandle, MachineSpec, OperationRequest, SandboxError, StopProof,
+    StorageUsage, WorkspaceId,
 };
 
 use crate::config::{ContainerBackendConfig, ContainerConfigError};
+use crate::guest::lease_allows_dispatch;
 use crate::launcher::{LauncherClient, LauncherFailure};
-use crate::machine::Now;
+use crate::machine::{Machine, Now};
 use crate::mapping;
 use crate::registry::{Admission, Registry};
 
@@ -34,7 +36,7 @@ use crate::registry::{Admission, Registry};
 /// - Storage usage comes from the guest only when it measured everything;
 ///   otherwise from the launcher's volume sizes, and an error (never 0)
 ///   when the launcher cannot answer either.
-/// - `ensure_machine` and `stop_machine` run to the end in their own task
+/// - `fence`, `ensure_machine` and `stop_machine` run to the end in their own task
 ///   even when the caller stops waiting, so a started container is never
 ///   left half connected and a stop is never abandoned.
 /// - Dropping the backend closes every channel; each supervisor then ends
@@ -57,7 +59,7 @@ pub(crate) struct Inner {
     pub(crate) ports: EgressPorts,
     pub(crate) launcher: LauncherClient,
     pub(crate) registry: Registry,
-    /// The clock of `ports.runtime`, for the machines' exec deadlines.
+    /// The clock of `ports.runtime`, for lease and exec deadlines.
     pub(crate) now: Now,
     serial: AtomicU64,
 }
@@ -118,7 +120,14 @@ impl Inner {
     }
 
     pub(crate) async fn ensure(&self, spec: &MachineSpec) -> Result<MachineHandle, SandboxError> {
-        let _lifecycle = self.registry.lifecycle(&spec.workspace_id).await;
+        let ws = &spec.workspace_id;
+        let _lifecycle = self.registry.lifecycle(ws).await;
+        self.persist_epoch(ws, spec.fence_epoch).await?;
+        if let Some(machine) = self.registry.live(ws)
+            && machine.unreachable().is_none()
+        {
+            self.fence_machine(&machine, spec.fence_epoch).await?;
+        }
         if let Admission::Live(handle) = self.registry.admit(spec)? {
             return Ok(handle);
         }
@@ -128,12 +137,120 @@ impl Inner {
         Ok(handle)
     }
 
+    pub(crate) async fn fence(
+        &self,
+        ws: &WorkspaceId,
+        fence_epoch: u64,
+    ) -> Result<(), SandboxError> {
+        let _lifecycle = self.registry.lifecycle(ws).await;
+        self.persist_epoch(ws, fence_epoch).await?;
+        if let Some(machine) = self.registry.live(ws) {
+            return self.fence_machine(&machine, fence_epoch).await;
+        }
+        // A previous adapter instance may still own the channel. The launcher
+        // must prove its guest stopped before this ownership change is safe.
+        let running = self
+            .launcher
+            .running(ws.as_str())
+            .await
+            .map_err(|failure| mapping::launcher(failure, None))?;
+        match running {
+            Some(generation) => {
+                self.stop_for_fence(ws, Generation(generation), fence_epoch)
+                    .await
+            }
+            None => self.persist_epoch(ws, fence_epoch).await,
+        }
+    }
+
+    pub(crate) async fn admit_dispatch(
+        &self,
+        handle: &MachineHandle,
+        op: &OperationRequest,
+    ) -> Result<Arc<Machine>, SandboxError> {
+        let ws = &handle.workspace_id;
+        self.check_dispatch_lease(op)?;
+        // A successor adapter may already have stopped this handle's guest.
+        // Check the durable epoch before inferring anything from the channel.
+        self.persist_epoch(ws, op.fence_epoch).await?;
+        let _lifecycle = self.registry.lifecycle(ws).await;
+        self.registry.check_epoch(ws, op.fence_epoch)?;
+        self.check_dispatch_lease(op)?;
+        let machine = self.registry.machine(handle)?;
+        self.fence_machine(&machine, op.fence_epoch).await?;
+        self.registry.machine(handle)
+    }
+
+    fn check_dispatch_lease(&self, op: &OperationRequest) -> Result<(), SandboxError> {
+        if lease_allows_dispatch(op.lease_expires_at, (self.now)()) {
+            return Ok(());
+        }
+        Err(SandboxError::StaleEpoch {
+            requested: op.fence_epoch,
+            current: self.registry.epoch(&op.workspace_id),
+        })
+    }
+
+    /// Ask the launcher even when we know this epoch locally. Another
+    /// adapter can advance the floor on the same launcher.
+    async fn persist_epoch(&self, ws: &WorkspaceId, requested: u64) -> Result<(), SandboxError> {
+        self.registry.check_epoch(ws, requested)?;
+        let current = self
+            .launcher
+            .fence(ws.as_str(), requested)
+            .await
+            .map_err(|failure| mapping::launcher(failure, None))?;
+        self.registry.record_epoch(ws, current);
+        self.registry.check_epoch(ws, requested)
+    }
+
+    /// A guest which cannot confirm revocation must be stopped before
+    /// admitting the next owner. Keep its registration until the stop is
+    /// proven so a retry can recover a failed stop.
+    async fn fence_machine(&self, machine: &Machine, fence_epoch: u64) -> Result<(), SandboxError> {
+        if machine.fence(fence_epoch).await.is_ok() {
+            return Ok(());
+        }
+        machine
+            .channel
+            .close("the guest could not confirm its ownership epoch");
+        machine.shutdown().await;
+        let ws = &machine.handle.workspace_id;
+        let generation = machine.handle.generation;
+        self.stop_for_fence(ws, generation, fence_epoch).await?;
+        self.registry.take(ws, generation);
+        Ok(())
+    }
+
+    async fn stop_for_fence(
+        &self,
+        ws: &WorkspaceId,
+        generation: Generation,
+        fence_epoch: u64,
+    ) -> Result<(), SandboxError> {
+        // Check the floor atomically with the stop, since inspection may
+        // have reported a successor's machine.
+        match self
+            .stop_container(ws, generation, Some(fence_epoch))
+            .await?
+        {
+            StopProof::Stopped => Ok(()),
+            StopProof::Unproven { reason } => Err(SandboxError::Unavailable {
+                reason: format!("could not prove the previous guest of {ws} stopped: {reason}"),
+            }),
+        }
+    }
+
     pub(crate) async fn stop(&self, ws: &WorkspaceId, generation: Generation) -> StopProof {
         let _lifecycle = self.registry.lifecycle(ws).await;
         if let Some(machine) = self.registry.take(ws, generation) {
             machine.shutdown().await;
         }
-        self.stop_container(ws, generation).await
+        self.stop_container(ws, generation, None)
+            .await
+            .unwrap_or_else(|error| StopProof::Unproven {
+                reason: error.to_string(),
+            })
     }
 
     /// Ask the launcher to stop the container of `generation`; record a
@@ -142,22 +259,28 @@ impl Inner {
         &self,
         ws: &WorkspaceId,
         generation: Generation,
-    ) -> StopProof {
+        if_epoch: Option<u64>,
+    ) -> Result<StopProof, SandboxError> {
         let grace = self.config.stop_grace_ms;
-        match self.launcher.stop(ws.as_str(), generation.0, grace).await {
-            Ok(stopped) if stopped.proven => {
-                self.registry.proven(ws, generation);
-                StopProof::Stopped
-            }
-            Ok(stopped) => StopProof::Unproven {
-                reason: stopped.reason.unwrap_or_else(|| {
-                    "the launcher could not prove the container gone".to_owned()
-                }),
-            },
-            Err(failure) => StopProof::Unproven {
-                reason: mapping::launcher(failure, None).to_string(),
-            },
+        let stopped = self
+            .launcher
+            .stop(ws.as_str(), generation.0, grace, if_epoch)
+            .await
+            .map_err(|failure| {
+                if let LauncherFailure::Fenced { current, .. } = &failure {
+                    self.registry.record_epoch(ws, *current);
+                }
+                mapping::launcher(failure, None)
+            })?;
+        if stopped.proven {
+            self.registry.proven(ws, generation);
+            return Ok(StopProof::Stopped);
         }
+        Ok(StopProof::Unproven {
+            reason: stopped
+                .reason
+                .unwrap_or_else(|| "the launcher could not prove the container gone".to_owned()),
+        })
     }
 
     /// `reset_home` or `destroy`: refused while a machine of `ws` runs

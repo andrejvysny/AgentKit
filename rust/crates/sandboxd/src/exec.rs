@@ -14,7 +14,7 @@
 //! [`crate::output`]); only when that fails too does the command fail.
 
 use std::fs::File;
-use std::io::PipeWriter;
+use std::io::{self, PipeWriter};
 use std::os::fd::OwnedFd;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, PoisonError};
@@ -27,9 +27,10 @@ use tokio::net::unix::pipe;
 use tokio::task::JoinHandle;
 
 use crate::conn::error_reply;
-use crate::optable::{Admission, ExecOp, OpEntry, OpKind, failed};
+use crate::fence::{Authorization, Dispatch};
+use crate::optable::{ExecOp, OpEntry, OpKind, failed};
 use crate::output::{LOG_MAX_BYTES, OpLog, copy_output};
-use crate::paths::{FsError, components, open_root, walk};
+use crate::paths::{FsError, components, open_root, walk_checked};
 use crate::server::Server;
 
 /// Exit status recorded for a command that could not be started.
@@ -46,29 +47,21 @@ pub(crate) async fn handle_exec(server: Arc<Server>, id: u64, req: ExecRequest) 
         server.out.reply(id, reply).await;
         return;
     }
-    let kind = OpKind::Exec(ExecOp::default());
-    let entry = match server.ops.admit(&req.op, &req.args_sha256, kind) {
-        Admission::New(entry) => entry,
-        Admission::Existing(state) => {
-            let reply = Reply::Accepted {
-                state,
-                existing: true,
-            };
+    let deadline = Duration::from_millis(req.timeout_ms);
+    let starting = server.clone();
+    let (entry, started) = match tokio::task::spawn_blocking(move || start(&starting, &req)).await {
+        Ok(Ok(started)) => started,
+        Ok(Err(reply)) => {
             server.out.reply(id, reply).await;
             return;
         }
-        Admission::Conflict => {
-            server.out.reply(id, Reply::Conflict).await;
+        Err(_) => {
+            server
+                .out
+                .error(id, GuestErrorCode::Internal, "exec task failed")
+                .await;
             return;
         }
-    };
-    let deadline = Duration::from_millis(req.timeout_ms);
-    let started = {
-        let (server, entry) = (server.clone(), entry.clone());
-        tokio::task::spawn_blocking(move || start(&server, entry.exec()?, &req))
-            .await
-            .ok()
-            .flatten()
     };
     let Some(started) = started else {
         entry.finish(failed(SETUP_FAILED_EXIT));
@@ -120,33 +113,69 @@ struct Started {
     log: Arc<OpLog>,
 }
 
-/// Create the log, enter the working directory and spawn. Blocking.
-fn start(server: &Server, exec: &ExecOp, req: &ExecRequest) -> Option<Started> {
-    let limit = req.output_limit;
-    let log = {
+/// Admit the operation, create its log, enter its working directory and
+/// spawn. Blocking. Once admitted, keep the record even if superseded
+/// after setup started.
+fn start(server: &Server, req: &ExecRequest) -> Result<(Arc<OpEntry>, Option<Started>), Reply> {
+    let (entry, authorization, log) = {
         let _setup = server
             .log_setup
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        OpLog::create(&server.config.workspace_root, &req.op, limit).ok()?
+        let dispatch = Dispatch {
+            op: &req.op,
+            args_sha256: &req.args_sha256,
+            epoch: req.fence_epoch,
+            permit: req.permit,
+        };
+        server.begin_effect(
+            dispatch,
+            OpKind::Exec(ExecOp::default()),
+            |authorization, floor| {
+                OpLog::create(
+                    &server.config.workspace_root,
+                    &req.op,
+                    req.output_limit,
+                    || floor.check(authorization).map_err(FsError::from),
+                )
+            },
+        )?
+    };
+    let Ok(log) = log else {
+        return Ok((entry, None));
     };
     let log = Arc::new(log);
-    let _ = exec.log.set(log.clone());
-    match launch(server, req) {
+    if let Some(exec) = entry.exec() {
+        let _ = exec.log.set(log.clone());
+    }
+    let started = match launch(server, req, authorization) {
         Ok((pid, pipe)) => Some(Started { pid, pipe, log }),
         Err(why) => {
-            log.append(format!("agentkit-sandboxd: {why}\n").as_bytes());
+            let _ = server.fence.effect(authorization, || {
+                log.append(format!("agentkit-sandboxd: {why}\n").as_bytes())
+            });
             log.close();
             None
         }
-    }
+    };
+    Ok((entry, started))
 }
 
-fn launch(server: &Server, req: &ExecRequest) -> Result<(u32, pipe::Receiver), String> {
+fn launch(
+    server: &Server,
+    req: &ExecRequest,
+    authorization: Authorization,
+) -> Result<(u32, pipe::Receiver), String> {
     let names = components(&req.cwd).map_err(|_| "the working directory is invalid".to_owned())?;
-    let cwd = open_root(&server.config.workspace_root)
-        .and_then(|root| walk(root, &names, true))
-        .map_err(|error| format!("cannot enter the working directory: {}", describe(&error)))?;
+    let cwd_error = |error| format!("cannot enter the working directory: {}", describe(&error));
+    let root = open_root(&server.config.workspace_root).map_err(cwd_error)?;
+    let cwd = {
+        let floor = server.fence.lock();
+        walk_checked(root, &names, true, || {
+            floor.check(authorization).map_err(FsError::from)
+        })
+        .map_err(cwd_error)?
+    };
     let (reader, writer) =
         std::io::pipe().map_err(|error| format!("cannot create the output pipe: {error}"))?;
     let receiver = pipe::Receiver::from_owned_fd(OwnedFd::from(reader))
@@ -155,7 +184,12 @@ fn launch(server: &Server, req: &ExecRequest) -> Result<(u32, pipe::Receiver), S
         .map_err(|error| format!("cannot prepare the shell: {error}"))?;
     let pid = server
         .reaper
-        .spawn(&mut cmd)
+        .spawn(|| {
+            server
+                .fence
+                .effect(authorization, || cmd.spawn())
+                .map_err(|_| io::Error::other("the dispatch permit expired before spawn"))?
+        })
         .map_err(|error| format!("cannot start the shell: {error}"))?;
     // Dropping the command closes the supervisor's copies of the pipe's
     // write end and of the working directory, so the copier sees the end
