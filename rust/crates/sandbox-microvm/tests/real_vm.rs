@@ -370,3 +370,83 @@ fn check_status(lines: &[&str]) {
     }
     assert_eq!(field("NoNewPrivs"), ["1"]);
 }
+
+/// T01 guest leg only. Publication still needs a separate owner decision.
+const CODING: [(&str, &str, &str); 2] = [
+    (
+        "setup",
+        include_str!("support/coding/setup.sh"),
+        "incorrect sum\n",
+    ),
+    (
+        "repair",
+        include_str!("support/coding/repair.sh"),
+        "sum verified\n--- a/total.py\n+++ b/total.py\n@@ -1,2 +1,2 @@\n def total(a, b):\n-    return a - b\n+    return a + b\n",
+    ),
+];
+
+#[test]
+#[cfg(unix)]
+fn offline_fixture_produces_the_expected_patch_and_rejects_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |cmd: &str| {
+        std::process::Command::new("sh")
+            .args(["-c", cmd])
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    for (_, cmd, expected) in CODING {
+        let out = run(cmd);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, expected.as_bytes());
+    }
+    assert_eq!(
+        std::fs::read(dir.path().join("coding/repair.patch")).unwrap(),
+        CODING[1]
+            .2
+            .strip_prefix("sum verified\n")
+            .unwrap()
+            .as_bytes()
+    );
+    assert!(!run(CODING[0].1).status.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "real: needs a signed helper and pinned guest kernel and root"]
+async fn offline_coding_starts_clean_after_destroy() {
+    let Rig {
+        launcher,
+        backend,
+        _dirs,
+    } = start_rig().await;
+    let ws = WorkspaceId::new("vm-coding");
+    let digest = launcher.image_digest().to_owned();
+    for generation in [Generation(1), Generation(2)] {
+        let spec = MachineSpec {
+            workspace_id: ws.clone(),
+            generation,
+            fence_epoch: 1,
+            image_digest: digest.clone(),
+            limits: ResourceLimits::DEFAULT,
+            network: NetworkPolicy::default(),
+        };
+        let b = backend.clone();
+        let result = tokio::spawn(async move {
+            let m = b.ensure_machine(&spec).await.expect("VM starts");
+            for (name, command, expected) in CODING {
+                let (state, output) = run_probe(&b, &m, name, command).await;
+                assert_eq!(state, OperationState::Succeeded { exit: 0 }, "{output}");
+                assert_eq!(output, expected);
+            }
+        })
+        .await;
+        let stopped = backend.stop_machine(&ws, generation).await;
+        let destroyed = backend.destroy_storage(&ws).await;
+        if result.is_err() || !matches!(stopped, Ok(StopProof::Stopped)) || destroyed.is_err() {
+            launcher.shutdown().await.expect("every helper stopped");
+            panic!("coding {result:?}, stop {stopped:?}, destroy {destroyed:?}");
+        }
+    }
+    launcher.shutdown().await.expect("every helper stopped");
+}
