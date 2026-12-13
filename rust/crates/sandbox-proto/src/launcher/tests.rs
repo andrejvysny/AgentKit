@@ -132,6 +132,20 @@ fn launcher_tags_are_versioned_and_legacy_tags_do_not_parse() {
         }))
         .is_err()
     );
+
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    #[allow(dead_code)]
+    enum LegacyRequest {
+        Stop {
+            workspace_id: String,
+            generation: u64,
+            grace_ms: u64,
+            #[serde(default)]
+            if_epoch: Option<u64>,
+        },
+    }
+    assert!(serde_json::from_value::<LegacyRequest>(v3).is_err());
 }
 
 #[test]

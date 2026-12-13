@@ -51,3 +51,36 @@ Protocol v3 breaks compatibility deliberately and requires a coordinated
 image and host upgrade. A mixed installation cannot silently run unfenced
 mutators. Deferred operations remain unavailable until reviewed and versioned
 as a compatible protocol change.
+
+## Rollout and recovery
+
+1. Drain running jobs with the old launcher and retain the verified old
+   image and data volumes. Reconcile open receipts and prove stop before
+   replacing any component. Quarantine volumes whose stop cannot be proven.
+2. Build the guest, adapter and launchers together. Record the source commit
+   and artifact digests. Probe the actual launchers and guest, including an
+   attempted connection from a previous client. Do not select the new
+   backend for a workspace while an incompatible machine is still running.
+3. Before enabling new starts, recheck saved grants. New Standard and
+   Sensitive workspaces start offline. Development registries require a
+   host opt-in and owner approval. These defaults leave existing grants
+   intact. Revoke obsolete grants and verify old tunnels close.
+4. Only reattach a retained volume to a compatible, authorized image.
+   Disable new starts on rollback. Preserve stop, reconciliation and
+   recovery, and never retry an operation with unknown delivery. If no
+   compatible release remains, keep the workspace unavailable for writes.
+
+## Authority at the product boundary
+
+An automatic edit permission does not confer export permission. The
+sandbox tool guard presents the preview and the execution path checks the
+one-use answer against the approved content even under Full Access. The
+host file store must deduplicate repeated delivery for one execution.
+
+Host-selected computer identities use a separate key namespace. New
+disposable identities require a unique run ID. Personal computers need a
+tenant-qualified owner, and project computers require current membership.
+The host must close admission and reconcile exports before discard. The
+service verifies the expected storage ID and proves stop under lease.
+Legacy workspace keys remain untouched. Host integration must explicitly
+select this lifecycle before advertising disposable execution.

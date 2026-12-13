@@ -34,8 +34,7 @@ use agentkit_sandbox_proto::launcher::{
     HeldWorkspace, LauncherError, LauncherErrorCode, Reply, Request, RequestEnvelope,
 };
 use agentkit_sandbox_proto::{
-    Envelope, Frame, FrameDecoder, encode_control, machine_dir_name,
-    parse_control,
+    Envelope, Frame, FrameDecoder, encode_control, machine_dir_name, parse_control,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};

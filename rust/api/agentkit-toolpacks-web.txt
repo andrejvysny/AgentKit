@@ -11,6 +11,7 @@ pub struct agentkit_toolpacks_web::fetch::client::SafeHttpClient
 impl agentkit_toolpacks_web::fetch::client::SafeHttpClient
 pub fn agentkit_toolpacks_web::fetch::client::SafeHttpClient::config(&self) -> &agentkit_toolpacks_web::fetch::FetchConfig
 pub async fn agentkit_toolpacks_web::fetch::client::SafeHttpClient::get(&self, url::Url, &tokio_util::sync::cancellation_token::CancellationToken) -> core::result::Result<agentkit_toolpacks_web::fetch::client::FetchedBody, agentkit_toolpacks_web::fetch::FetchError>
+pub async fn agentkit_toolpacks_web::fetch::client::SafeHttpClient::get_authorized(&self, url::Url, &tokio_util::sync::cancellation_token::CancellationToken, &str, &dyn agentkit_toolpacks_web::fetch::FetchBudget) -> core::result::Result<agentkit_toolpacks_web::fetch::client::FetchedBody, agentkit_toolpacks_web::fetch::FetchError>
 pub fn agentkit_toolpacks_web::fetch::client::SafeHttpClient::new(agentkit_toolpacks_web::fetch::FetchConfig, alloc::rcs::arc::Arc<dyn agentkit_toolpacks_web::fetch::ssrf::HostResolver>) -> core::result::Result<Self, agentkit_toolpacks_web::fetch::FetchError>
 pub fn agentkit_toolpacks_web::fetch::client::is_downgrade(&url::Url, &url::Url) -> bool
 pub mod agentkit_toolpacks_web::fetch::extract
@@ -43,6 +44,7 @@ pub agentkit_toolpacks_web::fetch::FetchError::Cancelled
 pub agentkit_toolpacks_web::fetch::FetchError::Http(u16)
 pub agentkit_toolpacks_web::fetch::FetchError::InvalidUrl(alloc::string::String)
 pub agentkit_toolpacks_web::fetch::FetchError::Network(alloc::string::String)
+pub agentkit_toolpacks_web::fetch::FetchError::PolicyDenied
 pub agentkit_toolpacks_web::fetch::FetchError::Timeout
 pub agentkit_toolpacks_web::fetch::FetchError::TooManyRedirects
 pub agentkit_toolpacks_web::fetch::FetchError::UnsupportedType(alloc::string::String)
@@ -74,6 +76,7 @@ pub struct agentkit_toolpacks_web::fetch::SafeHttpClient
 impl agentkit_toolpacks_web::fetch::client::SafeHttpClient
 pub fn agentkit_toolpacks_web::fetch::client::SafeHttpClient::config(&self) -> &agentkit_toolpacks_web::fetch::FetchConfig
 pub async fn agentkit_toolpacks_web::fetch::client::SafeHttpClient::get(&self, url::Url, &tokio_util::sync::cancellation_token::CancellationToken) -> core::result::Result<agentkit_toolpacks_web::fetch::client::FetchedBody, agentkit_toolpacks_web::fetch::FetchError>
+pub async fn agentkit_toolpacks_web::fetch::client::SafeHttpClient::get_authorized(&self, url::Url, &tokio_util::sync::cancellation_token::CancellationToken, &str, &dyn agentkit_toolpacks_web::fetch::FetchBudget) -> core::result::Result<agentkit_toolpacks_web::fetch::client::FetchedBody, agentkit_toolpacks_web::fetch::FetchError>
 pub fn agentkit_toolpacks_web::fetch::client::SafeHttpClient::new(agentkit_toolpacks_web::fetch::FetchConfig, alloc::rcs::arc::Arc<dyn agentkit_toolpacks_web::fetch::ssrf::HostResolver>) -> core::result::Result<Self, agentkit_toolpacks_web::fetch::FetchError>
 pub struct agentkit_toolpacks_web::fetch::SystemResolver
 impl agentkit_toolpacks_web::fetch::ssrf::HostResolver for agentkit_toolpacks_web::fetch::ssrf::SystemResolver
@@ -86,8 +89,10 @@ pub fn agentkit_toolpacks_web::WebFetchTool::definition(&self) -> &agentkit_core
 pub fn agentkit_toolpacks_web::WebFetchTool::execute<'life0, 'async_trait>(&'life0 self, agentkit_core::types::ToolContext, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_core::types::ToolResult, agentkit_core::types::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_toolpacks_web::WebFetchTool::toolset(&self) -> core::option::Option<&str>
 pub trait agentkit_toolpacks_web::fetch::FetchBudget: core::marker::Send + core::marker::Sync
+pub fn agentkit_toolpacks_web::fetch::FetchBudget::authorize_fetch_hop<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 str, &'life2 url::Url, &'life3 url::Url) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = bool> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_toolpacks_web::fetch::FetchBudget::try_consume_fetch(&self, &str) -> bool
 impl agentkit_toolpacks_web::fetch::FetchBudget for agentkit_toolpacks_web::BackendRouter
+pub fn agentkit_toolpacks_web::BackendRouter::authorize_fetch_hop<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 str, &'life2 url::Url, &'life3 url::Url) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = bool> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_toolpacks_web::BackendRouter::try_consume_fetch(&self, &str) -> bool
 pub trait agentkit_toolpacks_web::fetch::HostResolver: core::marker::Send + core::marker::Sync + 'static
 pub fn agentkit_toolpacks_web::fetch::HostResolver::resolve(&self, &str, u16) -> agentkit_toolpacks_web::fetch::ssrf::BoxFuture<core::io::error::Result<alloc::vec::Vec<core::net::socket_addr::SocketAddr>>>
@@ -179,6 +184,7 @@ pub fn agentkit_toolpacks_web::BackendRouter::new(alloc::vec::Vec<alloc::rcs::ar
 pub async fn agentkit_toolpacks_web::BackendRouter::search(&self, &str, &agentkit_toolpacks_web::SearchRequest, &tokio_util::sync::cancellation_token::CancellationToken) -> core::result::Result<agentkit_toolpacks_web::Routed, agentkit_toolpacks_web::RouterError>
 pub fn agentkit_toolpacks_web::BackendRouter::try_consume_fetch(&self, &str) -> bool
 impl agentkit_toolpacks_web::fetch::FetchBudget for agentkit_toolpacks_web::BackendRouter
+pub fn agentkit_toolpacks_web::BackendRouter::authorize_fetch_hop<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 str, &'life2 url::Url, &'life3 url::Url) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = bool> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_toolpacks_web::BackendRouter::try_consume_fetch(&self, &str) -> bool
 pub struct agentkit_toolpacks_web::BraveBackend
 impl agentkit_toolpacks_web::BraveBackend

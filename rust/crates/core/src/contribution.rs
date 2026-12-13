@@ -46,6 +46,15 @@ pub enum ContributionError {
     Failed { namespace: String, reason: String },
 }
 
+/// Failure while applying host authorization to an assembled tool set.
+#[derive(Debug, thiserror::Error)]
+pub enum ToolAssemblyError {
+    #[error(transparent)]
+    Contribution(#[from] ContributionError),
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
+}
+
 /// A tool's stable identity: the contributor's namespace, the canonical name
 /// and the definition version.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -321,14 +330,16 @@ impl ToolAssembly {
         Ok(())
     }
 
-    /// Build the registry. Every tool, direct or deferred, passes through
-    /// `authorize`: the host's one authorization path (governance wraps the
-    /// tool in its guards there). A wrapper must forward `loading` and
-    /// `toolset` so the registry sees the spec's load mode.
-    pub fn into_registry<F>(self, authorize: F) -> Result<ToolRegistry, RegistryError>
+    /// Validate declarations and build the registry. Every classified tool,
+    /// direct or deferred, passes through `authorize`: the host's one
+    /// authorization path (governance wraps the tool in its guards there).
+    /// A wrapper must forward `loading` and `toolset` so the registry sees
+    /// the spec's load mode. Opaque capabilities fail before authorization.
+    pub fn into_registry<F>(self, authorize: F) -> Result<ToolRegistry, ToolAssemblyError>
     where
         F: Fn(&AssembledTool) -> Arc<dyn Tool>,
     {
+        self.validate_effect_declarations()?;
         let mut registry = ToolRegistry::new();
         for toolset in self.toolsets {
             registry.register_toolset(toolset);

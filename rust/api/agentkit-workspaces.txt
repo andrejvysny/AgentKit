@@ -1,6 +1,12 @@
 pub mod agentkit_workspaces
 pub enum agentkit_workspaces::ByteSource
 pub agentkit_workspaces::ByteSource::Inline(alloc::vec::Vec<u8>)
+pub enum agentkit_workspaces::ComputerLifetime
+pub agentkit_workspaces::ComputerLifetime::Disposable
+pub agentkit_workspaces::ComputerLifetime::Personal
+pub agentkit_workspaces::ComputerLifetime::Project
+impl agentkit_workspaces::ComputerLifetime
+pub fn agentkit_workspaces::ComputerLifetime::bind(self, &str, &str) -> core::result::Result<agentkit_workspaces::ComputerBinding, agentkit_workspaces::SandboxError>
 pub enum agentkit_workspaces::EntryKind
 pub agentkit_workspaces::EntryKind::Directory
 pub agentkit_workspaces::EntryKind::File
@@ -34,6 +40,12 @@ pub agentkit_workspaces::MemberRole::Reader
 pub enum agentkit_workspaces::NetworkDecision
 pub agentkit_workspaces::NetworkDecision::Approve
 pub agentkit_workspaces::NetworkDecision::Reject
+pub enum agentkit_workspaces::NetworkProfile
+pub agentkit_workspaces::NetworkProfile::Development
+pub agentkit_workspaces::NetworkProfile::Sensitive
+pub agentkit_workspaces::NetworkProfile::Standard
+impl agentkit_workspaces::NetworkProfile
+pub fn agentkit_workspaces::NetworkProfile::targets(self) -> alloc::vec::Vec<agentkit_workspaces::HostPort>
 pub enum agentkit_workspaces::OperationKind
 pub agentkit_workspaces::OperationKind::Exec
 pub agentkit_workspaces::OperationKind::Exec::command: alloc::string::String
@@ -232,6 +244,10 @@ pub agentkit_workspaces::Binding::folder: core::option::Option<agentkit_workspac
 pub agentkit_workspaces::Binding::key: agentkit_workspaces::WorkspaceKey
 pub agentkit_workspaces::Binding::kind: agentkit_workspaces::WorkspaceKind
 pub agentkit_workspaces::Binding::owner_scope: alloc::string::String
+pub struct agentkit_workspaces::ComputerBinding
+impl agentkit_workspaces::ComputerBinding
+pub fn agentkit_workspaces::ComputerBinding::binding(&self) -> &agentkit_workspaces::Binding
+pub async fn agentkit_workspaces::ComputerBinding::discard(&self, &agentkit_workspaces::WorkspaceService, &agentkit_workspaces::WorkspaceId) -> core::result::Result<(), agentkit_workspaces::SandboxError>
 pub struct agentkit_workspaces::Denial
 pub agentkit_workspaces::Denial::at: i64
 pub agentkit_workspaces::Denial::host: alloc::string::String
@@ -632,7 +648,7 @@ pub agentkit_workspaces::WriteRequest::bytes: alloc::vec::Vec<u8>
 pub agentkit_workspaces::WriteRequest::file: agentkit_workspaces::FileRef
 pub agentkit_workspaces::WriteRequest::mode: agentkit_workspaces::FileMode
 pub const agentkit_workspaces::COPY_IN_MAX_BYTES: u64
-pub const agentkit_workspaces::DEFAULT_GRANTS: [(&str, u16); 3]
+pub const agentkit_workspaces::DEFAULT_GRANTS: [(&str, u16); 0]
 pub const agentkit_workspaces::DENIALS_PER_OPERATION_MAX: usize
 pub const agentkit_workspaces::EXEC_TIMEOUT_DEFAULT_MS: u64
 pub const agentkit_workspaces::EXEC_TIMEOUT_MAX_MS: u64

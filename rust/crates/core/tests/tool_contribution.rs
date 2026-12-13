@@ -275,6 +275,15 @@ async fn policy_evaluation_refuses_unclassified_contributor_effects() {
             capability: "notes.read".into(),
         })
     );
+    let error =
+        match assembly.into_registry(|_| panic!("the authorizer must not see an opaque effect")) {
+            Err(error) => error,
+            Ok(_) => panic!("opaque effects must be refused"),
+        };
+    assert!(matches!(
+        error,
+        ToolAssemblyError::Contribution(ContributionError::UnclassifiedCapability { .. })
+    ));
 }
 
 #[tokio::test]

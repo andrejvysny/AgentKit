@@ -200,13 +200,6 @@ impl LauncherClient {
         let broken = |what: &str, error: &dyn std::fmt::Display| {
             LauncherFailure::Unreachable(format!("{what}: {error}"))
         };
-        self.exchange_frame(request).await
-    }
-
-    async fn exchange_frame(&self, request: &Request) -> Result<Reply, LauncherFailure> {
-        let broken = |what: &str, error: &dyn std::fmt::Display| {
-            LauncherFailure::Unreachable(format!("{what}: {error}"))
-        };
         let mut stream = UnixStream::connect(&self.socket)
             .await
             .map_err(|error| broken("cannot connect", &error))?;

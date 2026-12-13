@@ -86,7 +86,7 @@ pub use dialect::{
 // ADR 0050 (C1): the tool contribution contract and its classification table.
 pub use contribution::{
     AssembledTool, Availability, AvailabilityContext, CONNECTED_TOOL_PREFIX, ContributionError,
-    EFFECT_TABLE, EffectClass, EffectDeclaration, NetClass, ToolAssembly,
+    EFFECT_TABLE, EffectClass, EffectDeclaration, NetClass, ToolAssembly, ToolAssemblyError,
     ToolContributor as SessionToolContributor, ToolEffect, ToolIdentity, ToolLoadMode, ToolSpec,
     assemble as assemble_tools, classification_table_markdown, declare_effects, effect_class,
     load_mode, net_class,
