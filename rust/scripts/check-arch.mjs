@@ -87,6 +87,7 @@ const LAYERS = {
   "agentkit-memory": 3,
   "agentkit-native-exec": 3,
   "agentkit-workspaces": 3,
+  "agentkit-screen": 3,
   "agentkit-store": 4,
   "agentkit-providers": 4,
   "agentkit-toolpacks-coding": 4,

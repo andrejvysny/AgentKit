@@ -1,0 +1,109 @@
+pub mod agentkit_screen
+pub mod agentkit_screen::frames
+pub enum agentkit_screen::frames::Codec
+pub agentkit_screen::frames::Codec::Jpeg
+pub agentkit_screen::frames::Codec::Png
+pub struct agentkit_screen::frames::EncodedFrame
+pub agentkit_screen::frames::EncodedFrame::header: agentkit_screen::frames::Header
+pub agentkit_screen::frames::EncodedFrame::payload: alloc::boxed::Box<[u8]>
+pub struct agentkit_screen::frames::FrameStream
+pub agentkit_screen::frames::FrameStream::channel: u128
+pub agentkit_screen::frames::FrameStream::epochs: agentkit_screen::Epochs
+pub struct agentkit_screen::frames::Header
+pub agentkit_screen::frames::Header::captured_ms: u64
+pub agentkit_screen::frames::Header::codec: agentkit_screen::frames::Codec
+pub agentkit_screen::frames::Header::encoded_bytes: u32
+pub agentkit_screen::frames::Header::height: u32
+pub agentkit_screen::frames::Header::sequence: u64
+pub agentkit_screen::frames::Header::stream: agentkit_screen::frames::FrameStream
+pub agentkit_screen::frames::Header::width: u32
+impl agentkit_screen::frames::Header
+pub fn agentkit_screen::frames::Header::rgba_len(&self, u32, u32) -> core::option::Option<usize>
+pub struct agentkit_screen::frames::PreviewQueue
+impl agentkit_screen::frames::PreviewQueue
+pub fn agentkit_screen::frames::PreviewQueue::close(&mut self)
+pub fn agentkit_screen::frames::PreviewQueue::latest(&mut self) -> core::option::Option<agentkit_screen::frames::EncodedFrame>
+pub fn agentkit_screen::frames::PreviewQueue::new(agentkit_screen::frames::FrameStream) -> Self
+pub fn agentkit_screen::frames::PreviewQueue::receive(&mut self, agentkit_screen::frames::Header, impl alloc::io::read::Read) -> core::io::error::Result<()>
+pub enum agentkit_screen::Delivery
+pub agentkit_screen::Delivery::Conflict
+pub agentkit_screen::Delivery::Delivered
+pub agentkit_screen::Delivery::NotDispatched
+pub agentkit_screen::Delivery::Uncertain
+pub enum agentkit_screen::Error
+pub agentkit_screen::Error::Authority
+pub agentkit_screen::Error::Conflict
+pub agentkit_screen::Error::Observation
+pub agentkit_screen::Error::RevokeUnacknowledged
+pub agentkit_screen::Error::State
+pub agentkit_screen::Error::StopUnproven
+pub agentkit_screen::Error::Uncertain
+pub enum agentkit_screen::Holder
+pub agentkit_screen::Holder::Agent
+pub agentkit_screen::Holder::Human
+pub agentkit_screen::Holder::None
+pub enum agentkit_screen::InjectResult
+pub agentkit_screen::InjectResult::AckLost
+pub agentkit_screen::InjectResult::Acknowledged
+pub agentkit_screen::InjectResult::Refused
+pub enum agentkit_screen::Lifecycle
+pub agentkit_screen::Lifecycle::Agent
+pub agentkit_screen::Lifecycle::Fenced
+pub agentkit_screen::Lifecycle::Human
+pub agentkit_screen::Lifecycle::Paused
+pub agentkit_screen::Lifecycle::Ready
+pub agentkit_screen::Lifecycle::Stopped
+pub agentkit_screen::Lifecycle::Stopping
+pub agentkit_screen::Lifecycle::TakingOver
+pub enum agentkit_screen::Verification
+pub agentkit_screen::Verification::Failed
+pub agentkit_screen::Verification::Pending
+pub agentkit_screen::Verification::Unverified
+pub agentkit_screen::Verification::Verified
+pub struct agentkit_screen::Action
+pub agentkit_screen::Action::epochs: agentkit_screen::Epochs
+pub agentkit_screen::Action::fingerprint: u128
+pub agentkit_screen::Action::observation: agentkit_screen::ObservationId
+pub agentkit_screen::Action::operation: agentkit_screen::OperationId
+pub struct agentkit_screen::Epochs
+pub agentkit_screen::Epochs::controller: u64
+pub agentkit_screen::Epochs::fence: u64
+pub agentkit_screen::Epochs::generation: u64
+pub agentkit_screen::Epochs::geometry: u64
+pub struct agentkit_screen::Observation
+pub agentkit_screen::Observation::captured_at: agentkit_screen::Tick
+pub agentkit_screen::Observation::epochs: agentkit_screen::Epochs
+pub agentkit_screen::Observation::geometry_revision: u64
+pub agentkit_screen::Observation::id: agentkit_screen::ObservationId
+pub struct agentkit_screen::Receipt
+pub agentkit_screen::Receipt::delivery: agentkit_screen::Delivery
+pub agentkit_screen::Receipt::fingerprint: u128
+pub agentkit_screen::Receipt::operation: agentkit_screen::OperationId
+pub agentkit_screen::Receipt::verification: agentkit_screen::Verification
+pub struct agentkit_screen::Session
+impl agentkit_screen::Session
+pub fn agentkit_screen::Session::act<T: agentkit_screen::Transport>(&mut self, &mut T, agentkit_screen::Action) -> core::result::Result<agentkit_screen::Receipt, agentkit_screen::Error>
+pub fn agentkit_screen::Session::epochs(&self) -> agentkit_screen::Epochs
+pub fn agentkit_screen::Session::grant_agent(&mut self, bool) -> core::result::Result<(), agentkit_screen::Error>
+pub fn agentkit_screen::Session::has_uncertain_effect(&self) -> bool
+pub fn agentkit_screen::Session::holder(&self) -> agentkit_screen::Holder
+pub fn agentkit_screen::Session::lifecycle(&self) -> agentkit_screen::Lifecycle
+pub fn agentkit_screen::Session::new(agentkit_screen::Epochs, agentkit_screen::Tick, agentkit_screen::Tick) -> Self
+pub fn agentkit_screen::Session::observe<T: agentkit_screen::Transport>(&mut self, &T) -> core::result::Result<agentkit_screen::Observation, agentkit_screen::Error>
+pub fn agentkit_screen::Session::pause<T: agentkit_screen::Transport>(&mut self, &mut T) -> core::result::Result<(), agentkit_screen::Error>
+pub fn agentkit_screen::Session::receipt(&self, agentkit_screen::OperationId) -> core::option::Option<&agentkit_screen::Receipt>
+pub fn agentkit_screen::Session::reconcile<T: agentkit_screen::Transport>(&mut self, &T, agentkit_screen::OperationId) -> core::result::Result<agentkit_screen::Receipt, agentkit_screen::Error>
+pub fn agentkit_screen::Session::return_to_agent<T: agentkit_screen::Transport>(&mut self, &mut T) -> core::result::Result<agentkit_screen::Observation, agentkit_screen::Error>
+pub fn agentkit_screen::Session::stop<T: agentkit_screen::Transport>(&mut self, &mut T) -> core::result::Result<(), agentkit_screen::Error>
+pub fn agentkit_screen::Session::take_over<T: agentkit_screen::Transport>(&mut self, &mut T) -> core::result::Result<(), agentkit_screen::Error>
+pub fn agentkit_screen::Session::verify(&mut self, agentkit_screen::OperationId, agentkit_screen::Verification) -> core::result::Result<agentkit_screen::Receipt, agentkit_screen::Error>
+pub trait agentkit_screen::Transport
+pub fn agentkit_screen::Transport::inject(&mut self, agentkit_screen::Action, agentkit_screen::Tick) -> agentkit_screen::InjectResult
+pub fn agentkit_screen::Transport::lookup_receipt(&self, agentkit_screen::OperationId, u128) -> core::option::Option<agentkit_screen::Delivery>
+pub fn agentkit_screen::Transport::monotonic_now(&self) -> agentkit_screen::Tick
+pub fn agentkit_screen::Transport::release_all_inputs(&mut self, agentkit_screen::Epochs) -> bool
+pub fn agentkit_screen::Transport::revoke(&mut self, agentkit_screen::Epochs) -> bool
+pub fn agentkit_screen::Transport::stop(&mut self) -> bool
+pub type agentkit_screen::ObservationId = u128
+pub type agentkit_screen::OperationId = u128
+pub type agentkit_screen::Tick = u64
