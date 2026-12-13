@@ -121,10 +121,30 @@ async fn redirect_to_private_hostname_is_blocked() {
         _ => Resp::html("<p>secret</p>"),
     });
     PORT.set(stub.port).unwrap();
-    let res = client(local_config(&stub), resolver)
-        .get(url(&stub.url("/go")), &CancellationToken::new())
+    let client = client(local_config(&stub), resolver);
+    let start = url(&stub.url("/go"));
+    let cancel = CancellationToken::new();
+    let result = client.get(start.clone(), &cancel).await;
+    assert!(
+        matches!(result, Err(FetchError::PolicyDenied)),
+        "{result:?}"
+    );
+
+    // Even an explicit origin grant must not override address filtering.
+    struct ApprovedRedirect;
+    #[async_trait::async_trait]
+    impl agentkit_toolpacks_web::fetch::FetchBudget for ApprovedRedirect {
+        fn try_consume_fetch(&self, _: &str) -> bool {
+            true
+        }
+        async fn authorize_fetch_hop(&self, _: &str, from: &Url, to: &Url) -> bool {
+            from == to || to.host_str() == Some("evil.test")
+        }
+    }
+    let result = client
+        .get_authorized(start, &cancel, "run", &ApprovedRedirect)
         .await;
-    assert!(matches!(res, Err(FetchError::Blocked(_))), "{res:?}");
+    assert!(matches!(result, Err(FetchError::Blocked(_))), "{result:?}");
 }
 
 static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();

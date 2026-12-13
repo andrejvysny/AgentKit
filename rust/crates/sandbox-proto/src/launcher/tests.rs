@@ -171,7 +171,7 @@ fn wire_shapes_are_tagged_snake_case() {
     };
     assert_eq!(
         serde_json::to_value(RequestEnvelope::new(4, reset)).unwrap(),
-        json!({"id": 4, "body": {"type": "reset_home", "workspace_id": "019a7c3e-ws"}})
+        json!({"id": 4, "body": {"type": "v3_reset_home", "workspace_id": "019a7c3e-ws"}})
     );
     let fence = Request::Fence {
         workspace_id: "019a7c3e-ws".into(),
@@ -179,7 +179,7 @@ fn wire_shapes_are_tagged_snake_case() {
     };
     assert_eq!(
         serde_json::to_value(RequestEnvelope::new(4, fence)).unwrap(),
-        json!({"id": 4, "body": {"type": "fence", "workspace_id": "019a7c3e-ws", "fence_epoch": 9}})
+        json!({"id": 4, "body": {"type": "v3_fence", "workspace_id": "019a7c3e-ws", "fence_epoch": 9}})
     );
     assert_eq!(
         serde_json::to_value(Reply::Fenced { current: 9 }).unwrap(),
@@ -199,10 +199,10 @@ fn wire_shapes_are_tagged_snake_case() {
 fn refuses_requests_outside_the_closed_api() {
     for bad in [
         json!({"type": "run", "image": "evil"}),
-        json!({"type": "ensure", "workspace_id": "w", "generation": 1, "image_digest": "d"}),
-        json!({"type": "ensure", "workspace_id": "w", "generation": 1, "image_digest": "d", "tier": {"cpus_milli": 1, "memory_bytes": 1, "pids": 1}}),
-        json!({"type": "fence", "workspace_id": "w"}),
-        json!({"type": "stop", "workspace_id": "w", "generation": -1, "grace_ms": 0}),
+        json!({"type": "v3_ensure", "workspace_id": "w", "generation": 1, "image_digest": "d"}),
+        json!({"type": "v3_ensure", "workspace_id": "w", "generation": 1, "image_digest": "d", "tier": {"cpus_milli": 1, "memory_bytes": 1, "pids": 1}}),
+        json!({"type": "v3_fence", "workspace_id": "w"}),
+        json!({"type": "v3_stop", "workspace_id": "w", "generation": -1, "grace_ms": 0}),
     ] {
         assert!(
             serde_json::from_value::<Request>(bad.clone()).is_err(),
@@ -214,12 +214,15 @@ fn refuses_requests_outside_the_closed_api() {
 #[test]
 fn inventory_is_a_bare_tagged_request() {
     let inventory = serde_json::to_value(RequestEnvelope::new(9, Request::Inventory)).unwrap();
-    assert_eq!(inventory, json!({"id": 9, "body": {"type": "inventory"}}));
+    assert_eq!(
+        inventory,
+        json!({"id": 9, "body": {"type": "v3_inventory"}})
+    );
 }
 
 #[test]
 fn an_unconditional_stop_omits_the_epoch_condition() {
-    let stop = json!({"type": "stop", "workspace_id": "w", "generation": 1, "grace_ms": 0});
+    let stop = json!({"type": "v3_stop", "workspace_id": "w", "generation": 1, "grace_ms": 0});
     let decoded: Request = serde_json::from_value(stop.clone()).unwrap();
     assert!(matches!(decoded, Request::Stop { if_epoch: None, .. }));
     assert_eq!(serde_json::to_value(decoded).unwrap(), stop);
