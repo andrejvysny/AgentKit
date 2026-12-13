@@ -12,8 +12,9 @@
 mod classification;
 
 pub use classification::{
-    CONNECTED_TOOL_PREFIX, EFFECT_TABLE, EffectClass, NetClass, ToolLoadMode,
-    classification_table_markdown, effect_class, load_mode, net_class,
+    CONNECTED_TOOL_PREFIX, EFFECT_TABLE, EffectClass, EffectDeclaration, NetClass, ToolEffect,
+    ToolLoadMode, classification_table_markdown, declare_effects, effect_class, load_mode,
+    net_class,
 };
 
 use crate::{LegacyName, RegistryError, Tool, ToolRegistry, Toolset};
@@ -36,6 +37,10 @@ pub enum ContributionError {
     /// The tool's `effect` is outside the contract vocabulary.
     #[error("tool {name} declares effect {effect}, which is neither read nor write")]
     UnknownEffect { name: String, effect: String },
+    /// The capability has no authority-effect declaration; callers must
+    /// refuse it or add an explicit declaration before policy evaluation.
+    #[error("tool {name} has unclassified capability {capability}")]
+    UnclassifiedCapability { name: String, capability: String },
     /// The contributor could not answer; the context is the reason.
     #[error("contributor {namespace} failed: {reason}")]
     Failed { namespace: String, reason: String },
@@ -93,6 +98,7 @@ impl fmt::Debug for Availability {
 pub struct ToolSpec {
     tool: Arc<dyn Tool>,
     effect: EffectClass,
+    effects: EffectDeclaration,
     net: NetClass,
     load: ToolLoadMode,
     availability: Availability,
@@ -109,10 +115,12 @@ impl ToolSpec {
                 effect: definition.effect.clone(),
             })?;
         let net = net_class(definition);
+        let effects = declare_effects(&definition.name, &definition.capability, &definition.effect);
         let load = load_mode(tool.loading(), tool.toolset());
         Ok(Self {
             tool,
             effect,
+            effects,
             net,
             load,
             availability: Availability::Always,
@@ -148,6 +156,13 @@ impl ToolSpec {
 
     pub fn effect(&self) -> EffectClass {
         self.effect
+    }
+
+    /// Authority-relevant side effects, derived from the declared
+    /// capability. `Unclassified` means policy must refuse or explicitly
+    /// handle this contributor before allowing execution.
+    pub fn effects(&self) -> &EffectDeclaration {
+        &self.effects
     }
 
     pub fn net(&self) -> NetClass {
@@ -288,6 +303,22 @@ impl ToolAssembly {
             .iter()
             .map(|tool| tool.spec.name().to_owned())
             .collect()
+    }
+
+    /// Refuse to pass an opaque tool into a policy evaluator. This is
+    /// intentionally separate from assembly so hosts can migrate existing
+    /// contributors and provide an explicit mapping before enforcing it.
+    pub fn validate_effect_declarations(&self) -> Result<(), ContributionError> {
+        for assembled in &self.tools {
+            if !assembled.spec.effects().is_classified() {
+                let definition = assembled.spec.tool().definition();
+                return Err(ContributionError::UnclassifiedCapability {
+                    name: definition.name.clone(),
+                    capability: definition.capability.clone(),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Build the registry. Every tool, direct or deferred, passes through

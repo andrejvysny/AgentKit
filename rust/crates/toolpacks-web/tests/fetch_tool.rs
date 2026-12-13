@@ -4,6 +4,7 @@ mod fetch_support;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use url::Url;
 
 use agentkit_core::{Tool, ToolContext, ToolLimits, ToolResult};
 use agentkit_toolpacks_web::fetch::{FetchBudget, WebFetchTool};
@@ -15,6 +16,7 @@ const ARTICLE: &str = include_str!("fixtures/fetch/article.html");
 
 struct Budget(Mutex<u32>, Mutex<HashSet<String>>);
 
+#[async_trait::async_trait]
 impl FetchBudget for Budget {
     fn try_consume_fetch(&self, run_id: &str) -> bool {
         self.1.lock().unwrap().insert(run_id.to_owned());
@@ -24,6 +26,26 @@ impl FetchBudget for Budget {
         }
         *left -= 1;
         true
+    }
+}
+
+struct RedirectPolicy {
+    requests: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl FetchBudget for RedirectPolicy {
+    fn try_consume_fetch(&self, _run_id: &str) -> bool {
+        true
+    }
+
+    async fn authorize_fetch_hop(&self, run_id: &str, from: &Url, to: &Url) -> bool {
+        assert_eq!(run_id, "run-1");
+        self.requests
+            .lock()
+            .unwrap()
+            .push(to.host_str().unwrap().to_owned());
+        from.origin() == to.origin()
     }
 }
 
@@ -258,6 +280,39 @@ async fn failure_mapping() {
     assert_eq!(
         message(&r),
         "The page could not be fetched (too many redirects). Try another source."
+    );
+}
+
+#[tokio::test]
+async fn redirect_destination_is_rechecked_before_network_contact() {
+    let destination_paths = Arc::new(Mutex::new(Vec::new()));
+    let seen_destination = destination_paths.clone();
+    let destination = serve(move |path| {
+        seen_destination.lock().unwrap().push(path.to_owned());
+        Resp::new(Some("text/plain"), "secret")
+    });
+    let target = destination.url("/secret");
+    let source_paths = Arc::new(Mutex::new(Vec::new()));
+    let seen_source = source_paths.clone();
+    let source = serve(move |path| {
+        seen_source.lock().unwrap().push(path.to_owned());
+        Resp::redirect(&target)
+    });
+    let policy = Arc::new(RedirectPolicy {
+        requests: Mutex::new(Vec::new()),
+    });
+    let mut cfg = local_config(&destination);
+    cfg.allowed_ports.push(source.port);
+    let c = client(cfg, FakeResolver::new(&[]));
+    let t = WebFetchTool::new(Arc::new(c), Some(policy.clone()));
+    let result = run(&t, json!({"url": source.url("/start")})).await;
+    assert!(!result.ok, "{result:?}");
+    assert_eq!(code(&result), "fetch_destination_not_approved");
+    assert_eq!(*source_paths.lock().unwrap(), vec!["/start"]);
+    assert!(destination_paths.lock().unwrap().is_empty());
+    assert_eq!(
+        *policy.requests.lock().unwrap(),
+        vec!["127.0.0.1", "127.0.0.1"]
     );
 }
 

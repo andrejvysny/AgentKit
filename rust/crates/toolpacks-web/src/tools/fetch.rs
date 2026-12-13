@@ -138,6 +138,10 @@ fn from_fetch_error(error: &FetchError, limits: &ToolLimits) -> ToolResult {
         FetchError::Timeout => ("fetch_failed", TIMEOUT_MESSAGE.to_owned()),
         FetchError::TooManyRedirects => ("fetch_failed", failed_message("too many redirects")),
         FetchError::Cancelled => ("cancelled", "The fetch was cancelled.".to_owned()),
+        FetchError::PolicyDenied => (
+            "fetch_destination_not_approved",
+            "The page redirected to a destination that has not been approved. Ask the user to approve that URL, then retry the fetch directly.".to_owned(),
+        ),
     };
     fail(code, &message, limits)
 }
@@ -181,11 +185,24 @@ impl Tool for WebFetchTool {
                 limits,
             ));
         }
-        let fetched = match self
-            .client
-            .get(args.url.clone(), &context.cancellation)
-            .await
-        {
+        let fetched_result = match &self.budget {
+            Some(budget) => {
+                self.client
+                    .get_authorized(
+                        args.url.clone(),
+                        &context.cancellation,
+                        &context.run_id,
+                        budget.as_ref(),
+                    )
+                    .await
+            }
+            None => {
+                self.client
+                    .get(args.url.clone(), &context.cancellation)
+                    .await
+            }
+        };
+        let fetched = match fetched_result {
             Ok(body) => body,
             Err(error) => return Ok(from_fetch_error(&error, limits)),
         };

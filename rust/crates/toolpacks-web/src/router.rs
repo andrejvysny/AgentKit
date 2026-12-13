@@ -226,6 +226,7 @@ impl BackendRouter {
     }
 }
 
+#[async_trait::async_trait]
 impl crate::fetch::FetchBudget for BackendRouter {
     fn try_consume_fetch(&self, run_id: &str) -> bool {
         BackendRouter::try_consume_fetch(self, run_id)
