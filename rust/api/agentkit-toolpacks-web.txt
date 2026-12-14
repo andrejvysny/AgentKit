@@ -163,6 +163,7 @@ pub agentkit_toolpacks_web::NetDecision::Ask
 pub agentkit_toolpacks_web::NetDecision::Deny
 pub enum agentkit_toolpacks_web::RouterError
 pub agentkit_toolpacks_web::RouterError::AllFailed(alloc::vec::Vec<(agentkit_toolpacks_web::BackendId, agentkit_toolpacks_web::BackendError)>)
+pub agentkit_toolpacks_web::RouterError::Authority
 pub agentkit_toolpacks_web::RouterError::BudgetExhausted
 impl core::error::Error for agentkit_toolpacks_web::RouterError
 impl core::fmt::Display for agentkit_toolpacks_web::RouterError

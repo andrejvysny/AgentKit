@@ -91,7 +91,7 @@ pub use contribution::{
     assemble as assemble_tools, classification_table_markdown, declare_effects, effect_class,
     load_mode, net_class,
 };
-pub use dispatch::{DispatchFence, DispatchGuard};
+pub use dispatch::{DispatchFence, DispatchGuard, EffectAuthority, EffectRequest};
 pub use examples_render::{ExampleLane, RenderedExamples, presented_description, render_examples};
 pub use layout::{
     CHILD_CACHE_SEED_KEY, Freeze, LayoutError, PrefixDigests, PromptLayout, SEGMENT_METADATA_KEY,

@@ -2,7 +2,10 @@
 //!
 //! This crate deliberately owns no identity, persistence, viewer, or VM implementation.
 //! The caller supplies authenticated bindings and a last-hop [`Transport`].
+pub mod channels;
+pub mod durable;
 pub mod frames;
+pub mod vision;
 use std::collections::BTreeMap;
 
 use thiserror::Error;
@@ -114,11 +117,15 @@ pub enum Error {
     RevokeUnacknowledged,
     #[error("stop could not be proven; session is fenced")]
     StopUnproven,
+    #[error("durable Screen journal failed")]
+    Persistence,
+    #[error("correction limit reached after verified failure")]
+    CorrectionLimit,
 }
 
-/// Serializable-by-owner session state. Clone represents a durable snapshot in tests;
-/// production callers must persist each state mutation before acknowledging it.
-#[derive(Clone, Debug)]
+/// Ephemeral authority state. It is intentionally not cloneable or serializable;
+/// restart creates a fresh session and requires fresh owner authorization.
+#[derive(Debug)]
 pub struct Session {
     epochs: Epochs,
     lifecycle: Lifecycle,
@@ -156,7 +163,7 @@ impl Session {
         self.holder
     }
 
-    pub fn grant_agent(&mut self, explicitly_approved: bool) -> Result<(), Error> {
+    pub(crate) fn grant_agent(&mut self, explicitly_approved: bool) -> Result<(), Error> {
         if self.lifecycle != Lifecycle::Ready || self.unresolved || !explicitly_approved {
             return Err(Error::State);
         }
@@ -165,7 +172,7 @@ impl Session {
         Ok(())
     }
 
-    pub fn observe<T: Transport>(&mut self, transport: &T) -> Result<Observation, Error> {
+    pub(crate) fn observe<T: Transport>(&mut self, transport: &T) -> Result<Observation, Error> {
         let at = transport.monotonic_now();
         if self.lifecycle != Lifecycle::Agent
             || self.holder != Holder::Agent
@@ -186,7 +193,7 @@ impl Session {
         Ok(observation)
     }
 
-    pub fn act<T: Transport>(
+    pub(crate) fn act<T: Transport>(
         &mut self,
         transport: &mut T,
         action: Action,
@@ -201,25 +208,7 @@ impl Session {
             }
             return Ok(old.clone());
         }
-        if self.unresolved {
-            return Err(Error::Uncertain);
-        }
-        let now = transport.monotonic_now();
-        let obs = self
-            .observation
-            .filter(|o| o.id == action.observation)
-            .ok_or(Error::Observation)?;
-        if self.lifecycle != Lifecycle::Agent
-            || self.holder != Holder::Agent
-            || action.epochs != self.epochs
-            || obs.epochs != self.epochs
-            || obs.geometry_revision != self.epochs.geometry
-            || now < obs.captured_at
-            || now - obs.captured_at > self.observation_max_age
-            || now >= self.lease_deadline
-        {
-            return Err(Error::Observation);
-        }
+        self.validate_action(transport, action)?;
         // A transport unwind may occur after injection. Preserve an unresolved
         // receipt and invalidate every observation before crossing that boundary.
         self.observation = None;
@@ -240,7 +229,46 @@ impl Session {
         Ok(receipt.clone())
     }
 
-    pub fn verify(
+    pub(crate) fn validate_action<T: Transport>(
+        &self,
+        transport: &T,
+        action: Action,
+    ) -> Result<(), Error> {
+        if self.unresolved {
+            return Err(Error::Uncertain);
+        }
+        let now = transport.monotonic_now();
+        let obs = self
+            .observation
+            .filter(|o| o.id == action.observation)
+            .ok_or(Error::Observation)?;
+        if self.lifecycle != Lifecycle::Agent
+            || self.holder != Holder::Agent
+            || action.epochs != self.epochs
+            || obs.epochs != self.epochs
+            || obs.geometry_revision != self.epochs.geometry
+            || now < obs.captured_at
+            || now - obs.captured_at > self.observation_max_age
+            || now >= self.lease_deadline
+        {
+            return Err(Error::Observation);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn lease_deadline(&self) -> Tick {
+        self.lease_deadline
+    }
+
+    pub(crate) fn restore_receipt(&mut self, receipt: Receipt) {
+        self.receipts.insert(receipt.operation, receipt);
+        self.unresolved = self
+            .receipts
+            .values()
+            .any(|receipt| receipt.delivery == Delivery::Uncertain);
+    }
+
+    pub(crate) fn verify(
         &mut self,
         operation: OperationId,
         result: Verification,
@@ -263,30 +291,8 @@ impl Session {
         Ok(receipt.clone())
     }
 
-    /// Apply an independently obtained bridge receipt. This never resends the operation.
-    pub fn reconcile<T: Transport>(
-        &mut self,
-        transport: &T,
-        operation: OperationId,
-    ) -> Result<Receipt, Error> {
-        let receipt = self.receipts.get_mut(&operation).ok_or(Error::State)?;
-        if receipt.delivery != Delivery::Uncertain || !self.unresolved {
-            return Err(Error::State);
-        }
-        let delivery = transport
-            .lookup_receipt(operation, receipt.fingerprint)
-            .ok_or(Error::Uncertain)?;
-        if matches!(delivery, Delivery::Uncertain | Delivery::Conflict) {
-            return Err(Error::Uncertain);
-        }
-        receipt.delivery = delivery;
-        receipt.verification = Verification::Pending;
-        self.unresolved = false;
-        Ok(receipt.clone())
-    }
-
     /// Owner preemption: agent work is fenced before queued input is flushed and keys released.
-    pub fn take_over<T: Transport>(&mut self, transport: &mut T) -> Result<(), Error> {
+    pub(crate) fn take_over<T: Transport>(&mut self, transport: &mut T) -> Result<(), Error> {
         if !matches!(
             self.lifecycle,
             Lifecycle::Agent | Lifecycle::Paused | Lifecycle::Ready
@@ -308,7 +314,7 @@ impl Session {
     }
 
     /// Agent return requires a new epoch and a fresh observation after owner input is revoked.
-    pub fn return_to_agent<T: Transport>(
+    pub(crate) fn return_to_agent<T: Transport>(
         &mut self,
         transport: &mut T,
     ) -> Result<Observation, Error> {
@@ -331,7 +337,7 @@ impl Session {
         })
     }
 
-    pub fn pause<T: Transport>(&mut self, transport: &mut T) -> Result<(), Error> {
+    pub(crate) fn pause<T: Transport>(&mut self, transport: &mut T) -> Result<(), Error> {
         if !matches!(self.lifecycle, Lifecycle::Agent | Lifecycle::Human) {
             return Err(Error::State);
         }
@@ -346,7 +352,7 @@ impl Session {
         Ok(())
     }
 
-    pub fn stop<T: Transport>(&mut self, transport: &mut T) -> Result<(), Error> {
+    pub(crate) fn stop<T: Transport>(&mut self, transport: &mut T) -> Result<(), Error> {
         if self.lifecycle == Lifecycle::Stopped {
             return Ok(());
         }
@@ -566,33 +572,6 @@ mod tests {
         assert_eq!(s.lifecycle, Lifecycle::Stopped);
     }
 
-    #[test]
-    fn reconciliation_clears_uncertainty_without_resending() {
-        let mut s = session();
-        let mut t = fake();
-        s.grant_agent(true).unwrap();
-        t.now = 1;
-        let o = s.observe(&t).unwrap();
-        t.next = InjectResult::AckLost;
-        s.act(&mut t, action(o, 7, 2)).unwrap();
-        assert_eq!(
-            {
-                t.lookup = Some(Delivery::Delivered);
-                s.reconcile(&t, 7)
-            }
-            .unwrap()
-            .delivery,
-            Delivery::Delivered
-        );
-        assert_eq!(t.dispatches, [7]);
-        t.now = 3;
-        let o = s.observe(&t).unwrap();
-        assert_eq!(
-            s.act(&mut t, action(o, 8, 4)).unwrap().delivery,
-            Delivery::Uncertain
-        );
-        assert_eq!(t.dispatches, [7, 8]);
-    }
     #[test]
     fn stop_unproven_keeps_session_fenced() {
         let mut s = session();

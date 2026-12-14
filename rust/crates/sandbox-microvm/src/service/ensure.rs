@@ -123,6 +123,7 @@ impl Service {
             .map_err(ServiceError::DisksHeld)?;
         let slot = self.creating.lock().await;
         self.refuse_at_capacity()?;
+        self.admit_storage(ws)?;
         image
             .check_unchanged()
             .map_err(ServiceError::ImageMismatch)?;

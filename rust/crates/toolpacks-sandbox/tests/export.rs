@@ -50,6 +50,7 @@ fn assert_shows_the_content(preview: &str) {
     let digest = Sha256::of(CONTENT.as_bytes());
     for needle in [
         "Export this file from the sandbox to the user?".to_owned(),
+        "Destination: chat chat-1".to_owned(),
         "\nPath: /workspace/chats/c1/out/report.csv\n".to_owned(),
         "\nTitle: Report\n".to_owned(),
         format!("Size: {} bytes", CONTENT.len()),
@@ -296,6 +297,7 @@ async fn a_file_name_cannot_write_lines_into_the_card() {
         lines,
         [
             "Export this file from the sandbox to the user?".to_owned(),
+            "Destination: chat chat-1".to_owned(),
             format!("Path: /workspace/chats/c1/{escaped}"),
             format!("Title: {escaped}"),
             "Size: 7 bytes".to_owned(),
@@ -417,4 +419,43 @@ async fn a_path_too_long_for_the_card_is_refused() {
         reason.starts_with("invalid_arguments: the path is"),
         "{reason}"
     );
+}
+
+#[tokio::test]
+async fn an_answer_cannot_be_retargeted_to_another_chat_or_run() {
+    for change_chat in [true, false] {
+        let world = world_with_file(SandboxMode::AskBeforeChanges).await;
+        ask(&world).await;
+        world.grants.approve("c1", &args());
+        let tools = world.stage().await;
+        let mut context = call("c1", Some("exec-x"));
+        if change_chat {
+            context.chat_id = Some("different".into());
+        } else {
+            context.run_id = "different".into();
+        }
+        let done = tools["sandbox_export_file"]
+            .execute(context, args())
+            .await
+            .unwrap();
+        assert_eq!(data(&done)["errorCode"], "export_stale");
+        assert_eq!(world.sink.count(), 0);
+    }
+}
+
+#[tokio::test]
+async fn switching_between_writable_modes_invalidates_an_approval() {
+    let world = world_with_file(SandboxMode::AskBeforeChanges).await;
+    ask(&world).await;
+    world.grants.approve("c1", &args());
+    world
+        .resolver
+        .set(Some(chat_binding(SandboxMode::FullAccess)));
+    let tools = world.stage().await;
+    let done = tools["sandbox_export_file"]
+        .execute(call("c1", Some("exec-x")), args())
+        .await
+        .unwrap();
+    assert_eq!(data(&done)["errorCode"], "export_stale");
+    assert_eq!(world.sink.count(), 0);
 }

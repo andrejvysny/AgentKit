@@ -85,6 +85,9 @@ impl Fixture {
             kernel,
             root,
         );
+        // Keep real sparse-growth reservations small on constrained CI hosts.
+        config.workspace_disk_bytes = 1024 * 1024 * 1024;
+        config.home_disk_bytes = 256 * 1024 * 1024;
         config.connect_timeout = Duration::from_secs(5);
         Self {
             scratch,

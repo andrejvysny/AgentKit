@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use agentkit_egress::DenialReason;
 use support::{
     NOW_MS, PUBLIC, client_hello, closes_within, config, echo_upstream, greet, ip, read_all,
-    round_trip, start, target, within,
+    round_trip, sink_upstream, start, target, within,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -145,6 +145,26 @@ async fn a_revoke_closes_open_tunnels_to_that_target_only() {
 
     let (_client, head) = h.connect("example.test:443").await;
     assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
+}
+
+#[tokio::test]
+async fn a_rapid_revoke_and_regrant_does_not_restore_an_old_tunnel() {
+    let h = start(config());
+    let (sink, received) = sink_upstream().await;
+    h.route_name("example.test", 443, sink);
+    let grant = target("example.test", 443);
+    h.proxy.set_policy(vec![grant.clone()]);
+    let (mut client, head) = h.connect("example.test:443").await;
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+
+    // Both updates land before the tunnel task is scheduled again. The final
+    // policy contains the target, but it is a distinct grant identity.
+    h.proxy.set_policy(Vec::new());
+    h.proxy.set_policy(vec![grant]);
+    let hello = client_hello(Some("example.test"));
+    within(client.write_all(&hello)).await.expect("hello");
+    assert!(closes_within(&mut client, Duration::from_secs(1)).await);
+    assert_eq!(received.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

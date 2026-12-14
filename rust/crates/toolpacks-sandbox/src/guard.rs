@@ -65,12 +65,12 @@ fn refusal_text(code: &str, message: &str) -> String {
 }
 
 /// The export card. `path` and `title` are already escaped.
-fn export_preview(path: &str, title: &str, file: &ExportFile) -> String {
+fn export_preview(path: &str, title: &str, destination: &str, file: &ExportFile) -> String {
     let text = std::str::from_utf8(&file.bytes)
         .ok()
         .filter(|text| !text.contains('\0'));
     let mut preview = format!(
-        "Export this file from the sandbox to the user?\nPath: {path}\nTitle: {title}\nSize: {} bytes\nType: {}\nSHA-256: {}",
+        "Export this file from the sandbox to the user?\nDestination: {destination}\nPath: {path}\nTitle: {title}\nSize: {} bytes\nType: {}\nSHA-256: {}",
         file.size,
         if text.is_some() { "text" } else { "binary" },
         file.sha256
@@ -84,7 +84,13 @@ fn export_preview(path: &str, title: &str, file: &ExportFile) -> String {
 
 /// The ask about exporting `current` from `path` under the call's title,
 /// or why the call is refused before anything is asked.
-fn new_export_ask(input: &Value, path: &str, current: &ExportFile) -> Result<NewAsk, String> {
+fn new_export_ask(
+    input: &Value,
+    path: &str,
+    current: &ExportFile,
+    binding: &SandboxBinding,
+    chat_id: Option<String>,
+) -> Result<NewAsk, String> {
     let title = export_title(input, path).map_err(|r| refusal_text(&r.code, &r.message))?;
     let shown_path = card::field(path);
     let chars = shown_path.chars().count();
@@ -94,12 +100,24 @@ fn new_export_ask(input: &Value, path: &str, current: &ExportFile) -> Result<New
         );
         return Err(refusal_text("invalid_arguments", &message));
     }
+    let destination = chat_id.as_deref().map_or_else(
+        || "owner files".to_owned(),
+        |id| format!("chat {}", card::field(id)),
+    );
+    if destination.chars().count() > CARD_PATH_MAX_CHARS {
+        return Err(refusal_text(
+            "invalid_arguments",
+            "destination exceeds the approval card limit",
+        ));
+    }
     Ok(NewAsk {
         reason: refusal_text("export_approval_required", &shown_path),
-        preview: export_preview(&shown_path, &card::field(&title), current),
+        preview: export_preview(&shown_path, &card::field(&title), &destination, current),
         shown: Shown::Export {
             path: path.to_owned(),
             sha256: current.sha256.clone(),
+            binding: Box::new(binding.clone()),
+            chat_id,
         },
     })
 }
@@ -160,16 +178,41 @@ impl SandboxPermissionGuard {
             tool: EXPORT_FILE,
             args_sha256: args,
         };
-        let new = match new_export_ask(input, &path, &current) {
+        let new = match new_export_ask(
+            input,
+            &path,
+            &current,
+            binding,
+            context.contribution.chat_id.clone(),
+        ) {
             Ok(new) => new,
             Err(reason) => return Ok(ToolGuardVerdict::Refused(reason)),
         };
         let asks = &self.shared.asks;
         if let Some(ask) = asks.stored(run, &key) {
+            if !ask.fresh() {
+                asks.forget(run, &key);
+                return Ok(ToolGuardVerdict::Refused(refusal_text(
+                    "export_stale",
+                    "the export approval expired; request a fresh review",
+                )));
+            }
             if ask.shown == new.shown {
                 return Ok(awaiting(&ask));
             }
             asks.forget(run, &key);
+            if let Shown::Export {
+                binding: previous,
+                chat_id,
+                ..
+            } = &ask.shown
+                && (previous.as_ref() != binding || chat_id != &context.contribution.chat_id)
+            {
+                return Ok(ToolGuardVerdict::Refused(refusal_text(
+                    "export_stale",
+                    "the approved export no longer matches the current agent, workspace, destination or permission mode; request a fresh review",
+                )));
+            }
             let message = format!(
                 "{path} changed after it was shown for approval; nothing was exported. Call {EXPORT_FILE} again to ask about the current content (SHA-256 {})",
                 current.sha256
@@ -214,7 +257,23 @@ impl SandboxPermissionGuard {
         };
         let asks = &self.shared.asks;
         if let Some(ask) = asks.stored(run, &key) {
-            let live = matches!(&ask.shown, Shown::Network { requests }
+            if let Shown::Network {
+                requests,
+                binding: previous,
+                chat_id,
+            } = &ask.shown
+                && (!ask.fresh()
+                    || previous.as_ref() != binding
+                    || *chat_id != context.contribution.chat_id)
+            {
+                asks.forget(run, &key);
+                asks.unshow(run, requests);
+                return Ok(ToolGuardVerdict::Refused(refusal_text(
+                    "network_stale",
+                    "the network approval expired or its scope changed. Request a fresh review",
+                )));
+            }
+            let live = matches!(&ask.shown, Shown::Network { requests, .. }
                 if requests.iter().any(|id| pending.iter().any(|p| &p.id == id)));
             if live {
                 return Ok(awaiting(&ask));
@@ -231,7 +290,11 @@ impl SandboxPermissionGuard {
         let new = NewAsk {
             reason: refusal_text("network_approval_required", &targets.join(", ")),
             preview: network_preview(&shown),
-            shown: Shown::Network { requests: ids },
+            shown: Shown::Network {
+                requests: ids,
+                binding: Box::new(binding.clone()),
+                chat_id: context.contribution.chat_id.clone(),
+            },
         };
         let ask = asks.raise(run, key, new, context.contribution.durable.clone());
         Ok(awaiting(&ask))
@@ -280,8 +343,14 @@ impl ToolGuard for SandboxPermissionGuard {
         };
         let args = args_sha256(input);
         match kind {
-            ToolKind::ExportFile => self.export_ask(context, &binding, args).await,
-            _ => self.network_ask(context, &binding, kind, args).await,
+            ToolKind::ExportFile => {
+                self.export_ask(context, &SandboxBinding { mode, ..binding }, args)
+                    .await
+            }
+            _ => {
+                self.network_ask(context, &SandboxBinding { mode, ..binding }, kind, args)
+                    .await
+            }
         }
     }
 }

@@ -476,6 +476,18 @@ pub struct agentkit_core::DispatchFence
 pub agentkit_core::DispatchFence::attempt_id: alloc::string::String
 pub agentkit_core::DispatchFence::fencing_token: u64
 pub agentkit_core::DispatchFence::task_id: alloc::string::String
+pub struct agentkit_core::EffectAuthority
+impl agentkit_core::EffectAuthority
+pub fn agentkit_core::EffectAuthority::approval_consumed(&self, u128) -> core::option::Option<bool>
+pub fn agentkit_core::EffectAuthority::approve(&self, u128, u64, agentkit_core::EffectRequest, std::time::Instant) -> bool
+pub fn agentkit_core::EffectAuthority::new(alloc::rcs::arc::Arc<dyn agentkit_core::DispatchGuard>, alloc::string::String, impl core::iter::traits::collect::IntoIterator<Item = agentkit_core::ToolEffect>) -> Self
+pub fn agentkit_core::EffectAuthority::revoke(&self, u64) -> bool
+impl agentkit_core::DispatchGuard for agentkit_core::EffectAuthority
+pub fn agentkit_core::EffectAuthority::authorize_effect<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_core::EffectRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_core::EffectAuthority::check<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_core::EffectAuthority::fence(&self) -> agentkit_core::DispatchFence
+impl core::fmt::Debug for agentkit_core::EffectAuthority
+pub fn agentkit_core::EffectAuthority::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct agentkit_core::EffectDeclaration(_)
 impl agentkit_core::EffectDeclaration
 pub fn agentkit_core::EffectDeclaration::is_classified(&self) -> bool
@@ -486,6 +498,13 @@ pub type agentkit_core::EffectDeclaration::Target = alloc::collections::btree::s
 pub fn agentkit_core::EffectDeclaration::deref(&self) -> &Self::Target
 impl<const N: usize> core::convert::From<[agentkit_core::ToolEffect; N]> for agentkit_core::EffectDeclaration
 pub fn agentkit_core::EffectDeclaration::from([agentkit_core::ToolEffect; N]) -> Self
+pub struct agentkit_core::EffectRequest
+pub agentkit_core::EffectRequest::action: alloc::string::String
+pub agentkit_core::EffectRequest::call_id: core::option::Option<alloc::string::String>
+pub agentkit_core::EffectRequest::destination: alloc::string::String
+pub agentkit_core::EffectRequest::effect: agentkit_core::ToolEffect
+pub agentkit_core::EffectRequest::payload_sha256: [u8; 32]
+pub agentkit_core::EffectRequest::run_id: alloc::string::String
 pub struct agentkit_core::ExactSession
 impl agentkit_core::SessionTree for agentkit_core::ExactSession
 pub fn agentkit_core::ExactSession::may_read<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 str, &'life2 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = bool> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
@@ -1053,8 +1072,13 @@ pub fn agentkit_core::Consultant::consult<'life0, 'async_trait>(&'life0 self, ag
 pub trait agentkit_core::ContinuationStore: core::marker::Send + core::marker::Sync
 pub fn agentkit_core::ContinuationStore::save<'life0, 'async_trait>(&'life0 self, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait agentkit_core::DispatchGuard: core::marker::Send + core::marker::Sync + core::fmt::Debug
+pub fn agentkit_core::DispatchGuard::authorize_effect<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_core::EffectRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_core::DispatchGuard::check<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_core::DispatchGuard::fence(&self) -> agentkit_core::DispatchFence
+impl agentkit_core::DispatchGuard for agentkit_core::EffectAuthority
+pub fn agentkit_core::EffectAuthority::authorize_effect<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_core::EffectRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_core::EffectAuthority::check<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_core::EffectAuthority::fence(&self) -> agentkit_core::DispatchFence
 pub trait agentkit_core::OutputStore: core::marker::Send + core::marker::Sync
 pub fn agentkit_core::OutputStore::info<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_core::OutputHandle) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_core::OutputInfo, agentkit_core::OutputError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_core::OutputStore::purge_session<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_core::PurgeReport, agentkit_core::OutputError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait

@@ -111,6 +111,24 @@ typed reasoning through native and callback providers. See
 context ceilings, Responses binding/replay behavior, and API migration. Optional
 provider/MCP lifecycle services still require explicit host composition.
 
+## Scoped encrypted secret records
+
+`agentkit-connections` provides an injected `EncryptedScopedSecretProvider` for
+hardware independent AES-256-GCM records. Its operator key must be supplied by
+the host at startup; the crate does not persist or derive that key. The record
+authenticates its UUID and every scope field (owner, origin, tool, method, and
+path). Missing keys, wrong keys, malformed records, and changed scope metadata
+fail closed. There is no plaintext fallback. Durable host adapters implement
+`SealedSecretRecordStore` and must make each replacement atomic; the included
+memory adapter is volatile and intended for tests or ephemeral use.
+
+Rotation is per record. Keep the prior operator key available until all records
+have been rotated and reopened successfully. Existing `SecretStore` entries or
+legacy host keychain values are not automatically imported into this format;
+hosts must plan and retry migration explicitly, retaining each source until a
+verified destination exists. Records cannot be recovered if the operator key is
+lost.
+
 Tool schemas retain resource `$id` and declared dialects, while ordinary JSON
 payloads in `const`, `enum`, defaults, and examples retain their literal keys.
 Unknown validation keywords, unknown formats, unsupported dialects, and ambiguous

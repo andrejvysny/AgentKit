@@ -367,3 +367,61 @@ async fn truncated_body_flags_result() {
     assert!(r.ok && r.truncated, "{r:?}");
     assert_eq!(r.data.as_ref().unwrap()["total_chars"], json!(2000));
 }
+
+#[derive(Debug)]
+struct Lease;
+#[async_trait::async_trait]
+impl agentkit_core::DispatchGuard for Lease {
+    async fn check(&self) -> Result<(), agentkit_core::CoreError> {
+        Ok(())
+    }
+    fn fence(&self) -> agentkit_core::DispatchFence {
+        agentkit_core::DispatchFence {
+            task_id: "task".into(),
+            attempt_id: "attempt".into(),
+            fencing_token: 1,
+        }
+    }
+}
+
+#[tokio::test]
+async fn same_origin_redirect_needs_a_new_effect_grant() {
+    use agentkit_core::{EffectAuthority, EffectRequest, ToolEffect};
+    use sha2::{Digest, Sha256};
+    let paths = Arc::new(Mutex::new(Vec::new()));
+    let recorded = paths.clone();
+    let stub = serve(move |path| {
+        recorded.lock().unwrap().push(path.to_owned());
+        Resp::redirect("/private")
+    });
+    let target = stub.url("/first");
+    let authority = Arc::new(EffectAuthority::new(
+        Arc::new(Lease),
+        "run-1".into(),
+        [ToolEffect::Disclosure],
+    ));
+    let request = EffectRequest {
+        run_id: "run-1".into(),
+        call_id: Some("call".into()),
+        action: "web_fetch".into(),
+        effect: ToolEffect::Disclosure,
+        destination: Url::parse(&target).unwrap().origin().ascii_serialization(),
+        payload_sha256: Sha256::digest(target.as_bytes()).into(),
+    };
+    assert!(authority.approve(
+        1,
+        1,
+        request,
+        std::time::Instant::now() + std::time::Duration::from_secs(30)
+    ));
+    let mut ctx = context();
+    ctx.dispatch_guard = Some(authority.clone());
+    ctx.tool_call_id = Some("call".into());
+    let result = tool(&stub, None)
+        .execute(ctx, json!({"url":target}))
+        .await
+        .unwrap();
+    assert_eq!(code(&result), "fetch_destination_not_approved");
+    assert_eq!(authority.approval_consumed(1), Some(true));
+    assert_eq!(*paths.lock().unwrap(), vec!["/first"]);
+}

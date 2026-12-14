@@ -24,6 +24,9 @@ pub struct EgressConfig {
     /// head itself is not counted). Never exceeded; the tunnel closes when
     /// it is reached.
     pub max_bytes_per_tunnel: u64,
+    /// Total bytes forwarded by this workspace's proxy. When the proxy is
+    /// bound with a durable ledger, spent bytes survive proxy restarts.
+    pub max_bytes_total: u64,
     /// Time to receive a complete request head, and separately the TLS
     /// ClientHello of a CONNECT tunnel; also bounds writing a refusal back.
     pub head_timeout: Duration,
@@ -49,6 +52,7 @@ impl Default for EgressConfig {
             max_pending: 32,
             tunnel_lifetime: Duration::from_secs(10 * 60),
             max_bytes_per_tunnel: 1 << 30,
+            max_bytes_total: 1 << 34,
             head_timeout: Duration::from_secs(10),
             head_max_bytes: 8 * 1024,
             connect_timeout: Duration::from_secs(10),
@@ -86,6 +90,10 @@ impl EgressConfig {
             (
                 self.max_bytes_per_tunnel > 0,
                 "max_bytes_per_tunnel must be at least 1",
+            ),
+            (
+                self.max_bytes_total > 0,
+                "max_bytes_total must be at least 1",
             ),
             (
                 !self.head_timeout.is_zero(),

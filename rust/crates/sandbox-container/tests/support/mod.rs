@@ -38,6 +38,7 @@ impl SandboxDriver for Sleeper {
 /// A config for `launcher` with short waits.
 pub fn config(launcher: &FakeLauncher) -> ContainerBackendConfig {
     ContainerBackendConfig {
+        network_budget_dir: Some(launcher.socket.parent().unwrap().join("network-budgets")),
         handshake_timeout: Duration::from_secs(5),
         request_timeout: Duration::from_secs(5),
         launcher_timeout: Duration::from_secs(10),

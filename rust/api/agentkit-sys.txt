@@ -20,6 +20,7 @@ pub fn agentkit_sys::dir::read_dir_names(&std::fs::File, usize) -> core::io::err
 pub fn agentkit_sys::dir::stat_at_nofollow(&std::fs::File, &str) -> core::io::error::Result<agentkit_sys::dir::EntryStat>
 pub fn agentkit_sys::dir::sync_dir(&std::fs::File) -> core::io::error::Result<()>
 pub mod agentkit_sys::fs
+pub fn agentkit_sys::fs::available_bytes(&std::fs::File) -> core::io::error::Result<u64>
 pub fn agentkit_sys::fs::create_new_file_at(&std::fs::File, &str, u32) -> core::io::error::Result<std::fs::File>
 pub fn agentkit_sys::fs::dir_real_path(&std::fs::File) -> core::io::error::Result<core::option::Option<std::path::PathBuf>>
 pub fn agentkit_sys::fs::link_at(&std::fs::File, &str, &str) -> core::io::error::Result<()>

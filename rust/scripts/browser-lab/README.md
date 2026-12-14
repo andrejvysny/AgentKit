@@ -42,3 +42,37 @@ current `WebviewBuilder::on_navigation` callback is synchronous, covers
 top-level navigation only, and offers neither subresource interception nor a
 pause/resume owner-approval flow. The lab does not certify production
 Tauri/WebKit ordering or isolation from non-loopback network traffic.
+
+## Disposable mediated session
+
+`mediation.py` provides a separate synchronous CDP Fetch driver used by
+`test_mediation.py`. It starts a fresh Chromium process and context, asks for
+exact normalized scheme/host/port approval on each new origin (including each
+redirect hop), and checks the decision before releasing the paused request.
+It fails closed for invalid URLs, non-GET/HEAD methods, revoked sessions,
+request limits, oversized declared response bodies, and responses without a
+Content-Length. JavaScript and service workers are disabled for the public
+research profile; WebSocket URLs are blocked, cookie/auth request headers are
+cleared before requests continue. `citations()` returns the current page title
+and visible HTTP(S) links with query strings and common secret patterns
+redacted. Cookie values can exist inside the isolated run, but are never sent on
+a subsequent request and are destroyed when that process closes.
+
+Run the local synthetic adversarial checks with:
+
+```sh
+python3 -m unittest discover -s rust/scripts/browser-lab -p 'test_*.py' -v
+```
+
+The byte limit can only be enforced before releasing a response when the server
+provides a Content-Length; the driver rejects unknown lengths and the lab
+doesn't claim to protect against a malicious Chromium binary or OS network
+bypass. Production still requires the dedicated browser guest and host-enforced
+broker-only egress called out by W02.
+
+Synthetic hostile HTML also attempts cross-origin frame loads, service worker
+registration, `sendBeacon`, POST fetch, WebSockets, and `window.open`. The test
+asserts these produce no side effects under the no-JavaScript public profile;
+the cross-origin child frame is independently denied at the CDP request pause.
+This does not qualify manually initiated target-blank popup handling or a
+JavaScript-enabled browser mode.

@@ -58,6 +58,7 @@ pub fn agentkit_sandbox_microvm::VmLauncher::fmt(&self, &mut core::fmt::Formatte
 impl core::ops::drop::Drop for agentkit_sandbox_microvm::VmLauncher
 pub fn agentkit_sandbox_microvm::VmLauncher::drop(&mut self)
 pub struct agentkit_sandbox_microvm::VmLauncherConfig
+pub agentkit_sandbox_microvm::VmLauncherConfig::aggregate_disk_bytes: u64
 pub agentkit_sandbox_microvm::VmLauncherConfig::connect_timeout: core::time::Duration
 pub agentkit_sandbox_microvm::VmLauncherConfig::data_root: std::path::PathBuf
 pub agentkit_sandbox_microvm::VmLauncherConfig::helper: std::path::PathBuf
@@ -65,6 +66,7 @@ pub agentkit_sandbox_microvm::VmLauncherConfig::home_disk_bytes: u64
 pub agentkit_sandbox_microvm::VmLauncherConfig::kernel: agentkit_sandbox_microvm::ImageFile
 pub agentkit_sandbox_microvm::VmLauncherConfig::max_connections: usize
 pub agentkit_sandbox_microvm::VmLauncherConfig::max_machines: usize
+pub agentkit_sandbox_microvm::VmLauncherConfig::recovery_reserve_bytes: u64
 pub agentkit_sandbox_microvm::VmLauncherConfig::retained_images: alloc::vec::Vec<agentkit_sandbox_microvm::VmImage>
 pub agentkit_sandbox_microvm::VmLauncherConfig::root_disk: agentkit_sandbox_microvm::ImageFile
 pub agentkit_sandbox_microvm::VmLauncherConfig::socket_root: std::path::PathBuf

@@ -58,13 +58,14 @@ fn expected(mode: SandboxMode, tool: &str) -> &'static str {
 /// SBX-17: the whole table, five modes by six tools.
 #[tokio::test]
 async fn every_mode_judges_every_tool_as_the_table_says() {
-    let world = World::new(Some(chat_binding(SandboxMode::CHAT)));
-    world
-        .put(&chat_binding(SandboxMode::CHAT), "report.txt", "total 42\n")
-        .await;
-    let tools = world.stage().await;
     for mode in MODES {
-        world.resolver.set(Some(chat_binding(mode)));
+        // Each cell tests fresh admission. The export suite separately checks
+        // invalidation of an outstanding card on a writable-mode transition.
+        let world = World::new(Some(chat_binding(mode)));
+        world
+            .put(&chat_binding(mode), "report.txt", "total 42\n")
+            .await;
+        let tools = world.stage().await;
         for (name, tool) in &tools {
             let verdict = world.verdict(tool.as_ref(), args(name)).await;
             assert_eq!(shape(&verdict), expected(mode, name), "{mode:?} {name}");

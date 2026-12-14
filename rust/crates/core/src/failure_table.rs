@@ -28,6 +28,27 @@ const GENERIC: &str = "Read the message, adjust the call, and try once more.";
 const ASK: &str = "Do not repeat this call; choose another approach or ask the user.";
 
 pub(crate) static CORE: &[Spec] = &[
+    s(
+        "effect_approval_required",
+        C::GuardRefused,
+        false,
+        "This action needs current approval for its exact destination and content.",
+        "Request owner review before attempting the action.",
+    ),
+    s(
+        "effect_denied",
+        C::GuardRefused,
+        false,
+        "This action exceeds the current authority.",
+        "Report the denied action to the owner.",
+    ),
+    s(
+        "effect_fenced",
+        C::Precondition,
+        false,
+        "The task no longer holds the dispatch lease.",
+        "Stop dispatching actions for this attempt.",
+    ),
     // Call pipeline and run loop.
     s(
         "tool_missing",

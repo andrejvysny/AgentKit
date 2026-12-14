@@ -67,8 +67,9 @@ pub(crate) async fn admit(
             )
         })?
         .to_owned();
-    let binding = staged.attached().await?;
+    let mut binding = staged.attached().await?;
     let mode = staged.mode(&binding).await?;
+    binding.mode = mode;
     if let Some((code, message)) = mode.refusal(kind) {
         return Err(Refusal::new(code, message));
     }
@@ -121,10 +122,21 @@ pub(crate) async fn approve_shown(
     let answered = grant(staged, context, &admitted.args_sha256).is_some_and(|grant| {
         grant.uncertainty_generation.is_none() && taken.answered_after_ask(call, &grant)
     });
-    let Shown::Network { requests } = taken.ask.shown else {
+    let fresh = taken.ask.fresh();
+    let Shown::Network {
+        requests,
+        binding,
+        chat_id,
+    } = taken.ask.shown
+    else {
         return vec![];
     };
-    if !answered {
+    if !answered
+        || !fresh
+        || *binding != admitted.binding
+        || chat_id != context.chat_id
+        || context.run_id != *run
+    {
         staged.shared.asks.unshow(run, &requests);
         return vec![];
     }

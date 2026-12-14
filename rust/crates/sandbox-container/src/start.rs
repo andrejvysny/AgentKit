@@ -17,9 +17,9 @@
 //! supervisor dials before any workload runs and retries for 30 s, so
 //! binding after `ensured` is in time.
 
-use std::fs::{self, Permissions};
+use std::fs::{self, DirBuilder, Permissions};
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -118,13 +118,35 @@ impl Inner {
         check_dir(dir).map_err(|error| unavailable(spec, error))?;
         let control_path = dir.join(CONTROL_SOCKET);
         let egress_path = dir.join(EGRESS_SOCKET);
+        let targets = mapping::targets(&spec.network)?;
+        if !targets.is_empty() && self.config.network_budget_dir.is_none() {
+            return Err(unavailable(
+                spec,
+                "a durable network budget directory is required",
+            ));
+        }
         clear(&control_path).map_err(|error| unavailable(spec, error))?;
         clear(&egress_path).map_err(|error| unavailable(spec, error))?;
         let listener = bind_control(&control_path).map_err(|error| unavailable(spec, error))?;
-        let egress =
-            EgressProxy::bind(&egress_path, self.config.egress.clone(), self.ports.clone())
-                .map_err(|error| unavailable(spec, error))?;
-        egress.set_policy(mapping::targets(&spec.network)?);
+        let ledger = self
+            .config
+            .network_budget_dir
+            .as_deref()
+            .map(|path| {
+                budget_dir(path).map(|directory| {
+                    directory.join(machine_dir_name(spec.workspace_id.as_str(), 0))
+                })
+            })
+            .transpose()
+            .map_err(|error| unavailable(spec, error))?;
+        let egress = EgressProxy::bind_with_ledger(
+            &egress_path,
+            self.config.egress.clone(),
+            self.ports.clone(),
+            ledger.as_deref(),
+        )
+        .map_err(|error| unavailable(spec, error))?;
+        egress.set_policy(targets);
         let expected = Expected {
             generation: spec.generation.0,
             image_digest: spec.image_digest.clone(),
@@ -152,6 +174,33 @@ impl Inner {
             .map_err(|_| unavailable(spec, "the guest did not acknowledge its epoch in time"))??;
         Ok(machine)
     }
+}
+
+fn budget_dir(path: &Path) -> io::Result<PathBuf> {
+    if !path.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "network budget directory must be absolute",
+        ));
+    }
+    match DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    let metadata = fs::symlink_metadata(path)?;
+    let owner = agentkit_sys::effective_uid().map_err(io::Error::other)?;
+    if !metadata.is_dir()
+        || metadata.file_type().is_symlink()
+        || metadata.uid() != owner
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "network budget directory must be a private directory",
+        ));
+    }
+    Ok(path.to_path_buf())
 }
 
 /// The launcher created the directory; refuse anything but a directory
@@ -270,5 +319,31 @@ async fn greet(channel: Channel, expected: Expected, deadline: Instant) -> Resul
             mapping::code_name(error.code)
         )),
         _ => Err("the peer answered hello with another message".to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::budget_dir;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn budget_directory_must_be_private_and_real() {
+        let root = tempfile::tempdir().expect("root");
+        let public = root.path().join("public");
+        std::fs::create_dir(&public).expect("directory");
+        std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o755))
+            .expect("permissions");
+        assert!(budget_dir(&public).is_err());
+
+        let private = root.path().join("private");
+        std::fs::create_dir(&private).expect("directory");
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700))
+            .expect("permissions");
+        assert_eq!(budget_dir(&private).unwrap(), private);
+
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&private, &link).expect("symlink");
+        assert!(budget_dir(&link).is_err());
     }
 }

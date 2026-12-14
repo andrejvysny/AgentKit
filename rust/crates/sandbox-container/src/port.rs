@@ -126,6 +126,11 @@ impl SandboxBackend for ContainerBackend {
     ) -> Result<(), SandboxError> {
         let machine = self.inner.registry.machine(m)?;
         let targets = mapping::targets(p)?;
+        if !targets.is_empty() && self.inner.config.network_budget_dir.is_none() {
+            return Err(SandboxError::Unavailable {
+                reason: "a durable network budget directory is required".into(),
+            });
+        }
         machine.with_egress(|proxy| proxy.set_policy(targets))
     }
 

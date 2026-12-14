@@ -42,6 +42,7 @@
 //! another site for those reaches it. Every CONNECT tunnel must start with
 //! TLS, so other protocols (SSH, for one) are refused through the proxy.
 
+mod budget;
 mod config;
 mod connection;
 mod denials;

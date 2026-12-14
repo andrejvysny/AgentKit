@@ -224,6 +224,7 @@ async fn start_rig_with(
         launcher.listen_socket().to_path_buf(),
         launcher.socket_root().to_path_buf(),
     );
+    adapter.network_budget_dir = Some(data_root.join("network-budgets"));
     adapter.image_digest = Some(launcher.image_digest().to_owned());
     adapter.microvm_disk_bytes = Some(disk_bytes);
     tune_adapter(&mut adapter);

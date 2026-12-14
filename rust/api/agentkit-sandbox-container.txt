@@ -30,6 +30,7 @@ pub agentkit_sandbox_container::ContainerBackendConfig::image_digest: core::opti
 pub agentkit_sandbox_container::ContainerBackendConfig::launcher_socket: std::path::PathBuf
 pub agentkit_sandbox_container::ContainerBackendConfig::launcher_timeout: core::time::Duration
 pub agentkit_sandbox_container::ContainerBackendConfig::microvm_disk_bytes: core::option::Option<u64>
+pub agentkit_sandbox_container::ContainerBackendConfig::network_budget_dir: core::option::Option<std::path::PathBuf>
 pub agentkit_sandbox_container::ContainerBackendConfig::request_timeout: core::time::Duration
 pub agentkit_sandbox_container::ContainerBackendConfig::retained_image_digests: alloc::vec::Vec<alloc::string::String>
 pub agentkit_sandbox_container::ContainerBackendConfig::socket_dir: std::path::PathBuf

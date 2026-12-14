@@ -15,4 +15,7 @@ pub enum EgressError {
     /// The socket mode could not be set; the socket file was removed.
     #[error("cannot set the egress socket mode: {0}")]
     Permissions(#[source] io::Error),
+    /// Durable byte accounting could not be read or committed.
+    #[error("cannot use the durable network budget ledger: {0}")]
+    BudgetLedger(#[source] io::Error),
 }

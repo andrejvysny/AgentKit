@@ -6,6 +6,7 @@
 //! gone yet. Once a shutdown began ([`Service::close_and_held`]) every
 //! request is refused and no machine is held any more.
 
+mod capacity;
 mod ensure;
 mod stop;
 mod storage;

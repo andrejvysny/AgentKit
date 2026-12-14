@@ -8,6 +8,20 @@ use agentkit_contracts::AiToolOutcomeClass as C;
 const INSPECT: &str = "Call sandbox_get_status to see the sandbox's state before deciding.";
 
 pub(crate) static SANDBOX: &[Spec] = &[
+    s(
+        "network_stale",
+        C::GuardRefused,
+        false,
+        "Network approval expired or its scope changed.",
+        "Request review of the current hosts and workspace.",
+    ),
+    s(
+        "sandbox_stale_epoch",
+        C::Precondition,
+        false,
+        "The sandbox writer has been superseded.",
+        "Stop issuing operations and reconcile the current writer.",
+    ),
     // The spec's result-envelope table.
     s(
         "sandbox_not_attached",

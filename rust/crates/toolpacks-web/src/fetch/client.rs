@@ -134,7 +134,7 @@ impl SafeHttpClient {
             () = cancel.cancelled() => Err(FetchError::Cancelled),
             result = tokio::time::timeout(
                 self.cfg.total_timeout,
-                self.get_following_redirects(url, "", &SAME_ORIGIN_POLICY),
+                self.get_following_redirects(url, "", &SAME_ORIGIN_POLICY, None),
             ) => result.unwrap_or(Err(FetchError::Timeout)),
         }
     }
@@ -153,7 +153,23 @@ impl SafeHttpClient {
             () = cancel.cancelled() => Err(FetchError::Cancelled),
             result = tokio::time::timeout(
                 self.cfg.total_timeout,
-                self.get_following_redirects(url, run_id, policy),
+                self.get_following_redirects(url, run_id, policy, None),
+            ) => result.unwrap_or(Err(FetchError::Timeout)),
+        }
+    }
+
+    pub(crate) async fn get_for_tool(
+        &self,
+        url: Url,
+        context: &agentkit_core::ToolContext,
+        policy: Option<&dyn FetchBudget>,
+    ) -> Result<FetchedBody, FetchError> {
+        tokio::select! {
+            biased;
+            () = context.cancellation.cancelled() => Err(FetchError::Cancelled),
+            result = tokio::time::timeout(
+                self.cfg.total_timeout,
+                self.get_following_redirects(url, &context.run_id, policy.unwrap_or(&SAME_ORIGIN_POLICY), Some(context)),
             ) => result.unwrap_or(Err(FetchError::Timeout)),
         }
     }
@@ -163,6 +179,7 @@ impl SafeHttpClient {
         start: Url,
         run_id: &str,
         policy: &dyn FetchBudget,
+        context: Option<&agentkit_core::ToolContext>,
     ) -> Result<FetchedBody, FetchError> {
         let mut previous = start.clone();
         let mut current = start;
@@ -174,6 +191,19 @@ impl SafeHttpClient {
                 .await
             {
                 return Err(FetchError::PolicyDenied);
+            }
+            if let Some(context) = context {
+                let origin = current.origin().ascii_serialization();
+                if !crate::authorize_disclosure(
+                    context,
+                    "web_fetch",
+                    &origin,
+                    current.as_str().as_bytes(),
+                )
+                .await
+                {
+                    return Err(FetchError::PolicyDenied);
+                }
             }
             let resp = self
                 .http

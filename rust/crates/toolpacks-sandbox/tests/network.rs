@@ -194,3 +194,25 @@ async fn a_card_raised_after_the_answer_grants_nothing() {
         ["example.com:443", "other.example.org:443"]
     );
 }
+
+#[tokio::test]
+async fn network_answers_cannot_cross_run_or_chat_boundaries() {
+    for different_chat in [true, false] {
+        let (world, ws) = refused_once().await;
+        let tools = world.stage().await;
+        assert_eq!(
+            card(world.verdict(tools["sandbox_run"].as_ref(), echo()).await),
+            CARD
+        );
+        world.grants.approve("c2", &echo());
+        let tools = world.stage().await;
+        let mut context = call("c2", Some("e2"));
+        if different_chat {
+            context.chat_id = Some("different".into());
+        } else {
+            context.run_id = "different".into();
+        }
+        let _ = tools["sandbox_run"].execute(context, echo()).await.unwrap();
+        assert_eq!(pending(&world, &ws).await, ["example.com:443"]);
+    }
+}

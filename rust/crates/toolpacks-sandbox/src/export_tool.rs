@@ -34,6 +34,8 @@ struct Approval<'a> {
     call_id: &'a str,
     path: &'a str,
     current: &'a Sha256,
+    binding: &'a crate::ports::SandboxBinding,
+    chat_id: &'a Option<String>,
 }
 
 /// Why the bytes just read may not leave, if they may not.
@@ -57,13 +59,25 @@ fn unapproved(approval: &Approval<'_>) -> Option<Refusal> {
     }
     let shown = approval
         .taken
-        .filter(|taken| taken.answered_after_ask(approval.call_id, grant))
+        .filter(|taken| taken.ask.fresh() && taken.answered_after_ask(approval.call_id, grant))
         .map(|taken| &taken.ask.shown);
     match shown {
         Some(Shown::Export {
             path: shown,
             sha256,
-        }) if shown == path && sha256 == current => None,
+            binding,
+            chat_id,
+        }) if shown == path
+            && sha256 == current
+            && binding.as_ref() == approval.binding
+            && chat_id == approval.chat_id =>
+        {
+            None
+        }
+        Some(Shown::Export { sha256, .. }) if sha256 == current => Some(Refusal::new(
+            "export_stale",
+            "the approved export scope changed; request a fresh review",
+        )),
         Some(Shown::Export { sha256, .. }) => Some(Refusal::new(
             "export_stale",
             format!(
@@ -166,6 +180,28 @@ pub(crate) async fn export(staged: &Staged, context: &ToolContext, input: &Value
     };
     // The boundary check is unconditional, even when local edits are automatic.
     {
+        if context.run_id != staged.contribution.run_id
+            || context.chat_id != staged.contribution.chat_id
+        {
+            return refused(
+                &Refusal::new("export_stale", "the export destination or run changed"),
+                limits,
+            );
+        }
+        // Reading a large file can outlive an attachment or permission change.
+        let mut live = match staged.attached().await {
+            Ok(binding) => binding,
+            Err(error) => return refused(&error, limits),
+        };
+        live.mode = match staged.mode(&live).await {
+            Ok(mode) => mode,
+            Err(error) => return refused(&error, limits),
+        };
+        if let Some(guard) = &context.dispatch_guard
+            && let Err(error) = guard.check().await
+        {
+            return refused(&Refusal::new(&error.code, error.message), limits);
+        }
         let grant = grant(staged, context, &admitted.args_sha256);
         let approval = Approval {
             grant: grant.as_ref(),
@@ -173,6 +209,8 @@ pub(crate) async fn export(staged: &Staged, context: &ToolContext, input: &Value
             call_id: context.tool_call_id.as_deref().unwrap_or_default(),
             path: &path,
             current: &exported.sha256,
+            binding: &live,
+            chat_id: &context.chat_id,
         };
         if let Some(refusal) = unapproved(&approval) {
             let extra = json!({"path": path, "sha256": exported.sha256.as_str()});
@@ -206,6 +244,33 @@ async fn deliver(
     data.insert("size".into(), json!(size));
     data.insert("sha256".into(), json!(sha256.as_str()));
     data.insert("title".into(), json!(title));
+    if let Some(guard) = &context.dispatch_guard {
+        use sha2::{Digest, Sha256 as Digest256};
+        let request = agentkit_core::EffectRequest {
+            run_id: export.run_id.clone(),
+            call_id: export.tool_call_id.clone(),
+            action: EXPORT_FILE.to_owned(),
+            effect: agentkit_core::ToolEffect::Export,
+            destination: json!([
+                export.chat_id,
+                export.agent_id.as_str(),
+                export.workspace_key.as_str(),
+                path,
+                title
+            ])
+            .to_string(),
+            payload_sha256: Digest256::digest(&exported.bytes).into(),
+        };
+        if let Err(error) = guard.authorize_effect(&request).await {
+            return refused(&Refusal::new(&error.code, error.message), limits);
+        }
+    }
+    if context.cancellation.is_cancelled() {
+        return refused(
+            &Refusal::new("cancelled", "the export was cancelled"),
+            limits,
+        );
+    }
     match staged.shared.sink.export(&export, exported, title).await {
         Ok(receipt) => {
             data.insert("fileId".into(), json!(receipt.file_id));

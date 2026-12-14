@@ -21,6 +21,7 @@ pub struct Routed {
 
 #[derive(Clone, Debug)]
 pub enum RouterError {
+    Authority,
     BudgetExhausted,
     AllFailed(Vec<(BackendId, BackendError)>),
 }
@@ -28,6 +29,7 @@ pub enum RouterError {
 impl std::fmt::Display for RouterError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Authority => f.write_str("search destination not authorized"),
             Self::BudgetExhausted => f.write_str("search budget exhausted"),
             Self::AllFailed(_) => f.write_str("all search backends failed"),
         }
@@ -123,6 +125,16 @@ impl BackendRouter {
         req: &SearchRequest,
         cancel: &CancellationToken,
     ) -> Result<Routed, RouterError> {
+        self.search_authorized(run_id, req, cancel, None).await
+    }
+
+    pub(crate) async fn search_authorized(
+        &self,
+        run_id: &str,
+        req: &SearchRequest,
+        cancel: &CancellationToken,
+        approval: Option<(&agentkit_core::ToolContext, &[u8])>,
+    ) -> Result<Routed, RouterError> {
         let deadline = Instant::now() + self.total_timeout;
         let key = cache_key(req);
         match self.admit(run_id, &key)? {
@@ -137,6 +149,22 @@ impl BackendRouter {
         }
         let mut failed = Vec::new();
         for backend in &self.backends {
+            let Some(left) = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+            else {
+                break;
+            };
+            if let Some((context, payload)) = approval {
+                let authorized = tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => false,
+                    result = tokio::time::timeout(left,crate::authorize_disclosure(context,"web_search",backend.id().as_str(),payload)) => result.unwrap_or(false),
+                };
+                if !authorized {
+                    return Err(RouterError::Authority);
+                }
+            }
             let Some(left) = deadline
                 .checked_duration_since(Instant::now())
                 .filter(|d| !d.is_zero())

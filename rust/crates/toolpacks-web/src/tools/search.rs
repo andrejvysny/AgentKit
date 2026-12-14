@@ -289,6 +289,11 @@ fn unavailable_message(failed: &[(BackendId, BackendError)]) -> String {
 
 fn from_router_error(error: &RouterError, limits: &ToolLimits) -> ToolResult {
     match error {
+        RouterError::Authority => fail(
+            "search_destination_not_approved",
+            "The next search provider lacks current authorization. No request was sent to it.",
+            limits,
+        ),
         RouterError::BudgetExhausted => fail(
             "search_budget_exhausted",
             "Search budget for this run is used up. Answer from what you have or ask the user.",
@@ -329,9 +334,16 @@ impl Tool for WebSearchTool {
             Ok(request) => request,
             Err(message) => return Ok(fail("invalid_arguments", &message, &context.limits)),
         };
+        let payload = serde_json::to_vec(&input)
+            .map_err(|_| CoreError::new("invalid_arguments", "invalid search arguments"))?;
         let routed = self
             .router
-            .search(&context.run_id, &request, &context.cancellation)
+            .search_authorized(
+                &context.run_id,
+                &request,
+                &context.cancellation,
+                Some((&context, &payload)),
+            )
             .await;
         Ok(match routed {
             Ok(routed) => {
