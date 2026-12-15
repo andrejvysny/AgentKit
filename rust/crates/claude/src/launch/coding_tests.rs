@@ -133,10 +133,31 @@ fn settings_pin_deny_rules_and_the_bash_ask_where_shell_is_not_prompted_by_mode(
     .unwrap();
     assert_eq!(full_auto["permissions"]["ask"], serde_json::json!(["Bash"]));
 
-    for mode in [CodingPermissionMode::Ask, CodingPermissionMode::Plan] {
+    // Plan mode is read-only by intent: shell must not run unasked (F-18).
+    let plan: Value =
+        serde_json::from_str(&coding_settings_json(&policy(CodingPermissionMode::Plan))).unwrap();
+    assert_eq!(plan["permissions"]["deny"][0], BASE_DENY[0]);
+    assert_eq!(plan["permissions"]["ask"], serde_json::json!(["Bash"]));
+
+    // Ask mode already prompts for shell through the default mode.
+    let ask: Value =
+        serde_json::from_str(&coding_settings_json(&policy(CodingPermissionMode::Ask))).unwrap();
+    assert_eq!(ask["permissions"]["deny"][0], BASE_DENY[0]);
+    assert!(ask["permissions"].get("ask").is_none());
+}
+
+#[test]
+fn every_coding_mode_pins_the_plans_directory_inside_the_workspace() {
+    // F-32: plan files must not land in the owner's ~/.claude/plans. The CLI
+    // only accepts a directory under its cwd, the workspace for Coding.
+    for mode in [
+        CodingPermissionMode::Ask,
+        CodingPermissionMode::AutoEdit,
+        CodingPermissionMode::FullAuto,
+        CodingPermissionMode::Plan,
+    ] {
         let parsed: Value = serde_json::from_str(&coding_settings_json(&policy(mode))).unwrap();
-        assert_eq!(parsed["permissions"]["deny"][0], BASE_DENY[0], "{mode:?}");
-        assert!(parsed["permissions"].get("ask").is_none(), "{mode:?}");
+        assert_eq!(parsed["plansDirectory"], ".agentkit/plans", "{mode:?}");
     }
 }
 
@@ -252,4 +273,36 @@ fn claude_md_is_read_bounded_and_regular_only() {
             "claude_md_not_regular"
         );
     }
+}
+
+#[test]
+fn the_plans_directory_ignores_itself_in_git() {
+    let root = tempfile::tempdir().expect("tempdir");
+    crate::launch::ignore_plans_directory(root.path()).expect("write ignore");
+    let ignore = root.path().join(".agentkit/.gitignore");
+    assert_eq!(std::fs::read_to_string(&ignore).expect("read"), "*\n");
+    std::fs::write(&ignore, "keep\n").expect("rewrite");
+    crate::launch::ignore_plans_directory(root.path()).expect("idempotent");
+    assert_eq!(std::fs::read_to_string(&ignore).expect("read"), "keep\n");
+}
+
+#[test]
+fn full_auto_never_preapproves_the_subagent_tool() {
+    let mut target = coding_target(CodingPermissionMode::FullAuto);
+    if let Some(policy) = target.coding.as_mut() {
+        policy.tools.push("Agent".into());
+    }
+    let plan = build_launch_plan(
+        &target,
+        &fresh(),
+        Some(&broker()),
+        PathBuf::from("/run/c/attempt"),
+    )
+    .unwrap();
+    let flags = flag_set(&plan.argv);
+    assert_eq!(flag(&flags, "--tools"), "Read,Write,Bash,Agent");
+    assert_eq!(
+        flag(&flags, "--allowedTools"),
+        "mcp__onemind__search_notes,Read(./**),Edit(./**)"
+    );
 }

@@ -84,7 +84,7 @@ fn no_advisor_keeps_identity_and_settings_byte_identical() {
         );
         let expected = match &target.coding {
             Some(policy) => coding_settings_json(policy),
-            None => "{}\n".to_owned(),
+            None => "{\"plansDirectory\":\".agentkit/plans\"}\n".to_owned(),
         };
         assert_eq!(pinned_settings_json(&target), expected);
     }
@@ -96,11 +96,11 @@ fn coding_settings_bytes_are_pinned() {
     let target = coding_target(CodingPermissionMode::AutoEdit);
     assert_eq!(
         pinned_settings_json(&target),
-        "{\"permissions\":{\"deny\":[\"Bash(rm -rf *)\"],\"ask\":[\"Bash\"]}}\n"
+        "{\"permissions\":{\"deny\":[\"Bash(rm -rf *)\"],\"ask\":[\"Bash\"]},\"plansDirectory\":\".agentkit/plans\"}\n"
     );
     assert_eq!(
         pinned_settings_json(&with_advisor(target, "fable")),
-        "{\"permissions\":{\"deny\":[\"Bash(rm -rf *)\"],\"ask\":[\"Bash\"]},\"advisorModel\":\"fable\"}\n"
+        "{\"permissions\":{\"deny\":[\"Bash(rm -rf *)\"],\"ask\":[\"Bash\"]},\"plansDirectory\":\".agentkit/plans\",\"advisorModel\":\"fable\"}\n"
     );
 }
 
@@ -131,9 +131,12 @@ fn advisor_changes_identity_settings_and_one_env_pin_but_not_argv() {
             Some(policy) => {
                 let coding: Value = serde_json::from_str(&coding_settings_json(policy)).unwrap();
                 assert_eq!(parsed["permissions"], coding["permissions"]);
-                assert_eq!(parsed.as_object().unwrap().len(), 2);
+                assert_eq!(parsed.as_object().unwrap().len(), 3);
             }
-            None => assert_eq!(settings, "{\"advisorModel\":\"fable\"}\n"),
+            None => assert_eq!(
+                settings,
+                "{\"plansDirectory\":\".agentkit/plans\",\"advisorModel\":\"fable\"}\n"
+            ),
         }
     }
 }

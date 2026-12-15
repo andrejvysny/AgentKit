@@ -13,7 +13,7 @@
 //! | `Ask` | `default` | deny list |
 //! | `AutoEdit` | `acceptEdits` | deny list; `ask: ["Bash"]` |
 //! | `FullAuto` | `default` + `--allowedTools` = the tool set, file tools scoped to `./**`, never `Bash` | deny list; `ask: ["Bash"]` |
-//! | `Plan` | `plan` | deny list |
+//! | `Plan` | `plan` | deny list; `ask: ["Bash"]` |
 //!
 //! `--safe-mode` is never passed: on CLI 2.1.336 it drops MCP servers, so
 //! the CLI exits 1 because the `--permission-prompt-tool` is not found
@@ -140,9 +140,13 @@ pub(crate) fn shape_argv(
 /// path, so it is never preapproved: the pinned `ask` rule sends every
 /// shell command to the host (owner decision 2026-12-04). Anything not
 /// allowed (file work outside the workspace) also reaches the host.
+///
+/// The subagent tool (`Agent`, formerly `Task`) is never preapproved either:
+/// a delegation starts a child the owner should see start, and its own tool
+/// calls still go through the same permission mode and host.
 fn full_auto_rule(tool: &str) -> Option<String> {
     match tool {
-        "Bash" => None,
+        "Bash" | "Agent" | "Task" => None,
         "Read" | "Glob" | "Grep" => Some("Read(./**)".to_owned()),
         "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => Some("Edit(./**)".to_owned()),
         other => Some(other.to_owned()),
@@ -159,8 +163,9 @@ fn set_flag_value(argv: &mut [String], flag: &str, value: String) {
 
 /// Pinned `settings.json` for a Coding turn: deny rules always, plus the
 /// `Bash` ask rule under `AutoEdit` (acceptEdits alone auto-approves
-/// filesystem commands, spike Q-10) and `FullAuto` (shell is never
-/// preapproved).
+/// filesystem commands, spike Q-10), `FullAuto` (shell is never
+/// preapproved) and `Plan` (read-only mode must not run shell unasked),
+/// and `plansDirectory` ([`super::PLANS_DIRECTORY`]).
 pub fn coding_settings_json(policy: &CodingPolicy) -> String {
     format!("{}\n", coding_settings_value(policy))
 }
@@ -173,13 +178,18 @@ pub(crate) fn coding_settings_value(policy: &CodingPolicy) -> serde_json::Value 
         .chain(policy.deny.iter().map(String::as_str))
         .collect();
     let mut permissions = json!({ "deny": deny });
+    // Plan mode is read-only by intent, yet the CLI runs Bash there without
+    // asking (F-18): every mode but `Ask` (default mode already prompts)
+    // pins the ask rule.
     if matches!(
         policy.permission_mode,
-        CodingPermissionMode::AutoEdit | CodingPermissionMode::FullAuto
+        CodingPermissionMode::AutoEdit
+            | CodingPermissionMode::FullAuto
+            | CodingPermissionMode::Plan
     ) {
         permissions["ask"] = json!(["Bash"]);
     }
-    json!({ "permissions": permissions })
+    json!({ "permissions": permissions, "plansDirectory": super::PLANS_DIRECTORY })
 }
 
 /// Reads the workspace `CLAUDE.md` as bounded, untrusted context (spec

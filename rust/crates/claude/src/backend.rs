@@ -728,7 +728,7 @@ mod tests {
     }
 
     /// ADR 0049: the staged settings file carries `advisorModel` only when
-    /// the target freezes an advisor; without one it stays `{}`.
+    /// the target freezes an advisor; without one it is the plans pin alone.
     #[test]
     fn plan_turn_pins_the_advisor_into_the_staged_settings() {
         let tmp = tempfile::tempdir().unwrap();
@@ -741,7 +741,7 @@ mod tests {
             std::fs::read_to_string(plan.per_run_dir.join("settings.json")).unwrap()
         };
         let mut t = plain_target(&GOOD_PATH);
-        assert_eq!(staged(&t), "{}\n");
+        assert_eq!(staged(&t), "{\"plansDirectory\":\".agentkit/plans\"}\n");
         t.advisor_model = Some("fable".into());
         t.capabilities.flags.insert(
             "advisor-model".into(),
@@ -749,7 +749,10 @@ mod tests {
                 reason: "test".into(),
             },
         );
-        assert_eq!(staged(&t), "{\"advisorModel\":\"fable\"}\n");
+        assert_eq!(
+            staged(&t),
+            "{\"plansDirectory\":\".agentkit/plans\",\"advisorModel\":\"fable\"}\n"
+        );
     }
 
     #[test]

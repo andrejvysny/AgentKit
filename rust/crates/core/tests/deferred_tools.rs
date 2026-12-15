@@ -710,6 +710,47 @@ async fn tool_call_needs_a_name_and_an_arguments_object() {
 }
 
 #[tokio::test]
+async fn a_tool_call_without_a_name_lists_the_available_tool_names() {
+    let ran = Ran::default();
+    let (registry, _) = session(catalog_tools(&ran), &classification(&["read_file"]), None);
+    let outcome = run(
+        registry,
+        vec![call("c1", "tool_call", json!({"arguments": {}}))],
+    )
+    .await;
+    let message = outcome.of("run.tool.failed")[0]["errorMessage"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("name: a tool name is required (available: "));
+    for name in ["calendar_list_events", "page_search", "read_file"] {
+        assert!(message.contains(name), "{name} in {message}");
+    }
+    assert!(!message.contains("more; use tool_search"));
+}
+
+#[tokio::test]
+async fn a_long_name_list_is_capped_with_the_remaining_count() {
+    let ran = Ran::default();
+    let tools: Vec<_> = (0..45)
+        .map(|n| tool(&format!("tool_{n:02}"), "A tool.", &["x"], &ran))
+        .collect();
+    let (registry, _) = session(tools, &classification(&["tool_00"]), None);
+    let outcome = run(
+        registry,
+        vec![call("c1", "tool_call", json!({"arguments": {}}))],
+    )
+    .await;
+    let message = outcome.of("run.tool.failed")[0]["errorMessage"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("tool_39"), "{message}");
+    assert!(!message.contains("tool_40"), "{message}");
+    assert!(message.contains("and 5 more; use tool_search"), "{message}");
+}
+
+#[tokio::test]
 async fn a_direct_call_of_a_deferred_tool_is_refused_with_the_way_to_call_it() {
     let ran = Ran::default();
     let (registry, _) = session(catalog_tools(&ran), &classification(&["read_file"]), None);

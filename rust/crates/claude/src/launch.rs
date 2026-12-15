@@ -64,6 +64,29 @@ pub const BROKER_MCP_REQUEST_BUDGET_MS: i64 = 540_000;
 /// turns only.
 pub(crate) const ADVISOR_GATE_ENV: &str = "CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL";
 
+/// Where the CLI writes plan-mode plan files, relative to its cwd. The CLI
+/// accepts only a directory inside the project root (an absolute path
+/// outside it is silently refused, verified on 2.1.347), so the per-run dir
+/// cannot hold it; without the pin plans land in the owner's `~/.claude/plans`.
+pub(crate) const PLANS_DIRECTORY: &str = ".agentkit/plans";
+
+/// Make the plans directory's parent ignore itself in git. The CLI accepts a
+/// plans directory only inside the project root, and a coding run's project
+/// root is the user's checkout: without this, plan files written by a
+/// plan-mode run could be swept into a commit (`git add -A`).
+pub(crate) fn ignore_plans_directory(cwd: &std::path::Path) -> std::io::Result<()> {
+    let Some(parent) = std::path::Path::new(PLANS_DIRECTORY).parent() else {
+        return Ok(());
+    };
+    let dir = cwd.join(parent);
+    let ignore = dir.join(".gitignore");
+    if ignore.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(ignore, "*\n")
+}
+
 /// Build the frozen launch plan for one attempt.
 ///
 /// `per_run_dir` must already exist (created by the caller with 0700);
@@ -295,7 +318,8 @@ pub fn write_per_run_files(
     system_prompt: Option<&str>,
     mcp: Option<&McpEndpointSpec>,
 ) -> Result<(), NativeRefusal> {
-    write_per_run_files_with_settings(per_run_dir, "{}\n", system_prompt, mcp)
+    let settings = format!("{}\n", json!({ "plansDirectory": PLANS_DIRECTORY }));
+    write_per_run_files_with_settings(per_run_dir, &settings, system_prompt, mcp)
 }
 
 /// [`write_per_run_files`] with an explicit pinned settings body (Coding
@@ -403,10 +427,11 @@ pub fn config_identity(
     canonical_digest(&identity)
 }
 
-/// The pinned `settings.json` body for a target: `{}` (Chat profiles) or
-/// the Coding rules ([`coding_settings_json`]), plus `advisorModel` when the
+/// The pinned `settings.json` body for a target: the plans pin alone (Chat
+/// profiles) or the Coding rules ([`coding_settings_json`]), both carrying
+/// `plansDirectory` ([`PLANS_DIRECTORY`]), plus `advisorModel` when the
 /// target freezes a vendor advisor (ADR 0049). Without an advisor the body
-/// is byte-identical to the one pinned before advisors existed.
+/// carries no `advisorModel` key.
 pub fn pinned_settings_json(target: &NativeExecutionTarget) -> String {
     let coding = target
         .coding
@@ -415,12 +440,12 @@ pub fn pinned_settings_json(target: &NativeExecutionTarget) -> String {
     let Some(model) = target.advisor_model.as_deref() else {
         return match coding {
             Some(policy) => coding_settings_json(policy),
-            None => "{}\n".to_owned(),
+            None => format!("{}\n", json!({ "plansDirectory": PLANS_DIRECTORY })),
         };
     };
     let mut settings = match coding {
         Some(policy) => coding::coding_settings_value(policy),
-        None => json!({}),
+        None => json!({ "plansDirectory": PLANS_DIRECTORY }),
     };
     settings["advisorModel"] = json!(model);
     format!("{settings}\n")
@@ -1179,6 +1204,8 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(dir.path().join("mcp.json")).unwrap())
                 .unwrap();
         assert_eq!(cfg["mcpServers"].as_object().unwrap().len(), 0);
+        let settings = std::fs::read_to_string(dir.path().join("settings.json")).unwrap();
+        assert_eq!(settings, "{\"plansDirectory\":\".agentkit/plans\"}\n");
     }
 
     #[test]
