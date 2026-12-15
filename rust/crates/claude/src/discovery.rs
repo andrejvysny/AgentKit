@@ -91,8 +91,9 @@ pub const RECORDED_QUALIFIED: &[&str] = &[];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QualificationEvidence {
     /// Exact version string the qualification run observed.
-    /// [`ClaudeSupportMatrix::is_qualified`] matches version strings
-    /// verbatim against it.
+    /// [`ClaudeSupportMatrix::is_qualified`] matches the token before the
+    /// first whitespace exactly first, then any patch of the same
+    /// `major.minor` (see [`ClaudeSupportMatrix::recorded_qualification_match_for`]).
     pub cli_version: String,
     /// Operating system the qualification run executed on, spelled as
     /// `std::env::consts::OS` (`"linux"`, `"macos"`, `"windows"`).
@@ -110,6 +111,49 @@ pub struct QualificationEvidence {
     /// Where the evidence lives (run id or artifact path), e.g.
     /// `"qualification:AGENTKIT-116"`.
     pub source: String,
+}
+
+/// How a [`QualificationMatch`] was found (S-01).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QualifiedBy {
+    /// The record names the observed version itself.
+    Exact,
+    /// No exact record: the record is for another patch of the same
+    /// `major.minor`, accepted by the owner's patch-drift decision. Callers
+    /// can show "qualified via <qualified_version>".
+    SameMinor {
+        /// The recorded version that qualified the observed one.
+        qualified_version: String,
+    },
+}
+
+/// Qualification evidence plus how it matched the observed version (S-01).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QualificationMatch {
+    /// The recorded evidence that applies.
+    pub evidence: QualificationEvidence,
+    /// Exact record, or inferred from the same `major.minor`.
+    pub qualified_by: QualifiedBy,
+}
+
+/// The version token of a `--version` line: everything before the first
+/// whitespace (`"2.1.347 (Claude Code)"` becomes `"2.1.347"`).
+fn normalize_cli_version(version: &str) -> &str {
+    version.split_whitespace().next().unwrap_or("")
+}
+
+/// `major.minor.patch` of a bare token; anything else (extra parts,
+/// suffixes such as `-beta`, empty parts) is not a release version.
+fn strict_version_triple(token: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = token.split('.');
+    let mut next = || {
+        let part = parts.next()?;
+        (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse::<u32>().ok())
+            .flatten()
+    };
+    let triple = (next()?, next()?, next()?);
+    parts.next().is_none().then_some(triple)
 }
 
 /// Process-wide recorded-qualification registry (AGENTKIT-116
@@ -1205,44 +1249,83 @@ impl ClaudeSupportMatrix {
         })
     }
 
-    /// The most recent recorded [`QualificationEvidence`] whose
-    /// `cli_version` equals `version` verbatim AND whose `os` matches the
-    /// CURRENT operating system, if any (AGENTKIT-116 qualification-
-    /// honesty lane; review §3: qualification is recorded per version,
-    /// OS and profile — an entry for another OS never counts here).
+    /// The recorded [`QualificationEvidence`] that qualifies `version` on
+    /// the CURRENT operating system for the `"all"` profile, if any: the
+    /// evidence of [`Self::recorded_qualification_match_for`], so it may be
+    /// a same-minor record (compare `cli_version`) when no exact one exists.
     pub fn recorded_qualification(version: &str) -> Option<QualificationEvidence> {
         Self::recorded_qualification_for(version, std::env::consts::OS, "all")
     }
 
-    /// Recorded evidence for one exact (version, OS, profile) triple
-    /// (F13 durable-qualification lane). Lookup prefers the newest entry
-    /// whose profile equals `profile` verbatim, then falls back to the
-    /// newest `"all"` entry — so an `"all"` record qualifies every
-    /// profile, while a profile-specific record is surfaced with its own
-    /// evidence even when a newer `"all"` entry also exists. OS matching
-    /// is case-insensitive against the `std::env::consts::OS` spelling
-    /// recorded by the run; version matches verbatim.
+    /// Recorded evidence for one (version, OS, profile) triple (F13
+    /// durable-qualification lane). Shorthand for
+    /// [`Self::recorded_qualification_match_for`] that drops how the record
+    /// matched; `cli_version` on the result still names the qualified build.
     pub fn recorded_qualification_for(
         version: &str,
         os: &str,
         profile: &str,
     ) -> Option<QualificationEvidence> {
+        Self::recorded_qualification_match_for(version, os, profile).map(|m| m.evidence)
+    }
+
+    /// Qualification lookup with provenance (S-01: patch-level drift is
+    /// accepted by owner decision, every CLI patch release must not disable
+    /// the lane). `version` may carry a vendor suffix
+    /// (`"2.1.347 (Claude Code)"`); only the part before the first
+    /// whitespace counts, on both sides. OS matches case-insensitively.
+    ///
+    /// Order: an exact version record wins ([`QualifiedBy::Exact`]); else a
+    /// record whose strict `major.minor.patch` shares `major.minor` with
+    /// `version` and differs in patch only ([`QualifiedBy::SameMinor`]),
+    /// the highest patch first (newest recorded breaks a tie). Within each
+    /// tier a record for `profile` beats an `"all"` record, as before. A
+    /// different minor or major never matches.
+    pub fn recorded_qualification_match_for(
+        version: &str,
+        os: &str,
+        profile: &str,
+    ) -> Option<QualificationMatch> {
         let ledger = RECORDED_QUALIFICATIONS
             .lock()
             .expect("qualification ledger not poisoned");
-        let same_version_os =
-            |e: &QualificationEvidence| e.cli_version == version && e.os.eq_ignore_ascii_case(os);
-        ledger
-            .iter()
-            .rev()
-            .find(|e| same_version_os(e) && e.profile == profile)
-            .or_else(|| {
-                ledger
-                    .iter()
-                    .rev()
-                    .find(|e| same_version_os(e) && e.profile == "all")
-            })
-            .cloned()
+        let wanted = normalize_cli_version(version);
+        let same_os = |e: &QualificationEvidence| e.os.eq_ignore_ascii_case(os);
+        let profiles = [profile, "all"];
+        for tier_profile in profiles {
+            if let Some(e) = ledger.iter().rev().find(|e| {
+                same_os(e)
+                    && e.profile == tier_profile
+                    && normalize_cli_version(&e.cli_version) == wanted
+            }) {
+                return Some(QualificationMatch {
+                    evidence: e.clone(),
+                    qualified_by: QualifiedBy::Exact,
+                });
+            }
+        }
+        let (major, minor, _) = strict_version_triple(wanted)?;
+        for tier_profile in profiles {
+            let best = ledger
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| same_os(e) && e.profile == tier_profile)
+                .filter_map(|(index, e)| {
+                    let (m, n, patch) =
+                        strict_version_triple(normalize_cli_version(&e.cli_version))?;
+                    (m == major && n == minor).then_some((patch, index, e))
+                })
+                .max_by_key(|(patch, index, _)| (*patch, *index));
+            if let Some((_, _, e)) = best {
+                return Some(QualificationMatch {
+                    evidence: e.clone(),
+                    qualified_by: QualifiedBy::SameMinor {
+                        qualified_version: normalize_cli_version(&e.cli_version).to_owned(),
+                    },
+                });
+            }
+        }
+        None
     }
 
     /// True only when a real qualification run has been RECORDED for this
@@ -1986,9 +2069,9 @@ mod tests {
         // recorded qualification must not be "qualified". Unique version
         // string — no other test records it, so this is deterministic
         // under parallel test execution.
-        assert!(ClaudeSupportMatrix::meets_qualified_floor("2.1.900"));
-        assert!(ClaudeSupportMatrix::recorded_qualification("2.1.900").is_none());
-        assert!(!ClaudeSupportMatrix::is_qualified("2.1.900"));
+        assert!(ClaudeSupportMatrix::meets_qualified_floor("2.900.0"));
+        assert!(ClaudeSupportMatrix::recorded_qualification("2.900.0").is_none());
+        assert!(!ClaudeSupportMatrix::is_qualified("2.900.0"));
     }
 
     #[test]
@@ -1996,14 +2079,14 @@ mod tests {
         // Regression (AGENTKIT-116): after recording a qualification run
         // for a version, is_qualified flips to true for that exact string.
         ClaudeSupportMatrix::record_qualification(QualificationEvidence {
-            cli_version: "2.1.901".to_owned(),
+            cli_version: "2.901.0".to_owned(),
             os: std::env::consts::OS.to_owned(),
             profile: "all".to_owned(),
             qualified_at: "2026-11-08T00:00:00Z".to_owned(),
             source: "qualification:AGENTKIT-116".to_owned(),
         });
-        assert!(ClaudeSupportMatrix::is_qualified("2.1.901"));
-        let recorded = ClaudeSupportMatrix::recorded_qualification("2.1.901").expect("recorded");
+        assert!(ClaudeSupportMatrix::is_qualified("2.901.0"));
+        let recorded = ClaudeSupportMatrix::recorded_qualification("2.901.0").expect("recorded");
         assert_eq!(recorded.qualified_at, "2026-11-08T00:00:00Z");
         assert_eq!(recorded.source, "qualification:AGENTKIT-116");
     }
@@ -2013,16 +2096,118 @@ mod tests {
         // Regression (AGENTKIT-116): qualification recorded for version A
         // must not qualify version B, even when B is also in the ledger.
         ClaudeSupportMatrix::record_qualification(QualificationEvidence {
-            cli_version: "2.1.902".to_owned(),
+            cli_version: "2.902.0".to_owned(),
             os: std::env::consts::OS.to_owned(),
             profile: "all".to_owned(),
             qualified_at: "2026-11-08T00:00:00Z".to_owned(),
             source: "qualification:AGENTKIT-116".to_owned(),
         });
-        assert!(ClaudeSupportMatrix::is_qualified("2.1.902"));
-        assert!(ClaudeSupportMatrix::meets_qualified_floor("2.1.903"));
-        assert!(ClaudeSupportMatrix::recorded_qualification("2.1.903").is_none());
-        assert!(!ClaudeSupportMatrix::is_qualified("2.1.903"));
+        assert!(ClaudeSupportMatrix::is_qualified("2.902.0"));
+        assert!(ClaudeSupportMatrix::meets_qualified_floor("2.903.0"));
+        assert!(ClaudeSupportMatrix::recorded_qualification("2.903.0").is_none());
+        assert!(!ClaudeSupportMatrix::is_qualified("2.903.0"));
+    }
+
+    // S-01: each test owns a distinct `2.<minor>` because the ledger is
+    // process-wide and same-minor records now match across patches.
+    fn record_for(version: &str, os: &str, profile: &str) {
+        ClaudeSupportMatrix::record_qualification(QualificationEvidence {
+            cli_version: version.to_owned(),
+            os: os.to_owned(),
+            profile: profile.to_owned(),
+            qualified_at: "2026-12-15T00:00:00Z".to_owned(),
+            source: "qualification:S-01".to_owned(),
+        });
+    }
+
+    fn matched(version: &str, profile: &str) -> Option<QualificationMatch> {
+        ClaudeSupportMatrix::recorded_qualification_match_for(
+            version,
+            std::env::consts::OS,
+            profile,
+        )
+    }
+
+    #[test]
+    fn exact_record_wins_over_a_same_minor_record() {
+        record_for("2.801.1", std::env::consts::OS, "all");
+        record_for("2.801.5", std::env::consts::OS, "all");
+        let hit = matched("2.801.5", "all").expect("exact");
+        assert_eq!(hit.qualified_by, QualifiedBy::Exact);
+        assert_eq!(hit.evidence.cli_version, "2.801.5");
+    }
+
+    #[test]
+    fn a_patch_update_of_a_qualified_minor_stays_qualified_and_says_so() {
+        record_for("2.802.3", std::env::consts::OS, "all");
+        for observed in ["2.802.9", "2.802.1", "2.802.9 (Claude Code)"] {
+            let hit = matched(observed, "all").expect(observed);
+            assert_eq!(
+                hit.qualified_by,
+                QualifiedBy::SameMinor {
+                    qualified_version: "2.802.3".to_owned()
+                },
+                "{observed}"
+            );
+            assert!(ClaudeSupportMatrix::is_qualified(observed));
+            assert!(ClaudeSupportMatrix::is_qualified_for(observed, "plainChat"));
+            let evidence = ClaudeSupportMatrix::recorded_qualification(observed).unwrap();
+            assert_eq!(evidence.cli_version, "2.802.3");
+        }
+    }
+
+    #[test]
+    fn same_minor_prefers_the_highest_qualified_patch() {
+        record_for("2.803.2", std::env::consts::OS, "all");
+        record_for("2.803.7", std::env::consts::OS, "all");
+        record_for("2.803.4", std::env::consts::OS, "all");
+        let hit = matched("2.803.9", "all").unwrap();
+        assert_eq!(
+            hit.qualified_by,
+            QualifiedBy::SameMinor {
+                qualified_version: "2.803.7".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn a_different_minor_or_major_is_not_qualified() {
+        record_for("2.804.1", std::env::consts::OS, "all");
+        for observed in ["2.805.1", "3.804.1", "2.804", "garbage", ""] {
+            assert!(matched(observed, "all").is_none(), "{observed}");
+            assert!(!ClaudeSupportMatrix::is_qualified(observed), "{observed}");
+        }
+        assert!(ClaudeSupportMatrix::is_qualified("2.804.2"));
+    }
+
+    #[test]
+    fn version_suffixes_are_normalised_on_both_sides() {
+        record_for("2.806.1 (Claude Code)", std::env::consts::OS, "all");
+        let exact = matched("2.806.1", "all").unwrap();
+        assert_eq!(exact.qualified_by, QualifiedBy::Exact);
+        let drift = matched("2.806.4 (Claude Code)", "all").unwrap();
+        assert_eq!(
+            drift.qualified_by,
+            QualifiedBy::SameMinor {
+                qualified_version: "2.806.1".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn same_minor_never_crosses_profile_or_operating_system_or_a_prerelease() {
+        record_for("2.807.1", std::env::consts::OS, "plainChat");
+        assert!(matched("2.807.4", "plainChat").is_some());
+        assert!(matched("2.807.4", "ownedMcpChat").is_none());
+        assert!(!ClaudeSupportMatrix::is_qualified("2.807.4"));
+        record_for("2.808.1", "plan9", "all");
+        assert!(matched("2.808.4", "all").is_none());
+        record_for("2.809.1-beta", std::env::consts::OS, "all");
+        assert!(matched("2.809.4", "all").is_none());
+        assert_eq!(
+            matched("2.809.1-beta", "all").unwrap().qualified_by,
+            QualifiedBy::Exact
+        );
     }
 
     #[test]
@@ -2030,18 +2215,18 @@ mod tests {
         // Review §3: a pass recorded for another OS says nothing about
         // this one — the ledger must be matched per OS, not per version.
         ClaudeSupportMatrix::record_qualification(QualificationEvidence {
-            cli_version: "2.1.904".to_owned(),
+            cli_version: "2.904.0".to_owned(),
             os: "plan9".to_owned(),
             profile: "all".to_owned(),
             qualified_at: "2026-11-08T00:00:00Z".to_owned(),
             source: "qualification:AGENTKIT-116-foreign-os".to_owned(),
         });
         assert!(
-            !ClaudeSupportMatrix::is_qualified("2.1.904"),
+            !ClaudeSupportMatrix::is_qualified("2.904.0"),
             "a foreign-OS entry never qualifies this host"
         );
         assert!(
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.904", "plan9", "all").is_some(),
+            ClaudeSupportMatrix::recorded_qualification_for("2.904.0", "plan9", "all").is_some(),
             "the evidence exists — it just belongs to another OS"
         );
     }
@@ -2051,22 +2236,22 @@ mod tests {
         // Review §3: a plain-Chat run does not qualify the governed-MCP
         // loop; only an `"all"` entry qualifies unspecified lookups.
         ClaudeSupportMatrix::record_qualification(QualificationEvidence {
-            cli_version: "2.1.905".to_owned(),
+            cli_version: "2.905.0".to_owned(),
             os: std::env::consts::OS.to_owned(),
             profile: "plainChat".to_owned(),
             qualified_at: "2026-11-08T00:00:00Z".to_owned(),
             source: "qualification:AGENTKIT-118-plain".to_owned(),
         });
         assert!(
-            ClaudeSupportMatrix::is_qualified_for("2.1.905", "plainChat"),
+            ClaudeSupportMatrix::is_qualified_for("2.905.0", "plainChat"),
             "the profile that ran is qualified"
         );
         assert!(
-            !ClaudeSupportMatrix::is_qualified_for("2.1.905", "ownedMcpChat"),
+            !ClaudeSupportMatrix::is_qualified_for("2.905.0", "ownedMcpChat"),
             "the profile that never ran is not"
         );
         assert!(
-            !ClaudeSupportMatrix::is_qualified("2.1.905"),
+            !ClaudeSupportMatrix::is_qualified("2.905.0"),
             "a single-profile run never qualifies the unspecified view"
         );
     }
@@ -2203,7 +2388,7 @@ mod tests {
         // must qualify plainChat and nothing else.
         assert_eq!(
             ClaudeSupportMatrix::load_qualification_records(&[qual_record(
-                "2.1.910",
+                "2.910.0",
                 F13_OS,
                 "plainChat",
                 F13_TS,
@@ -2212,19 +2397,19 @@ mod tests {
             1
         );
         assert!(
-            ClaudeSupportMatrix::is_qualified_for("2.1.910", "plainChat"),
+            ClaudeSupportMatrix::is_qualified_for("2.910.0", "plainChat"),
             "the profile that ran is qualified"
         );
         assert!(
-            !ClaudeSupportMatrix::is_qualified_for("2.1.910", "ownedMcpChat"),
+            !ClaudeSupportMatrix::is_qualified_for("2.910.0", "ownedMcpChat"),
             "the profile that never ran is not"
         );
         assert!(
-            !ClaudeSupportMatrix::is_qualified("2.1.910"),
+            !ClaudeSupportMatrix::is_qualified("2.910.0"),
             "a single-profile run never qualifies the unspecified 'all' view"
         );
         assert!(
-            ClaudeSupportMatrix::recorded_qualification("2.1.910").is_none(),
+            ClaudeSupportMatrix::recorded_qualification("2.910.0").is_none(),
             "the generic accessor only sees 'all' records"
         );
     }
@@ -2237,14 +2422,14 @@ mod tests {
         assert_eq!(
             ClaudeSupportMatrix::load_qualification_records(&[
                 qual_record(
-                    "2.1.911",
+                    "2.911.0",
                     F13_OS,
                     "plainChat",
                     "2026-11-01T00:00:00Z",
                     "qualification:F13-exact",
                 ),
                 qual_record(
-                    "2.1.911",
+                    "2.911.0",
                     F13_OS,
                     "all",
                     "2026-11-05T00:00:00Z",
@@ -2253,21 +2438,21 @@ mod tests {
             ]),
             2
         );
-        let exact = ClaudeSupportMatrix::recorded_qualification_for("2.1.911", F13_OS, "plainChat")
+        let exact = ClaudeSupportMatrix::recorded_qualification_for("2.911.0", F13_OS, "plainChat")
             .expect("plainChat evidence");
-        assert_eq!(exact.cli_version, "2.1.911");
+        assert_eq!(exact.cli_version, "2.911.0");
         assert_eq!(exact.os, F13_OS);
         assert_eq!(exact.profile, "plainChat", "the exact record wins");
         assert_eq!(exact.qualified_at, "2026-11-01T00:00:00Z");
         assert_eq!(exact.source, "qualification:F13-exact");
         let fallback =
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.911", F13_OS, "ownedMcpChat")
+            ClaudeSupportMatrix::recorded_qualification_for("2.911.0", F13_OS, "ownedMcpChat")
                 .expect("'all' fallback evidence");
         assert_eq!(fallback.profile, "all");
         assert_eq!(fallback.source, "qualification:F13-all");
         // Another OS never sees this host's evidence.
         assert!(
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.911", "plan9", "plainChat")
+            ClaudeSupportMatrix::recorded_qualification_for("2.911.0", "plan9", "plainChat")
                 .is_none()
         );
     }
@@ -2276,7 +2461,7 @@ mod tests {
     fn loaded_all_record_qualifies_every_profile() {
         assert_eq!(
             ClaudeSupportMatrix::load_qualification_records(&[qual_record(
-                "2.1.912",
+                "2.912.0",
                 F13_OS,
                 "all",
                 F13_TS,
@@ -2284,18 +2469,18 @@ mod tests {
             )]),
             1
         );
-        assert!(ClaudeSupportMatrix::is_qualified("2.1.912"));
+        assert!(ClaudeSupportMatrix::is_qualified("2.912.0"));
         for profile in ["plainChat", "ownedMcpChat", "someCustomProfile"] {
             assert!(
-                ClaudeSupportMatrix::is_qualified_for("2.1.912", profile),
+                ClaudeSupportMatrix::is_qualified_for("2.912.0", profile),
                 "'all' qualifies {profile}"
             );
             let evidence =
-                ClaudeSupportMatrix::recorded_qualification_for("2.1.912", F13_OS, profile)
+                ClaudeSupportMatrix::recorded_qualification_for("2.912.0", F13_OS, profile)
                     .expect("'all' fallback evidence");
             assert_eq!(evidence.profile, "all");
         }
-        assert!(ClaudeSupportMatrix::recorded_qualification("2.1.912").is_some());
+        assert!(ClaudeSupportMatrix::recorded_qualification("2.912.0").is_some());
     }
 
     #[test]
@@ -2304,7 +2489,7 @@ mod tests {
         // to record_qualification (F13): camelCase qualifiedAt, extra
         // fields ignored, idempotent on reload.
         let text = format!(
-            r#"[{{"version":"2.1.913","os":"{F13_OS}","profile":"plainChat",
+            r#"[{{"version":"2.913.0","os":"{F13_OS}","profile":"plainChat",
                 "qualifiedAt":"2026-11-08T12:00:00Z","source":"qualification:F13-json",
                 "reviewer":{{"extra":"fields are ignored"}}}}]"#
         );
@@ -2313,11 +2498,11 @@ mod tests {
             1
         );
         assert!(ClaudeSupportMatrix::is_qualified_for(
-            "2.1.913",
+            "2.913.0",
             "plainChat"
         ));
         let evidence =
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.913", F13_OS, "plainChat")
+            ClaudeSupportMatrix::recorded_qualification_for("2.913.0", F13_OS, "plainChat")
                 .expect("loaded from JSON text");
         assert_eq!(evidence.source, "qualification:F13-json");
         assert_eq!(evidence.qualified_at, "2026-11-08T12:00:00Z");
@@ -2327,7 +2512,7 @@ mod tests {
             0
         );
         assert!(ClaudeSupportMatrix::is_qualified_for(
-            "2.1.913",
+            "2.913.0",
             "plainChat"
         ));
     }
@@ -2337,7 +2522,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("qualification-ledger.json");
         let records = [qual_record(
-            "2.1.914",
+            "2.914.0",
             F13_OS,
             "ownedMcpChat",
             "2026-11-08T09:30:00+01:00",
@@ -2354,11 +2539,11 @@ mod tests {
             1
         );
         assert!(ClaudeSupportMatrix::is_qualified_for(
-            "2.1.914",
+            "2.914.0",
             "ownedMcpChat"
         ));
         assert_eq!(
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.914", F13_OS, "ownedMcpChat")
+            ClaudeSupportMatrix::recorded_qualification_for("2.914.0", F13_OS, "ownedMcpChat")
                 .expect("loaded from file")
                 .source,
             "qualification:F13-file"
@@ -2381,13 +2566,13 @@ mod tests {
         // Blank/whitespace identity fields and absurd qualifiedAt strings
         // never enter the ledger; the one honest record still loads (F13).
         let batch = [
-            qual_record("2.1.915", "   ", "plainChat", F13_TS, "s"),
-            qual_record("2.1.916", F13_OS, "  ", F13_TS, "s"),
-            qual_record("2.1.917", F13_OS, "plainChat", "last tuesday", "s"),
-            qual_record("2.1.918", F13_OS, "plainChat", "2026-02-30T00:00:00Z", "s"),
-            qual_record("2.1.919", F13_OS, "plainChat", F13_TS, "   "),
+            qual_record("2.915.0", "   ", "plainChat", F13_TS, "s"),
+            qual_record("2.916.0", F13_OS, "  ", F13_TS, "s"),
+            qual_record("2.917.0", F13_OS, "plainChat", "last tuesday", "s"),
+            qual_record("2.918.0", F13_OS, "plainChat", "2026-02-30T00:00:00Z", "s"),
+            qual_record("2.919.0", F13_OS, "plainChat", F13_TS, "   "),
             qual_record(
-                "2.1.922",
+                "2.922.0",
                 F13_OS,
                 "plainChat",
                 F13_TS,
@@ -2396,40 +2581,40 @@ mod tests {
         ];
         assert_eq!(ClaudeSupportMatrix::load_qualification_records(&batch), 1);
         assert!(ClaudeSupportMatrix::is_qualified_for(
-            "2.1.922",
+            "2.922.0",
             "plainChat"
         ));
         // None of the malformed ones exists in the ledger.
         assert!(
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.915", "   ", "plainChat")
+            ClaudeSupportMatrix::recorded_qualification_for("2.915.0", "   ", "plainChat")
                 .is_none()
         );
-        assert!(ClaudeSupportMatrix::recorded_qualification_for("2.1.916", F13_OS, "  ").is_none());
+        assert!(ClaudeSupportMatrix::recorded_qualification_for("2.916.0", F13_OS, "  ").is_none());
         assert!(
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.917", F13_OS, "plainChat")
-                .is_none()
-        );
-        assert!(
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.918", F13_OS, "plainChat")
+            ClaudeSupportMatrix::recorded_qualification_for("2.917.0", F13_OS, "plainChat")
                 .is_none()
         );
         assert!(
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.919", F13_OS, "plainChat")
+            ClaudeSupportMatrix::recorded_qualification_for("2.918.0", F13_OS, "plainChat")
                 .is_none()
         );
-        assert!(!ClaudeSupportMatrix::is_qualified("2.1.917"));
+        assert!(
+            ClaudeSupportMatrix::recorded_qualification_for("2.919.0", F13_OS, "plainChat")
+                .is_none()
+        );
+        assert!(!ClaudeSupportMatrix::is_qualified("2.917.0"));
         // Missing or wrongly typed required fields fail the whole parse.
         let missing_source = format!(
-            r#"[{{"version":"2.1.924","os":"{F13_OS}","profile":"plainChat","qualifiedAt":"{F13_TS}"}}]"#
+            r#"[{{"version":"2.924.0","os":"{F13_OS}","profile":"plainChat","qualifiedAt":"{F13_TS}"}}]"#
         );
         let err = ClaudeSupportMatrix::load_qualification_json(&missing_source).unwrap_err();
         assert_eq!(err.code, "qualification_ledger_unloadable");
         assert!(
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.924", F13_OS, "plainChat")
+            ClaudeSupportMatrix::recorded_qualification_for("2.924.0", F13_OS, "plainChat")
                 .is_none()
         );
         let not_an_array = format!(
-            r#"{{"version":"2.1.924","os":"{F13_OS}","profile":"plainChat","qualifiedAt":"{F13_TS}","source":"s"}}"#
+            r#"{{"version":"2.924.0","os":"{F13_OS}","profile":"plainChat","qualifiedAt":"{F13_TS}","source":"s"}}"#
         );
         assert!(ClaudeSupportMatrix::load_qualification_json(&not_an_array).is_err());
     }
@@ -2440,7 +2625,7 @@ mod tests {
         // loads are no-ops; other keys stay untouched (never cleared).
         assert_eq!(
             ClaudeSupportMatrix::load_qualification_records(&[qual_record(
-                "2.1.920",
+                "2.920.0",
                 F13_OS,
                 "plainChat",
                 "2026-11-05T00:00:00Z",
@@ -2450,7 +2635,7 @@ mod tests {
         );
         assert_eq!(
             ClaudeSupportMatrix::load_qualification_records(&[qual_record(
-                "2.1.920",
+                "2.920.0",
                 F13_OS,
                 "plainChat",
                 "2026-11-01T00:00:00Z",
@@ -2459,13 +2644,13 @@ mod tests {
             0,
             "an older record never displaces newer evidence"
         );
-        let held = ClaudeSupportMatrix::recorded_qualification_for("2.1.920", F13_OS, "plainChat")
+        let held = ClaudeSupportMatrix::recorded_qualification_for("2.920.0", F13_OS, "plainChat")
             .expect("kept");
         assert_eq!(held.qualified_at, "2026-11-05T00:00:00Z");
         assert_eq!(held.source, "source:new");
         assert_eq!(
             ClaudeSupportMatrix::load_qualification_records(&[qual_record(
-                "2.1.920",
+                "2.920.0",
                 F13_OS,
                 "plainChat",
                 "2026-11-07T00:00:00Z",
@@ -2475,24 +2660,24 @@ mod tests {
             "a newer record replaces the incumbent"
         );
         assert_eq!(
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.920", F13_OS, "plainChat")
+            ClaudeSupportMatrix::recorded_qualification_for("2.920.0", F13_OS, "plainChat")
                 .expect("replaced")
                 .qualified_at,
             "2026-11-07T00:00:00Z"
         );
-        // A mixed batch leaves the merged 2.1.920 entry intact and adds a
+        // A mixed batch leaves the merged 2.920.0 entry intact and adds a
         // different key — merging never clears existing entries.
         assert_eq!(
             ClaudeSupportMatrix::load_qualification_records(&[
                 qual_record(
-                    "2.1.920",
+                    "2.920.0",
                     F13_OS,
                     "plainChat",
                     "2026-11-02T00:00:00Z",
                     "source:stale",
                 ),
                 qual_record(
-                    "2.1.921",
+                    "2.921.0",
                     F13_OS,
                     "ownedMcpChat",
                     F13_TS,
@@ -2502,34 +2687,34 @@ mod tests {
             1
         );
         assert_eq!(
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.920", F13_OS, "plainChat")
+            ClaudeSupportMatrix::recorded_qualification_for("2.920.0", F13_OS, "plainChat")
                 .expect("still there")
                 .source,
             "source:newest"
         );
         assert!(ClaudeSupportMatrix::is_qualified_for(
-            "2.1.921",
+            "2.921.0",
             "ownedMcpChat"
         ));
         // Same-key duplicates recorded via the low-level path collapse to
         // the newest load, and an incumbent with an unparseable stamp (only
         // reachable via record_qualification) is superseded by any valid one.
         ClaudeSupportMatrix::record_qualification(QualificationEvidence {
-            cli_version: "2.1.923".to_owned(),
+            cli_version: "2.923.0".to_owned(),
             os: F13_OS.to_owned(),
             profile: "plainChat".to_owned(),
             qualified_at: "2026-11-01T00:00:00Z".to_owned(),
             source: "qualification:F13-dup-a".to_owned(),
         });
         ClaudeSupportMatrix::record_qualification(QualificationEvidence {
-            cli_version: "2.1.923".to_owned(),
+            cli_version: "2.923.0".to_owned(),
             os: F13_OS.to_owned(),
             profile: "plainChat".to_owned(),
             qualified_at: "2026-11-02T00:00:00Z".to_owned(),
             source: "qualification:F13-dup-b".to_owned(),
         });
         ClaudeSupportMatrix::record_qualification(QualificationEvidence {
-            cli_version: "2.1.923".to_owned(),
+            cli_version: "2.923.0".to_owned(),
             os: F13_OS.to_owned(),
             profile: "governed".to_owned(),
             qualified_at: "not a timestamp".to_owned(),
@@ -2538,14 +2723,14 @@ mod tests {
         assert_eq!(
             ClaudeSupportMatrix::load_qualification_records(&[
                 qual_record(
-                    "2.1.923",
+                    "2.923.0",
                     F13_OS,
                     "plainChat",
                     "2026-11-03T00:00:00Z",
                     "source:merged",
                 ),
                 qual_record(
-                    "2.1.923",
+                    "2.923.0",
                     F13_OS,
                     "governed",
                     F13_TS,
@@ -2555,12 +2740,12 @@ mod tests {
             2
         );
         let deduped =
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.923", F13_OS, "plainChat")
+            ClaudeSupportMatrix::recorded_qualification_for("2.923.0", F13_OS, "plainChat")
                 .expect("deduped");
         assert_eq!(deduped.qualified_at, "2026-11-03T00:00:00Z");
         assert_eq!(deduped.source, "source:merged");
         assert_eq!(
-            ClaudeSupportMatrix::recorded_qualification_for("2.1.923", F13_OS, "governed")
+            ClaudeSupportMatrix::recorded_qualification_for("2.923.0", F13_OS, "governed")
                 .expect("garbage stamp superseded")
                 .source,
             "source:governed-valid"

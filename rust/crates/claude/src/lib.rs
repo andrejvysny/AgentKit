@@ -25,7 +25,10 @@ pub mod protocol;
 pub mod transport;
 
 pub use backend::ClaudeCodeBackend;
-pub use discovery::{ClaudeLocator, ClaudeSupportMatrix, QualificationEvidence, recheck_replaced};
+pub use discovery::{
+    ClaudeLocator, ClaudeSupportMatrix, QualificationEvidence, QualificationMatch, QualifiedBy,
+    recheck_replaced,
+};
 pub use launch::{
     CLAUDE_MD_MAX_BYTES, CODING_MAX_TURNS, ChatLaunchProfiles, PRIVATE_RUN_DIR_PREFIX,
     build_launch_plan, coding_settings_json, pinned_settings_json, read_workspace_claude_md,
