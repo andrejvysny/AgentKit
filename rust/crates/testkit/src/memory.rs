@@ -2,9 +2,10 @@
 //! behaviour (the reference); every mutating call is atomic.
 
 use agentkit_engine::{
-    AttemptRecord, ClaimInput, ClaimedTask, EventRecord, Lease, LeaseFence, MessageInput,
-    RecoveryMode, RepositoryFault, RetryTask, SessionSettlement, SettleTask, SubmitTask,
-    TaskRecord, TaskRepository, TaskStatus,
+    AdmissionLookup, AdmissionReceipt, AdmissionReceiptRepository, AttemptRecord, ClaimInput,
+    ClaimedTask, EventRecord, Lease, LeaseFence, MessageInput, ReceiptedAdmission, RecoveryMode,
+    RepositoryFault, RetryTask, SessionSettlement, SettleTask, SubmitTask, TaskRecord,
+    TaskRepository, TaskStatus, admission_envelope_digest, classify_receipt,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -113,6 +114,8 @@ struct State {
     fencing_counter: u64,
     id_counter: u64,
     session_settlements: Vec<InMemorySessionSettle>,
+    /// Admission receipts by key; never removed with their task.
+    receipts: std::collections::BTreeMap<String, AdmissionReceipt>,
 }
 
 /// A `TaskRepository` held in memory. Clones share one state.
@@ -1008,5 +1011,66 @@ impl TaskRepository for InMemoryTaskRepository {
             return Err(Fault::LeaseLost(proof.task_id));
         }
         Ok(())
+    }
+}
+
+#[async_trait]
+impl AdmissionReceiptRepository for InMemoryTaskRepository {
+    type Error = InMemoryRepositoryError;
+
+    async fn admit_with_receipt(
+        &self,
+        input: SubmitTask,
+        admission_key: &str,
+    ) -> Result<ReceiptedAdmission> {
+        if admission_key.is_empty() {
+            return Err(Fault::InvalidInput("admission key must be nonempty".into()));
+        }
+        let key = admission_key.to_owned();
+        self.atomic(|state| {
+            let digest = admission_envelope_digest(&input);
+            if let Some(existing) = state.receipts.get(&key).cloned() {
+                if existing.envelope_digest != digest {
+                    return Ok(ReceiptedAdmission::Conflicting { receipt: existing });
+                }
+                let task = state.find(&existing.task_id).cloned();
+                return Ok(ReceiptedAdmission::Replayed {
+                    receipt: existing,
+                    task: task.map(Box::new),
+                });
+            }
+            let admitted_at = input.now;
+            let task = state.insert(input)?;
+            let receipt = AdmissionReceipt {
+                admission_key: key.clone(),
+                envelope_digest: digest,
+                task_id: task.task_id.clone(),
+                kind: task.kind.clone(),
+                scope_id: task.scope_id.clone(),
+                admitted_at,
+            };
+            state.receipts.insert(key, receipt.clone());
+            Ok(ReceiptedAdmission::Admitted {
+                receipt,
+                task: Box::new(task),
+            })
+        })
+        .await
+    }
+
+    async fn lookup_admission(
+        &self,
+        admission_key: &str,
+        envelope_digest: &str,
+    ) -> Result<AdmissionLookup> {
+        if admission_key.is_empty() {
+            return Err(Fault::InvalidInput("admission key must be nonempty".into()));
+        }
+        let state = self.state.lock().await;
+        let Some(found) = state.receipts.get(admission_key).cloned() else {
+            return Ok(AdmissionLookup::ProvenAbsent);
+        };
+        let task = state.find(&found.task_id).cloned();
+        Ok(classify_receipt(found, envelope_digest, task))
     }
 }

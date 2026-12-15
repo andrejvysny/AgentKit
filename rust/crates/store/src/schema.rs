@@ -23,8 +23,9 @@ pub(crate) const APPLICATION_ID: i64 = 0x414b5253;
 /// per-agent task reads (reconcile, history pages, deletion gate) are not
 /// full scans; version 23 adds the sandbox workspace tables (ADR 0038);
 /// version 24 records a sandbox workspace's previous image (WP-5.3);
-/// version 25 adds the native admission ledger (AGENTKIT-197).
-pub const SCHEMA_VERSION: i64 = 25;
+/// version 25 adds the native admission ledger (AGENTKIT-197); version 26
+/// adds task admission receipts that survive task deletion (AGENTKIT-233).
+pub const SCHEMA_VERSION: i64 = 26;
 const VERSION: i64 = SCHEMA_VERSION;
 
 /// Exclusive-ownership locks for one database file: the lock beside the
@@ -344,6 +345,9 @@ pub(crate) fn open(path: &Path) -> Result<(Connection, Option<Vec<File>>)> {
         if version < 25 {
             migrate_native_admission(&mut connection)?;
         }
+        if version < 26 {
+            migrate_admission_receipts(&mut connection)?;
+        }
     }
     if path != Path::new(":memory:") {
         connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -493,6 +497,9 @@ fn schema_sql(version: i64) -> String {
     if version >= 25 {
         sql.push_str(NATIVE_ADMISSION_SCHEMA);
     }
+    if version >= 26 {
+        sql.push_str(ADMISSION_RECEIPTS_SCHEMA);
+    }
     sql
 }
 
@@ -634,6 +641,24 @@ fn migrate_native_admission(connection: &mut Connection) -> Result<()> {
     let transaction = connection.transaction()?;
     transaction.execute_batch(NATIVE_ADMISSION_SCHEMA)?;
     transaction.pragma_update(None, "user_version", 25)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Task admission receipts (AGENTKIT-233, ADR 0054), additive at schema
+/// version 26. One immutable row per admission key, written in the task's
+/// own insert transaction. Deliberately no foreign key to `tasks`: the
+/// receipt must outlive the task so a consumer can tell "admitted, then
+/// deleted" from "never admitted". Rows are never updated or deleted.
+const ADMISSION_RECEIPTS_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS task_admission_receipts(admission_key TEXT PRIMARY KEY CHECK(length(admission_key)>0), envelope_digest TEXT NOT NULL, task_id TEXT NOT NULL, kind TEXT NOT NULL, scope TEXT NOT NULL, admitted_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS task_admission_receipts_task ON task_admission_receipts(task_id);
+"#;
+
+fn migrate_admission_receipts(connection: &mut Connection) -> Result<()> {
+    let transaction = connection.transaction()?;
+    transaction.execute_batch(ADMISSION_RECEIPTS_SCHEMA)?;
+    transaction.pragma_update(None, "user_version", 26)?;
     transaction.commit()?;
     Ok(())
 }

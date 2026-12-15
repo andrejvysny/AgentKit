@@ -553,6 +553,8 @@ pub fn agentkit_store::SqliteStore::with_output_root(self, impl core::convert::I
 pub fn agentkit_store::SqliteStore::with_task_aging(self, agentkit_store::TaskAging) -> Self
 pub fn agentkit_store::SqliteStore::with_transaction_gate_timeout(self, core::time::Duration) -> Self
 impl agentkit_store::SqliteStore
+pub async fn agentkit_store::SqliteStore::admission_receipts_for_task(&self, &str) -> core::result::Result<alloc::vec::Vec<agentkit_engine::admission_receipts::AdmissionReceipt>, agentkit_store::StoreError>
+impl agentkit_store::SqliteStore
 pub async fn agentkit_store::SqliteStore::admit_execution(&self, agentkit_engine::model::LeaseFence, agentkit_store::ExecutionReceiptAdmission) -> core::result::Result<bool, agentkit_store::StoreError>
 pub async fn agentkit_store::SqliteStore::complete_execution(&self, agentkit_engine::model::LeaseFence, alloc::string::String, serde_json::value::Value, i64) -> core::result::Result<(), agentkit_store::StoreError>
 pub async fn agentkit_store::SqliteStore::list_executions(&self, alloc::string::String) -> core::result::Result<alloc::vec::Vec<agentkit_sessions::model::ExecutionReceiptRecord>, agentkit_store::StoreError>
@@ -785,6 +787,10 @@ impl agentkit_store::SqliteStore
 pub async fn agentkit_store::SqliteStore::stage_queued_turn(&self, agentkit_sessions::model::StageQueuedTurn) -> agentkit_store::Result<core::option::Option<alloc::string::String>>
 impl agentkit_store::SqliteStore
 pub async fn agentkit_store::SqliteStore::task_projection(&self, &str, usize) -> agentkit_store::Result<core::option::Option<agentkit_store::TaskProjection>>
+impl agentkit_engine::admission_receipts::AdmissionReceiptRepository for agentkit_store::SqliteStore
+pub type agentkit_store::SqliteStore::Error = agentkit_store::StoreError
+pub fn agentkit_store::SqliteStore::admit_with_receipt<'life0, 'life1, 'async_trait>(&'life0 self, agentkit_engine::model::SubmitTask, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_engine::admission_receipts::ReceiptedAdmission, agentkit_store::StoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_store::SqliteStore::lookup_admission<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 str, &'life2 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_engine::admission_receipts::AdmissionLookup, agentkit_store::StoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 impl agentkit_engine::repository::TaskRepository for agentkit_store::SqliteStore
 pub type agentkit_store::SqliteStore::Error = agentkit_store::StoreError
 pub type agentkit_store::SqliteStore::SessionSettle = agentkit_sessions::model::SessionSettle

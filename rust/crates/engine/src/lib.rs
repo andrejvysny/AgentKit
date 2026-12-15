@@ -2,6 +2,7 @@
 //! retry classification and run subscription. Knows nothing about chats,
 //! sessions or profiles; those contexts plug in through the ports here.
 
+mod admission_receipts;
 mod child_wait;
 mod context;
 mod dispatch;
@@ -13,6 +14,10 @@ mod retry;
 mod runner;
 mod subscription;
 
+pub use admission_receipts::{
+    AdmissionLookup, AdmissionReceipt, AdmissionReceiptRepository, ReceiptedAdmission,
+    admission_envelope_digest, classify_receipt,
+};
 pub use child_wait::{CHILD_WAIT_ID_PREFIX, CHILD_WAIT_KIND, claims_child_wait, is_child_wait};
 pub use context::ExecutionContext;
 pub use error::{ContextClassification, EngineError, EngineResult, NeverFault};
