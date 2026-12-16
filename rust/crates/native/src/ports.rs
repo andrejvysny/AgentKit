@@ -515,6 +515,22 @@ pub trait NativeBackend: Send + Sync {
         mcp: Option<&McpEndpointSpec>,
     ) -> Result<LaunchPlan, NativeRefusal>;
 
+    /// [`Self::plan_turn`] with the broker limits frozen for this attempt
+    /// (ADR 0050: a sandbox-bound Coding launch sizes its vendor MCP request
+    /// budget from them). The executor always calls this. The default
+    /// ignores the limits, so a driver whose launch does not depend on them
+    /// stays unchanged.
+    fn plan_turn_with_limits(
+        &self,
+        target: &crate::target::NativeExecutionTarget,
+        input: &TurnInput,
+        mcp: Option<&McpEndpointSpec>,
+        limits: Option<&crate::broker::BrokerLimits>,
+    ) -> Result<LaunchPlan, NativeRefusal> {
+        let _ = limits;
+        self.plan_turn(target, input, mcp)
+    }
+
     /// Encode the admitted input bytes for stdin (typed, prompt-free argv).
     fn encode_input(&self, input: &TurnInput) -> Result<Vec<u8>, NativeRefusal>;
 

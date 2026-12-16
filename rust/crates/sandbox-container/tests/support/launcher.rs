@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agentkit_sandbox_proto::launcher::{
-    HeldWorkspace, LauncherError, LauncherErrorCode, Reply, Request, RequestEnvelope,
+    Description, HeldWorkspace, LauncherError, LauncherErrorCode, Reply, Request, RequestEnvelope,
 };
 use agentkit_sandbox_proto::{
     Envelope, Frame, FrameDecoder, encode_control, machine_dir_name, parse_control,
@@ -77,6 +77,9 @@ struct State {
     fail_ensure: Option<LauncherError>,
     fail_usage: Option<LauncherError>,
     unprove_stop: bool,
+    /// What `describe` answers; `None` refuses it as an older launcher
+    /// does (`invalid_request`).
+    description: Option<Description>,
     tokens_made: u64,
 }
 
@@ -119,6 +122,7 @@ impl FakeLauncher {
             fail_ensure: None,
             fail_usage: None,
             unprove_stop: false,
+            description: None,
             tokens_made: 0,
         }));
         let listener = UnixListener::bind(&socket).unwrap();
@@ -155,6 +159,11 @@ impl FakeLauncher {
     /// and records nothing, like a launcher whose proof listing failed.
     pub fn unprove_next_stop(&self) {
         lock(&self.state).unprove_stop = true;
+    }
+
+    /// `describe` answers `description` from now on.
+    pub fn describe_as(&self, description: Description) {
+        lock(&self.state).description = Some(description);
     }
 
     /// The machine directory of `ws` at `generation`.
@@ -235,6 +244,10 @@ async fn handle(state: &Mutex<State>, request: Request) -> Reply {
         Request::ResetHome { workspace_id } => volumes(state, &workspace_id, false),
         Request::Destroy { workspace_id } => volumes(state, &workspace_id, true),
         Request::Inventory => inventory(&lock(state)),
+        Request::Describe => match lock(state).description.clone() {
+            Some(description) => Reply::Described(description),
+            None => refusal(LauncherErrorCode::InvalidRequest),
+        },
     }
 }
 

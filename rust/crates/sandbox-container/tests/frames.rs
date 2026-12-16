@@ -1,16 +1,19 @@
 //! Streams longer than one data frame (1 MiB) through the real supervisor:
 //! a write sent while its reply is awaited, a read and command output
-//! collected from many frames.
+//! collected from many frames, and an unpack archive streamed from its
+//! source (one that ends short is refused at once, and the channel stays).
 
 mod support;
 
 use std::time::{Duration, Instant};
 
 use agentkit_egress::EgressPorts;
+use agentkit_sandbox_proto::tar::TarBuilder;
+use agentkit_testkit::MemoryArchive;
 use agentkit_workspaces::{
     ByteSource, FileMode, Generation, MachineHandle, OBSERVE_CHUNK_MAX_BYTES, OperationId,
     OperationKind, OperationRequest, OperationState, OutputLimit, PathRoot, ReadFile, RelPath,
-    SandboxBackend, Sha256,
+    SandboxBackend, SandboxError, Sha256,
 };
 use support::{DIGEST, backend_with, embedded, spec};
 
@@ -65,6 +68,7 @@ async fn writes_reads_and_output_cross_many_data_frames() {
         sha256: Sha256::of(&bytes),
         bytes: ByteSource::Inline(bytes.clone()),
         mode: FileMode::REGULAR,
+        expected_sha256: None,
     };
     let op = request(&m, "op-write", write, &bytes);
     backend.dispatch(&m, &op).await.unwrap();
@@ -100,4 +104,78 @@ async fn writes_reads_and_output_cross_many_data_frames() {
     assert_eq!(state, OperationState::Succeeded { exit: 0 });
     assert_eq!(output.len(), 2_500_000);
     assert!(output.chunks(2).all(|pair| pair == b"a\n"));
+}
+
+fn unpack(path: &str, archive: &[u8], declared: u64) -> OperationKind {
+    OperationKind::Unpack {
+        root: PathRoot::Workspace,
+        path: RelPath::parse(path).unwrap(),
+        sha256: Sha256::of(archive),
+        size: declared,
+        source: MemoryArchive::source(archive.to_vec()),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unpack_archive_crosses_many_data_frames_and_a_short_one_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let starter = embedded::starter(dir.path().join("data"), DIGEST);
+    let (_launcher, backend) = backend_with(dir.path(), starter, |_| {}, EgressPorts::system());
+    let m = backend.ensure_machine(&spec("ws-1", 1)).await.unwrap();
+
+    let big: Vec<u8> = (0..3 * MIB + 5).map(|i| b'a' + (i % 26) as u8).collect();
+    let archive = TarBuilder::new()
+        .dir("pkg")
+        .file("pkg/big.txt", false, &big)
+        .file("pkg/run.sh", true, b"#!/bin/sh\n")
+        .finish();
+    assert!(archive.len() > 3 * MIB);
+    let size = archive.len() as u64;
+    let op = request(&m, "op-unpack", unpack("tree", &archive, size), &archive);
+    backend.dispatch(&m, &op).await.unwrap();
+    let (state, _) = finish(&backend, &m, &op.id).await;
+    assert_eq!(state, OperationState::Succeeded { exit: 0 });
+    let read = ReadFile {
+        root: PathRoot::Workspace,
+        path: RelPath::parse("tree/pkg/big.txt").unwrap(),
+        offset: 0,
+        limit_bytes: 10 * MIB as u64,
+        max_file_bytes: 10 * MIB as u64,
+        raw: false,
+    };
+    let chunk = backend.read_file(&m, &read).await.unwrap();
+    assert_eq!(Sha256::of(&chunk.bytes), Sha256::of(&big));
+
+    // A source that ends before the declared size: the stream ends short,
+    // the guest refuses it well before the unpack wait, nothing lands,
+    // and the channel still answers.
+    let started = Instant::now();
+    let short = request(
+        &m,
+        "op-short",
+        unpack("short", &archive, size + 1),
+        &archive,
+    );
+    match backend.dispatch(&m, &short).await {
+        Ok(_) => {
+            let (state, _) = finish(&backend, &m, &short.id).await;
+            assert!(
+                !matches!(state, OperationState::Succeeded { .. }),
+                "{state:?}"
+            );
+        }
+        Err(error) => assert!(
+            !matches!(error, SandboxError::Unavailable { .. }),
+            "{error:?}"
+        ),
+    }
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let gone = ReadFile {
+        path: RelPath::parse("short/pkg/run.sh").unwrap(),
+        ..read
+    };
+    assert!(matches!(
+        backend.read_file(&m, &gone).await,
+        Err(SandboxError::NotFound { .. })
+    ));
 }

@@ -42,6 +42,63 @@ pub struct RetainedImage {
     pub image_digest: String,
 }
 
+/// The OCI runtime containers are created with, by the name the container
+/// runtime registers it under (`HostConfig.Runtime`). A closed set: the
+/// configuration cannot name any other runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OciRuntime {
+    /// `runc`, Docker's built-in default.
+    Runc,
+    /// `crun`, Podman's usual default.
+    Crun,
+    /// `runsc`, gVisor's user-space kernel. It must be registered with the
+    /// container runtime under that name. gVisor's own boundary applies;
+    /// whether runsc also enforces the pinned seccomp profile depends on
+    /// its configuration (not verified with a real runsc).
+    Runsc,
+}
+
+impl OciRuntime {
+    /// The name sent as `HostConfig.Runtime`.
+    pub fn name(self) -> &'static str {
+        match self {
+            OciRuntime::Runc => "runc",
+            OciRuntime::Crun => "crun",
+            OciRuntime::Runsc => "runsc",
+        }
+    }
+}
+
+/// What the configuration's `oci_runtime` asks for: one runtime by name,
+/// or `auto` (ADR 0052 §3), which the launcher resolves against the
+/// container runtime's `GET /info` before its first create. Never sent as
+/// `HostConfig.Runtime` itself: only a resolved [`OciRuntime`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OciRuntimeChoice {
+    /// This runtime, by name. `runsc` must be listed by `GET /info`.
+    Fixed(OciRuntime),
+    /// `runsc` when `GET /info` lists it, otherwise no runtime field (the
+    /// container runtime's default). Once the launcher created a container
+    /// under runsc, `auto` without runsc refuses instead of falling back.
+    Auto,
+}
+
+impl<'de> Deserialize<'de> for OciRuntimeChoice {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        match text.as_str() {
+            "runc" => Ok(Self::Fixed(OciRuntime::Runc)),
+            "crun" => Ok(Self::Fixed(OciRuntime::Crun)),
+            "runsc" => Ok(Self::Fixed(OciRuntime::Runsc)),
+            "auto" => Ok(Self::Auto),
+            _ => Err(serde::de::Error::custom(
+                "oci_runtime must be \"runc\", \"crun\", \"runsc\" or \"auto\"",
+            )),
+        }
+    }
+}
+
 /// The image one container is created from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ImageRef<'a> {
@@ -125,6 +182,16 @@ pub struct Config {
     /// refused (`runtime_failed`: retry later, nothing was created).
     #[serde(default = "default_max_containers")]
     pub max_containers: usize,
+    /// OCI runtime of new containers: `"runc"`, `"crun"`, `"runsc"`
+    /// (gVisor) or `"auto"` ([`OciRuntimeChoice::Auto`]). Unset (default):
+    /// no `HostConfig.Runtime` is sent and the container runtime uses its
+    /// own default. `runsc`, chosen or picked by `auto`, must be listed by
+    /// the container runtime's `GET /info`, and every container created
+    /// under it is inspected before it starts. Existing containers keep
+    /// the runtime they were created with, except that under runsc a
+    /// running container of another runtime is not reused.
+    #[serde(default)]
+    pub oci_runtime: Option<OciRuntimeChoice>,
 }
 
 fn default_listen_mode() -> u32 {

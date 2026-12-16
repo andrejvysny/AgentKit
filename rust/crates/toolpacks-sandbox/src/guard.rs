@@ -1,6 +1,6 @@
 //! `SandboxPermissionGuard`: the sandbox mode table and its two approvals.
 //!
-//! | Mode | read, list, status | run, write | export | new host |
+//! | Mode | read, list, glob, grep, status | run, write, edit | export | new host |
 //! |---|---|---|---|---|
 //! | Read-only | allow | refuse | refuse | not reachable |
 //! | Plan | allow | refuse, final | refuse, final | not reachable |

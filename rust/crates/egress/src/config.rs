@@ -40,6 +40,23 @@ pub struct EgressConfig {
     /// its addresses (mapped, NAT64, 6to4). Refused like any other blocked
     /// address: `502`, denial `blocked_address`. Empty by default.
     pub extra_blocked: Vec<IpNet>,
+    /// Length of the fixed window the upload budgets count in, aligned to
+    /// the injected clock's epoch. Between 1 s and 30 days. The counts are
+    /// kept in memory and start again when the proxy restarts.
+    pub budget_window: Duration,
+    /// Bytes the guest may send upstream within one window, across every
+    /// tunnel and host of this proxy (exfiltration bound, plan item 0.5).
+    /// Counts the same bytes as `max_bytes_per_tunnel` in that direction,
+    /// plus the rewritten head of a plain HTTP request. When spent, new
+    /// tunnels are refused (`429`, denial `total_budget`) and a tunnel
+    /// that tries to send more is closed with the same denial.
+    pub max_upload_bytes_total: u64,
+    /// Bytes the guest may send upstream to one destination host (any
+    /// port) within one window. At most `max_upload_bytes_total`. When
+    /// spent, new tunnels to that host are refused (`429`, denial
+    /// `host_budget`) and a tunnel to it that tries to send more is closed
+    /// with the same denial; other hosts are unaffected.
+    pub max_upload_bytes_per_host: u64,
 }
 
 impl Default for EgressConfig {
@@ -54,9 +71,19 @@ impl Default for EgressConfig {
             connect_timeout: Duration::from_secs(10),
             denial_buffer: 256,
             extra_blocked: Vec::new(),
+            budget_window: DAY,
+            max_upload_bytes_total: 16 << 30,
+            max_upload_bytes_per_host: 4 << 30,
         }
     }
 }
+
+/// The default budget window.
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+/// Shortest budget window: the window is counted in milliseconds.
+const WINDOW_MIN: Duration = Duration::from_secs(1);
+/// Longest budget window.
+const WINDOW_MAX: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Shortest head limit that still fits a request line and a host header.
 const HEAD_MIN_BYTES: usize = 64;
@@ -102,6 +129,22 @@ impl EgressConfig {
             (
                 count_ok(self.denial_buffer),
                 "denial_buffer must be between 1 and 65536",
+            ),
+            (
+                (WINDOW_MIN..=WINDOW_MAX).contains(&self.budget_window),
+                "budget_window must be between 1 second and 30 days",
+            ),
+            (
+                self.max_upload_bytes_total > 0,
+                "max_upload_bytes_total must be at least 1",
+            ),
+            (
+                self.max_upload_bytes_per_host > 0,
+                "max_upload_bytes_per_host must be at least 1",
+            ),
+            (
+                self.max_upload_bytes_per_host <= self.max_upload_bytes_total,
+                "max_upload_bytes_per_host must not exceed max_upload_bytes_total",
             ),
         ];
         match checks.iter().find(|(ok, _)| !ok) {

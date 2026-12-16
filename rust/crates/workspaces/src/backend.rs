@@ -17,6 +17,7 @@ use crate::machine::{
 };
 use crate::network::{DenialBatch, NetworkPolicy};
 use crate::operation::OperationRequest;
+use crate::search::{FindFiles, FoundFiles, SearchFiles, SearchOutput};
 
 /// An isolated execution backend. Every method that takes a
 /// [`MachineHandle`] refuses a handle whose generation is older than the
@@ -38,6 +39,14 @@ pub trait SandboxBackend: Send + Sync {
     /// The service calls it only for a generation whose predecessor is
     /// proven stopped.
     async fn ensure_machine(&self, spec: &MachineSpec) -> Result<MachineHandle, SandboxError>;
+
+    /// The guest protocol version the machine `m` speaks, as agreed when
+    /// its channel opened. An operation or read that needs a newer one
+    /// (see [`crate::OperationKind::guest_protocol`]; `find` and `search`
+    /// need 2) is refused by the backend with
+    /// [`SandboxError::ImageOutdated`] before anything reaches the guest;
+    /// the service asks first so it refuses before it writes a row.
+    async fn guest_protocol(&self, m: &MachineHandle) -> Result<u32, SandboxError>;
 
     /// Hand one mutating operation to the guest. The caller has already had
     /// the call admitted by the durable ledger and written the operation
@@ -74,6 +83,18 @@ pub trait SandboxBackend: Send + Sync {
 
     /// Non-mutating listing, bounded by `req`. Never follows links.
     async fn list(&self, m: &MachineHandle, req: &ListEntries) -> Result<Listing, SandboxError>;
+
+    /// Non-mutating file search by glob, bounded by `req` (guest protocol
+    /// 2). Never follows links; paths come back below the root.
+    async fn find(&self, m: &MachineHandle, req: &FindFiles) -> Result<FoundFiles, SandboxError>;
+
+    /// Non-mutating content search, bounded by `req` (guest protocol 2).
+    /// Never follows links; paths in the output are below the root.
+    async fn search(
+        &self,
+        m: &MachineHandle,
+        req: &SearchFiles,
+    ) -> Result<SearchOutput, SandboxError>;
 
     /// Stop the machine serving `(ws, generation)` and say whether that is
     /// proven. `Stopped` means no process of that generation runs and none

@@ -195,12 +195,33 @@ onemind-server ──unix──▶ launcher ──unix──▶ Docker / Podman 
 - Talks to the runtime API over its unix socket (Docker Engine API; Podman
   through its Docker-compatible service). No CLI.
 - Fixed template: image by digest from the launcher's own config;
-  `NetworkMode: none`; `CapDrop: ALL`; `no-new-privileges`; read-only
-  root; tmpfs `/tmp`; user `1000:1000`; pids, memory and CPU limits by
-  tier; two named volumes per workspace, `aks-ws-<ws>` at `/workspace` and
-  `aks-home-<ws>` at `/home/agent`; the socket directory read-only at
-  `/run/agentkit`; labels `agentkit.sandbox.workspace` and
-  `agentkit.sandbox.generation`; no restart policy.
+  `NetworkMode: none`; `CapDrop: ALL`; `no-new-privileges`; a pinned
+  seccomp profile; read-only root; tmpfs `/tmp`; user `1000:1000`; pids,
+  memory and CPU limits by tier; two named volumes per workspace,
+  `aks-ws-<ws>` at `/workspace` and `aks-home-<ws>` at `/home/agent`; the
+  socket directory read-only at `/run/agentkit`; labels
+  `agentkit.sandbox.workspace` and `agentkit.sandbox.generation`; no
+  restart policy.
+- Seccomp (plan item 0.6): the profile is embedded in the launcher, never
+  the runtime's default, so a runtime upgrade or a daemon setting cannot
+  loosen it. It is the moby default (`moby/profiles` `seccomp/v0.3.0`,
+  Apache-2.0, vendored with its licence) minus `bpf`, `perf_event_open`,
+  `unshare`, `setns`, namespace-creating `clone` and `clone3`, io_uring,
+  `userfaultfd` and the keyring calls; default action `SCMP_ACT_ERRNO`.
+  Delivery depends on the runtime, read from `GET /version` before the
+  first create (neither Docker nor Podman, or no answer, refuses the
+  create): Docker gets `seccomp=<json>`; Podman gets
+  `seccomp=<path>` of a copy the launcher writes to its state directory
+  before every create, because Podman before 6.2 reads the value as a path
+  (6.2 still accepts a path). A profile the runtime cannot load fails the
+  create; a container never starts without it. File delivery follows
+  Podman's source at v4.9.0, v5.4.0 and v6.2.0 and is not yet exercised
+  on a live Podman; it is meant to keep the qualified 4.9 floor.
+- OCI runtime: optional `oci_runtime` in the launcher config, one of
+  `runc`, `crun`, `runsc` (gVisor), sent as `HostConfig.Runtime`; unset
+  sends nothing and the runtime's default applies. The runtime must be
+  registered under that name. Not verified here with a real `crun` or
+  `runsc`.
 - Generations: `ensure` refuses a generation at or below one it has proven
   stopped for that workspace. It persists `stopped_through` and
   `created_through` per workspace in its own data directory (atomic write,
@@ -261,14 +282,29 @@ onemind-server ──unix──▶ launcher ──unix──▶ Docker / Podman 
   name on the host (NET-3); drop every address `agentkit-kernel::net`
   refuses; connect to the first remaining one. A literal IP address is
   never granted by a host-name grant.
-- Every refusal (not granted, refused address, limit) becomes a denial
-  with host, port, time, reason and the operation the adapter marks as
-  current (NET-5), kept in a bounded buffer read by cursor.
+- Every refusal (not granted, refused address, limit, SNI mismatch, host
+  budget, total budget) becomes a denial with host, port, time, reason and
+  the operation the adapter marks as current (NET-5), kept in a bounded
+  buffer read by cursor. The backend adapter forwards only `not_granted`
+  and `blocked_address` denials as owner requests: a grant cannot answer
+  the others, so they stay in the proxy's log and stats.
 - `apply_policy` takes effect for new connections at once and closes open
   tunnels to hosts no longer granted (NET-6, well under 5 s).
 - Limits (NET-8), configurable: concurrent tunnels per machine, tunnel
   lifetime, bytes per tunnel. Logs carry host, port, byte counts and
   timing, never content (NET-9).
+- Upload budgets (plan item 0.5), configurable, bound exfiltration through
+  granted hosts, which the per-tunnel limit does not since a guest can open
+  tunnel after tunnel. Only guest-to-upstream bytes count. Within a fixed
+  window (`budget_window`, default 24 h, 1 s to 30 days) the proxy allows
+  `max_upload_bytes_total` (default 16 GiB) across every tunnel and
+  `max_upload_bytes_per_host` (default 4 GiB, at most the total) per
+  destination host, any port. Once a budget is spent, new tunnels are
+  refused with `429` and an open tunnel is closed when it tries to send
+  more; each event is a `host_budget` or `total_budget` denial. Known
+  limits: a fixed window allows up to twice a budget across a boundary,
+  and the counts are in memory only, so they start again when the machine
+  (and its proxy) restarts. Persisting them is an open issue.
 
 ### Backend adapter (`agentkit-sandbox-container`)
 

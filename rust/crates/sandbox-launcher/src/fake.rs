@@ -8,7 +8,8 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::runtime::{
-    ContainerSummary, CreatedContainer, Removal, RuntimeApi, RuntimeError, VolumeInfo,
+    ContainerSummary, CreatedContainer, Engine, Removal, RuntimeApi, RuntimeArgs, RuntimeError,
+    RuntimeInfo, VolumeInfo,
 };
 
 #[derive(Debug, Clone)]
@@ -37,6 +38,18 @@ pub(crate) struct FakeState {
     pub down: bool,
     /// `list_containers` ignores its label filter.
     pub ignore_filter: bool,
+    /// `engine` answers Podman (default: Docker).
+    pub podman: bool,
+    /// `engine` fails as a malformed answer.
+    pub unknown_engine: bool,
+    /// Registered OCI runtimes `info` lists besides `runc`.
+    pub runtimes: BTreeMap<String, RuntimeArgs>,
+    /// `info` fails as unreachable (other calls still answer).
+    pub fail_info: bool,
+    /// `container_runtime` answers this instead of what the create sent.
+    pub inspect_runtime: Option<Option<String>>,
+    /// `info`'s default runtime (default: `runc`).
+    pub default_runtime: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -100,6 +113,15 @@ fn labels_of(body: &Value) -> BTreeMap<String, String> {
 
 #[async_trait]
 impl RuntimeApi for FakeRuntime {
+    async fn engine(&self) -> Result<Engine, RuntimeError> {
+        let s = self.enter("engine".into())?;
+        match (s.unknown_engine, s.podman) {
+            (true, _) => Err(RuntimeError::Malformed("unknown engine".into())),
+            (false, true) => Ok(Engine::Podman),
+            (false, false) => Ok(Engine::Docker),
+        }
+    }
+
     async fn list_containers(&self, filter: &str) -> Result<Vec<ContainerSummary>, RuntimeError> {
         let s = self.enter(format!("list {filter}"))?;
         let (key, value) = filter.split_once('=').unwrap_or((filter, ""));
@@ -130,6 +152,40 @@ impl RuntimeApi for FakeRuntime {
                     message: "no such container".into(),
                 })?;
         Ok(serde_json::from_value(container.body["Env"].clone()).unwrap_or_default())
+    }
+
+    /// What the create sent, or `runc` (Docker's default) when it sent
+    /// none, unless `inspect_runtime` overrides it.
+    async fn container_runtime(&self, id: &str) -> Result<Option<String>, RuntimeError> {
+        let s = self.enter(format!("inspect_runtime {id}"))?;
+        let container =
+            s.containers
+                .iter()
+                .find(|c| c.id == id)
+                .ok_or_else(|| RuntimeError::Status {
+                    status: 404,
+                    message: "no such container".into(),
+                })?;
+        if let Some(answer) = &s.inspect_runtime {
+            return Ok(answer.clone());
+        }
+        let sent = container.body["HostConfig"]["Runtime"].as_str();
+        Ok(Some(sent.unwrap_or("runc").to_owned()))
+    }
+
+    async fn info(&self) -> Result<RuntimeInfo, RuntimeError> {
+        let s = self.enter("info".into())?;
+        if s.fail_info {
+            return Err(RuntimeError::Unreachable("fake info is down".into()));
+        }
+        let mut runtimes = s.runtimes.clone();
+        runtimes
+            .entry("runc".into())
+            .or_insert(RuntimeArgs::NotShown);
+        Ok(RuntimeInfo {
+            runtimes,
+            default_runtime: Some(s.default_runtime.clone().unwrap_or_else(|| "runc".into())),
+        })
     }
 
     async fn create_container(

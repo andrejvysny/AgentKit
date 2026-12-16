@@ -56,6 +56,41 @@ pub(crate) enum Removal {
     InUse,
 }
 
+/// What `GET /info` says about the OCI runtimes the container runtime has
+/// registered (ADR 0052 §3, check 1). A field the answer leaves out is
+/// empty or `None`, never guessed.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct RuntimeInfo {
+    /// Registered runtimes by name; empty when the answer lists none.
+    pub runtimes: BTreeMap<String, RuntimeArgs>,
+    /// The runtime a container gets when the create names none.
+    pub default_runtime: Option<String>,
+}
+
+/// The arguments a registered runtime is started with, as `GET /info`
+/// shows them (`runtimeArgs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RuntimeArgs {
+    /// The answer shows no arguments for this runtime.
+    NotShown,
+    /// The arguments, in order.
+    Shown(Vec<String>),
+    /// The answer has arguments that are not a list of strings.
+    Unreadable,
+}
+
+/// Which container runtime answers on the socket. It decides only how the
+/// pinned seccomp profile is delivered ([`crate::seccomp::Delivery`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Engine {
+    /// Docker Engine: reads a `seccomp=` value as the profile itself.
+    Docker,
+    /// Podman's compatible service: reads a `seccomp=` value as a file
+    /// path before v6.2.0, and from v6.2.0 as inline JSON only when it
+    /// starts with `{`. A path works on every version.
+    Podman,
+}
+
 /// A failed runtime call. Messages are bounded before they are stored.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum RuntimeError {
@@ -85,6 +120,10 @@ pub(crate) enum RuntimeError {
 /// The runtime calls the launcher needs.
 #[async_trait]
 pub(crate) trait RuntimeApi: Send + Sync {
+    /// Which runtime answers (`GET /version`). Anything that is neither
+    /// Docker nor Podman is an error, never a guess.
+    async fn engine(&self) -> Result<Engine, RuntimeError>;
+
     /// Every container, in any state, carrying the label `filter`
     /// (`key=value`). Callers re-check labels themselves.
     async fn list_containers(&self, filter: &str) -> Result<Vec<ContainerSummary>, RuntimeError>;
@@ -95,6 +134,14 @@ pub(crate) trait RuntimeApi: Send + Sync {
     /// The environment a container was created with (`Config.Env`), as
     /// the runtime records it.
     async fn container_env(&self, id: &str) -> Result<Vec<String>, RuntimeError>;
+
+    /// The OCI runtime a container was created with
+    /// (`HostConfig.Runtime`), as the runtime records it; `None` when the
+    /// inspect answer has none.
+    async fn container_runtime(&self, id: &str) -> Result<Option<String>, RuntimeError>;
+
+    /// The registered OCI runtimes (`GET /info`). Changes nothing.
+    async fn info(&self) -> Result<RuntimeInfo, RuntimeError>;
 
     /// Create a container named `name` from the Engine API body `body`.
     async fn create_container(

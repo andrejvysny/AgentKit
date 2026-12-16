@@ -80,9 +80,10 @@ pub struct AttemptBrokerContext<'a> {
     /// row, not from process-local state.
     pub dispatch_guard: Option<Arc<dyn agentkit_core::DispatchGuard>>,
     /// The broker must serve the permission prompt tool (ADR 0043): true for
-    /// a `Coding` target, whose vendor CLI routes its own tool permissions
-    /// to the authority's `decide_permission`. A broker started without it
-    /// is refused before the plan.
+    /// a host-mode `Coding` target, whose vendor CLI routes its own tool
+    /// permissions to the authority's `decide_permission`. A broker started
+    /// without it is refused before the plan. False for a sandbox-bound
+    /// Coding target (ADR 0050), whose broker must not serve it.
     pub permission_prompt: bool,
 }
 
@@ -751,6 +752,7 @@ where
 
         // 6. Broker for the governed profile: started BEFORE the vendor
         // process, so a bridge failure never spawns a tool-less orphan.
+        let mut broker_limits: Option<BrokerLimits> = None;
         let broker = if coding::needs_broker(target.profile) {
             let spec: BrokerSpec = serde_json::from_value(
                 context
@@ -797,6 +799,7 @@ where
                     // effect timeout, never the approval deadline.
                     authorize_timeout_ms: self.options.broker_limits.authorize_timeout_ms,
                 });
+            broker_limits = Some(limits);
             let broker = factory
                 .start(&AttemptBrokerContext {
                     task_id: &context.task.task_id,
@@ -810,7 +813,7 @@ where
                     // governed tool dispatch is authorised from the task
                     // row, never from process-local state (AGENTKIT-115).
                     dispatch_guard: Some(context.dispatch_guard()),
-                    permission_prompt: coding::needs_permission_host(target.profile),
+                    permission_prompt: coding::needs_permission_host(&target),
                 })
                 .await?;
             Some(broker)
@@ -837,16 +840,14 @@ where
         );
 
         // 6b'. A Coding broker without the permission host would let the
-        // CLI run with every prompt silently denied: refuse it.
+        // CLI run with every prompt silently denied; a bound broker that
+        // serves one has a surface the CLI must not see: refuse both.
         if let Some(handle) = broker.as_ref()
-            && coding::permission_host_missing(target.profile, handle.as_ref())
+            && let Some((code, message)) = coding::permission_host_misfit(&target, handle.as_ref())
         {
             self.settle_cleanup(&context, broker.as_ref(), None).await;
             owner.mark_settled();
-            return Err(self.terminal(
-                "permission_host_unavailable",
-                "the Coding broker does not serve the permission prompt tool",
-            ));
+            return Err(self.terminal(code, message));
         }
 
         // 6c. Admission: the lease is taken before the plan and spawn, and
@@ -865,10 +866,11 @@ where
         }
 
         // 7. Frozen plan.
-        let plan = match self.backend.plan_turn(
+        let plan = match self.backend.plan_turn_with_limits(
             &target,
             &input,
             broker.as_ref().map(|b| b.spec()).as_ref(),
+            broker_limits.as_ref(),
         ) {
             Ok(plan) => plan,
             Err(refusal) if refusal.retryable => {
@@ -1104,6 +1106,8 @@ where
         // ADR 0043 decision 4: the run's own auth report must match the
         // admitted expectation before any tool runs. Fail closed.
         let mut auth_mismatch: Option<String> = None;
+        // ADR 0050: a bound Coding turn's init must list only broker tools.
+        let mut tool_surface = coding::ToolSurfaceGate::new(&target, broker.as_ref());
         let mut transport_faults: Vec<TransportFault> = Vec::new();
         let mut timed_out: Option<FailureClass> = None;
         let mut interrupt_receipt = None;
@@ -1212,6 +1216,7 @@ where
                                             auth_mismatch =
                                                 auth_route_mismatch(target.auth_expectation, observed);
                                         }
+                                        tool_surface.observe(&event);
                                         self.note_rate_limit(&context, admission_scope.as_ref(), &event).await;
                                         if let NativeEvent::Usage(usage) = &event {
                                             try_reap!(self.emit(&context, "native.event", json!({"event": event, "fingerprint": plan.fingerprint})));
@@ -1313,6 +1318,10 @@ where
                                         auth_route_mismatch(target.auth_expectation, observed)
                                 {
                                     auth_mismatch = Some(message);
+                                    interrupt_receipt =
+                                        Some(child.interrupt(InterruptPolicy::Quarantine).await);
+                                }
+                                if tool_surface.observe(&event) && interrupt_receipt.is_none() {
                                     interrupt_receipt =
                                         Some(child.interrupt(InterruptPolicy::Quarantine).await);
                                 }
@@ -1433,6 +1442,12 @@ where
                 message: message.clone(),
                 partial_text: None,
             }
+        } else if let Some(message) = tool_surface.failure() {
+            NativeTerminalOutcome::Failed {
+                class: FailureClass::ToolSurfaceMismatch,
+                message: message.to_owned(),
+                partial_text: None,
+            }
         } else if let Some(message) = &mcp_bridge_failure {
             NativeTerminalOutcome::Failed {
                 class: FailureClass::McpBridgeUnavailable,
@@ -1449,7 +1464,7 @@ where
                 partial_text: partial,
             }
         } else {
-            adapter.terminal_outcome(&exit)
+            tool_surface.settle(adapter.terminal_outcome(&exit))
         };
 
         // 14. Cleanup obligations (always run, bounded, failure is visible).
@@ -1767,6 +1782,7 @@ fn class_code(class: FailureClass) -> &'static str {
         FailureClass::CleanupUncertain => "cleanup_uncertain",
         FailureClass::McpBridgeUnavailable => "mcp_bridge_unavailable",
         FailureClass::AuthModeMismatch => "auth_mode_mismatch",
+        FailureClass::ToolSurfaceMismatch => "tool_surface_mismatch",
         FailureClass::UnsupportedContent => "unsupported_content",
         FailureClass::UnsupportedCapability => "unsupported_capability",
         FailureClass::DeferredUnsupported => "deferred_unsupported",

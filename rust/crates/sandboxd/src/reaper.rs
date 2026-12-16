@@ -169,6 +169,30 @@ impl Reaper {
         self.release(pid);
     }
 
+    /// End a helper the supervisor itself started (ripgrep for `find` and
+    /// `search`): its group and leader only, never the mode's sweep, which
+    /// in Init mode would end every process of the container, including a
+    /// command the read runs beside. A helper spawns no children of its
+    /// own (no `--pre`), so its group is all there is. Waits until the
+    /// leader is gone and releases it.
+    pub(crate) async fn end_helper(&self, pid: u32) {
+        for _ in 0..KILL_ATTEMPTS {
+            kill_leader_and_group(pid);
+            if timeout(KILL_WAIT, self.wait_exit(pid)).await.is_ok() {
+                self.release(pid);
+                return;
+            }
+        }
+        self.fail_closed("a search helper outlived SIGKILL");
+        self.release(pid);
+    }
+
+    /// Release a helper that exited on its own, after [`Reaper::wait_exit`]
+    /// answered.
+    pub(crate) fn release_helper(&self, pid: u32) {
+        self.release(pid);
+    }
+
     /// Shutdown: refuse new children, then end every one there is.
     pub(crate) async fn end_all(&self) {
         let pids: Vec<u32> = {

@@ -41,6 +41,13 @@ pub enum StartupError {
     /// could be changed by another user.
     #[error("cannot listen: {0}")]
     Listen(#[source] io::Error),
+    /// The configured OCI runtime cannot be used on this host: `runsc`
+    /// (chosen, or picked by `auto` before) is not registered with the
+    /// container runtime, or is registered with arguments that open host
+    /// sockets (ADR 0052 §3). Not raised while the container runtime does
+    /// not answer: creates are then refused until it does.
+    #[error("OCI runtime refused: {0}")]
+    Runtime(String),
     /// The accept loop failed for good.
     #[error("listener failed: {0}")]
     Serve(#[source] io::Error),
@@ -72,6 +79,11 @@ pub(crate) enum ServiceError {
     /// The container runtime failed.
     #[error("{0}")]
     Runtime(#[from] RuntimeError),
+    /// The configured OCI runtime cannot be used: not registered, opened
+    /// to host sockets, a fallback after runsc, or a created container that
+    /// does not run under it. Nothing runs.
+    #[error("{0}")]
+    OciRuntime(String),
     /// The launcher's own files (state, socket directories) failed.
     #[error("{0}")]
     Local(String),
@@ -91,9 +103,10 @@ impl ServiceError {
             // answer `Unavailable`. `busy` at an ensure would make it answer
             // the generation stale, and the service would burn generations
             // and fence the workspace over a full host.
-            ServiceError::Runtime(_) | ServiceError::Local(_) | ServiceError::AtCapacity(_) => {
-                LauncherErrorCode::RuntimeFailed
-            }
+            ServiceError::Runtime(_)
+            | ServiceError::OciRuntime(_)
+            | ServiceError::Local(_)
+            | ServiceError::AtCapacity(_) => LauncherErrorCode::RuntimeFailed,
         };
         LauncherError {
             code,

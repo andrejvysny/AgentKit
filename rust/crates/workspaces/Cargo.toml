@@ -24,6 +24,13 @@ thiserror.workspace = true
 tokio.workspace = true
 # The caller's cancellation token (the tool context's), honoured mid-run.
 tokio-util.workspace = true
+# NFC/NFD folding of repository paths for the `.git` and collision rules of
+# the patch validator (ADR 0050 §5); the coding pack pins the same version.
+unicode-normalization = "=0.1.26"
+# Inflates the header of a `GIT binary patch` delta block, and no more, so
+# the validator bounds the result size git would allocate (ADR 0050 §5);
+# the same version flate2 already brings in.
+miniz_oxide = "=0.9.1"
 
 [dev-dependencies]
 # Integration tests only (`tests/`): the in-memory repository twin and the

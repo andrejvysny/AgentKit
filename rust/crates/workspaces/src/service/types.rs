@@ -7,7 +7,7 @@ use crate::lease::LeaseHolder;
 use crate::limits::OutputLimit;
 use crate::machine::{BackendResource, StorageUsage};
 use crate::network::{HostPort, NetworkGrant, NetworkRequest};
-use crate::operation::{FileMode, Operation, OperationState};
+use crate::operation::{ArchiveSource, FileMode, Operation, OperationState};
 use crate::path::{PathRoot, RelPath};
 use crate::workspace::{Workspace, WorkspaceKey, WorkspaceKind};
 
@@ -103,6 +103,64 @@ pub struct WriteRequest {
     pub bytes: Vec<u8>,
     /// Mode of the written file.
     pub mode: FileMode,
+}
+
+/// An exact string replacement in one text file (ADR 0050 §2). The
+/// service reads the file under the workspace lease, replaces the text and
+/// writes the result back with a compare-and-swap on the digest it read
+/// (guest protocol 2), keeping the file's permission bits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditRequest {
+    /// The file, as in [`WriteRequest::file`]: a regular UTF-8 file of at
+    /// most `WRITE_FILE_MAX_BYTES`.
+    pub file: FileRef,
+    /// The text to replace; it must occur in the file. An empty text never
+    /// matches.
+    pub old_string: String,
+    /// What replaces it.
+    pub new_string: String,
+    /// Replace every occurrence; else the text must occur exactly once.
+    pub replace_all: bool,
+}
+
+/// What an edit wrote, when this call computed it (not on a replay).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditApplied {
+    /// Occurrences replaced.
+    pub replacements: u64,
+    /// Size of the new content in bytes.
+    pub size: u64,
+    /// Digest of the new content.
+    pub sha256: Sha256,
+    /// Digest of the content the edit read; the write is refused as stale
+    /// when the file no longer has it.
+    pub read_sha256: Sha256,
+}
+
+/// The result of [`super::WorkspaceService::edit_file`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditOutcome {
+    /// The write's outcome. A file changed between the read and the write
+    /// settles as failed with exit [`crate::EXIT_STALE`].
+    pub outcome: OperationOutcome,
+    /// What the edit computed; `None` when the outcome was read back or
+    /// adopted from an earlier delivery.
+    pub applied: Option<EditApplied>,
+}
+
+/// A tree to unpack (ADR 0050 §4): a tar stream of the subset
+/// `agentkit-sandbox-proto` reads, its digest and its length.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnpackRequest {
+    /// The new directory, relative to the binding's folder. It must not
+    /// exist; the binding's folder itself is allowed when it does not.
+    pub directory: RelPath,
+    /// Digest of the whole stream; the guest checks it before the rename.
+    pub sha256: Sha256,
+    /// Length of the stream.
+    pub size: u64,
+    /// The stream; opened once per dispatch.
+    pub source: ArchiveSource,
 }
 
 /// A path below one of the guest roots, as a tool names it. Below

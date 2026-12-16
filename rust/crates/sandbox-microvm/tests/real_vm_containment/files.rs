@@ -209,6 +209,7 @@ async fn write_through_links(
                 sha256: Sha256::of(&bytes),
                 bytes: ByteSource::Inline(bytes),
                 mode: FileMode::REGULAR,
+                expected_sha256: None,
             },
         };
         let outcome = match ctx.backend.dispatch(handle, &op).await {

@@ -15,16 +15,20 @@ use crate::paths::{Roots, file_ref, guest_path, root_path};
 use crate::ports::SandboxBinding;
 use crate::tool::Staged;
 
+mod lines;
 mod status;
 
 pub(crate) use status::status;
 
-fn refused(refusal: &Refusal, limits: &ToolLimits) -> ToolResult {
+pub(crate) fn refused(refusal: &Refusal, limits: &ToolLimits) -> ToolResult {
     failed(&refusal.code, &refusal.message, json!({}), limits)
 }
 
 /// The attachment, and the model's path as a file below it.
-async fn target(staged: &Staged, text: Option<&str>) -> Result<(SandboxBinding, FileRef), Refusal> {
+pub(crate) async fn target(
+    staged: &Staged,
+    text: Option<&str>,
+) -> Result<(SandboxBinding, FileRef), Refusal> {
     let binding = staged.attached().await?;
     let folder = binding.binding.folder.as_ref();
     let file = match text {
@@ -48,6 +52,24 @@ pub(crate) async fn read_file(staged: &Staged, context: &ToolContext, input: &Va
         Err(refusal) => return refused(&refusal, limits),
     };
     let path = guest_path(binding.binding.folder.as_ref(), &file);
+    let by_lines = !input["start_line"].is_null() || !input["line_count"].is_null();
+    if by_lines {
+        if !input["offset"].is_null() || !input["limit"].is_null() {
+            let refusal = Refusal::new(
+                "invalid_arguments",
+                "start_line and line_count read by lines, offset and limit by bytes; pass one pair, not both",
+            );
+            return refused(&refusal, limits);
+        }
+        let start = input["start_line"].as_u64().unwrap_or(1).max(1);
+        let count = input["line_count"]
+            .as_u64()
+            .map_or(MODEL_MAX_LINES, |n| {
+                usize::try_from(n).unwrap_or(MODEL_MAX_LINES)
+            })
+            .clamp(1, MODEL_MAX_LINES);
+        return lines::read_lines(staged, &binding, &file, &path, start, count, limits).await;
+    }
     let offset = input["offset"].as_u64().unwrap_or(0);
     let limit = input["limit"]
         .as_u64()
@@ -92,19 +114,29 @@ fn kept(bytes: &[u8], whole: bool) -> &[u8] {
     }
 }
 
-fn chunk_result(path: &str, offset: u64, chunk: FileChunk, limits: &ToolLimits) -> ToolResult {
+fn chunk_data(path: &str, chunk: &FileChunk) -> Map<String, Value> {
     let mut data = Map::new();
     data.insert("path".into(), json!(path));
     data.insert("size".into(), json!(chunk.size));
     data.insert("mtimeMs".into(), json!(chunk.mtime_ms));
     data.insert("binary".into(), json!(chunk.binary));
+    data
+}
+
+/// A binary file: its type and size, no bytes.
+fn binary_result(path: &str, chunk: &FileChunk, limits: &ToolLimits) -> ToolResult {
+    let text = format!(
+        "{path} is a binary file of {} bytes; only its type and size are shown. Export it with sandbox_export_file or inspect it with a command.",
+        chunk.size
+    );
+    ok(text, chunk_data(path, chunk), limits)
+}
+
+fn chunk_result(path: &str, offset: u64, chunk: FileChunk, limits: &ToolLimits) -> ToolResult {
     if chunk.binary {
-        let text = format!(
-            "{path} is a binary file of {} bytes; only its type and size are shown. Export it with sandbox_export_file or inspect it with a command.",
-            chunk.size
-        );
-        return ok(text, data, limits);
+        return binary_result(path, &chunk, limits);
     }
+    let mut data = chunk_data(path, &chunk);
     let shown = kept(&chunk.bytes, chunk.eof);
     let next = offset + shown.len() as u64;
     let mut text = String::from_utf8_lossy(shown).into_owned();

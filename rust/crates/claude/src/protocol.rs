@@ -557,6 +557,18 @@ impl ClaudeStreamAdapter {
             .unwrap_or_default();
         let observed_auth =
             opt_str(frame, "apiKeySource", "init_api_key_source_type")?.map(auth_from_key_source);
+        // The loaded tool surface, verbatim (ADR 0050). Only a list of
+        // strings counts; anything else is "not reported", which a bound
+        // Coding turn fails closed on and every other profile ignores.
+        let observed_tools = frame
+            .get("tools")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .map(|item| item.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<String>>>()
+            });
         self.init_model = observed_model.clone();
         Ok(vec![NativeEvent::Init {
             session_id,
@@ -566,6 +578,7 @@ impl ClaudeStreamAdapter {
             capabilities,
             mcp_servers,
             observed_auth,
+            observed_tools,
         }])
     }
 
@@ -1788,6 +1801,33 @@ mod tests {
     }
 
     #[test]
+    fn init_reports_the_tool_surface_only_when_it_is_a_list_of_names() {
+        let tools = |line: &str| match &push(&mut ClaudeStreamAdapter::new(), line)[0] {
+            NativeEvent::Init { observed_tools, .. } => observed_tools.clone(),
+            other => panic!("expected Init, got {other:?}"),
+        };
+        assert_eq!(
+            tools(
+                r#"{"type":"system","subtype":"init","session_id":"s","tools":["mcp__agentkit__sandbox_run","Bash"]}"#
+            ),
+            Some(vec!["mcp__agentkit__sandbox_run".into(), "Bash".into()])
+        );
+        assert_eq!(
+            tools(r#"{"type":"system","subtype":"init","session_id":"s","tools":[]}"#),
+            Some(vec![])
+        );
+        // Missing or malformed is "not reported", never an empty surface.
+        for line in [
+            r#"{"type":"system","subtype":"init","session_id":"s"}"#,
+            r#"{"type":"system","subtype":"init","session_id":"s","tools":"Bash"}"#,
+            r#"{"type":"system","subtype":"init","session_id":"s","tools":["Read",{"name":"Bash"}]}"#,
+            r#"{"type":"system","subtype":"init","session_id":"s","tools":null}"#,
+        ] {
+            assert_eq!(tools(line), None, "{line}");
+        }
+    }
+
+    #[test]
     fn init_normalizes_identity_and_claims_effort_only_when_reported() {
         let mut adapter = ClaudeStreamAdapter::new();
         let events = push(&mut adapter, INIT);
@@ -1804,6 +1844,7 @@ mod tests {
                     status: "connected".into()
                 }],
                 observed_auth: None,
+                observed_tools: Some(vec!["Read".into()]),
             }]
         );
         let mut with_effort = ClaudeStreamAdapter::new();

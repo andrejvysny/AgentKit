@@ -191,3 +191,29 @@ fn interrupted_while_parked_is_interrupted_only_after_a_requested_interrupt() {
         NativeTerminalOutcome::Uncertain { .. }
     ));
 }
+
+/// ADR 0050: the real init frame's `tools` array survives normalization.
+/// Under `--tools ""` the owned-MCP captures list exactly the broker's
+/// tools and the plain captures list none, which is the surface a
+/// sandbox-bound turn's executor check accepts.
+#[test]
+fn init_reports_the_loaded_tool_surface_verbatim() {
+    let tools = |name: &str| {
+        replay(name)
+            .events
+            .iter()
+            .find_map(|e| match e {
+                NativeEvent::Init { observed_tools, .. } => Some(observed_tools.clone()),
+                _ => None,
+            })
+            .expect("init event")
+    };
+    assert_eq!(
+        tools("mcp_tool_call_success"),
+        Some(vec![
+            "mcp__agentkit__forbidden".to_owned(),
+            "mcp__agentkit__lookup_secret".to_owned()
+        ])
+    );
+    assert_eq!(tools("plain_fresh_haiku"), Some(vec![]));
+}

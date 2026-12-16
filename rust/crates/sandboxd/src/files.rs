@@ -9,7 +9,7 @@
 
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
@@ -99,6 +99,7 @@ pub(crate) fn read_file(root: &Path, req: &ReadRequest) -> Result<(FileData, Vec
         binary,
         eof: end == size,
         len: bytes.len() as u64,
+        mode: Some(meta.permissions().mode() & 0o777),
     };
     Ok((header, bytes))
 }

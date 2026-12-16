@@ -15,7 +15,7 @@ use tokio::time::timeout;
 use crate::denials::DenialReason;
 use crate::net::{self, IpNet};
 use crate::proxy::{PendingPermit, Policy, Shared};
-use crate::relay::{self, End, Tunnel};
+use crate::relay::{self, End, Meter, Tunnel};
 use crate::request::{HeadError, Request, parse, read_head};
 use crate::sni::{self, PeekError};
 use crate::stats::bump;
@@ -41,6 +41,9 @@ async fn handle(mut client: UnixStream, shared: &Shared, pending: PendingPermit)
     let mut policy = shared.policy.subscribe();
     if !policy.borrow_and_update().contains(&target) {
         return refuse(&mut client, shared, &target, DenialReason::NotGranted).await;
+    }
+    if let Some(spent) = shared.budget_spent(&target) {
+        return refuse(&mut client, shared, &target, spent.reason()).await;
     }
     let Ok(_slot) = shared.tunnels.clone().try_acquire_owned() else {
         return refuse(&mut client, shared, &target, DenialReason::Limit).await;
@@ -73,11 +76,20 @@ async fn handle(mut client: UnixStream, shared: &Shared, pending: PendingPermit)
         max_bytes: shared.config.max_bytes_per_tunnel,
         up_limit,
         counters: &shared.counters,
+        meter: Meter {
+            ledger: &shared.ledger,
+            host: target.host(),
+            clock: shared.ports.runtime.as_ref(),
+        },
     };
     match relay::run(client, upstream, early, tunnel).await {
         End::Revoked => bump(&shared.counters.closed_revoked),
         End::Lifetime => bump(&shared.counters.closed_lifetime),
         End::Bytes => bump(&shared.counters.closed_bytes),
+        End::Budget(spent) => {
+            bump(&shared.counters.closed_budget);
+            shared.deny(&target, spent.reason());
+        }
         End::Closed | End::Failed => {}
     }
 }
@@ -117,6 +129,8 @@ async fn refuse(client: &mut UnixStream, shared: &Shared, target: &Target, reaso
         DenialReason::Limit => ("503 Service Unavailable", "tunnel limit reached\n"),
         // Decided after the `200`, so never answered; kept for completeness.
         DenialReason::SniMismatch => ("403 Forbidden", "TLS server name not granted\n"),
+        DenialReason::HostBudget => ("429 Too Many Requests", "host upload budget spent\n"),
+        DenialReason::TotalBudget => ("429 Too Many Requests", "upload budget spent\n"),
     };
     reply(client, shared, status, body).await;
 }
@@ -197,7 +211,9 @@ fn first_permitted(candidates: &[IpAddr], extra: &[IpNet]) -> Option<IpAddr> {
 }
 
 /// Answer `200` to a CONNECT and admit its ClientHello, or send the
-/// rewritten head of a plain HTTP request upstream. Answers the bytes to
+/// rewritten head of a plain HTTP request upstream once it is charged to
+/// the upload budgets (refused with `429` and a denial if it does not
+/// fit; nothing is sent). Answers the bytes to
 /// send upstream first and the most client bytes the tunnel forwards (the
 /// request body), or `None` once the connection is done with.
 async fn establish(
@@ -218,7 +234,15 @@ async fn establish(
             let hello = screen_hello(client, &target, early, policy, shared).await?;
             Some((hello, None))
         }
-        Request::Forward { head, body_len, .. } => {
+        Request::Forward {
+            head,
+            body_len,
+            target,
+        } => {
+            if let Err(spent) = shared.charge_all(&target, head.len()) {
+                refuse(client, shared, &target, spent.reason()).await;
+                return None;
+            }
             let sent = timeout(bound, upstream.write_all(&head)).await;
             matches!(sent, Ok(Ok(()))).then_some((early, Some(body_len)))
         }

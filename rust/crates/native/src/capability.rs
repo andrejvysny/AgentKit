@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::target::{ExecutionTarget, NativeExecutionTarget, NativeProfile};
+use crate::target::{CodingPolicy, ExecutionTarget, NativeExecutionTarget, NativeProfile};
 
 /// Stable, well-known capability flag names for this delivery. Drivers may
 /// add names; readers must ignore names they do not know.
@@ -38,6 +38,7 @@ pub fn well_known_flags() -> &'static [&'static str] {
         "json-schema-output",
         "coding",
         "advisor-model",
+        "sandboxed-coding",
     ]
 }
 
@@ -199,6 +200,9 @@ fn validate_native_target(native: &NativeExecutionTarget) -> Result<(), Vec<Capa
             code: "coding_policy_missing",
             detail: "a Coding target must freeze its coding policy".into(),
         }),
+        (NativeProfile::Coding, Some(policy)) if policy.is_bound() => {
+            validate_bound_coding(native, policy, &mut violations);
+        }
         (NativeProfile::Coding, Some(policy)) => {
             if !std::path::Path::new(&policy.workspace).is_absolute() {
                 violations.push(CapabilityViolation {
@@ -279,6 +283,59 @@ fn validate_native_target(native: &NativeExecutionTarget) -> Result<(), Vec<Capa
         Ok(())
     } else {
         Err(violations)
+    }
+}
+
+/// A Coding policy bound to a sandbox workspace (ADR 0050 section 1): the
+/// workspace is a guest folder, no built-in tool or rule is frozen, the
+/// binding identity has its digest shape, and the version-qualified
+/// `sandboxed-coding` flag is present.
+fn validate_bound_coding(
+    native: &NativeExecutionTarget,
+    policy: &CodingPolicy,
+    violations: &mut Vec<CapabilityViolation>,
+) {
+    if !crate::target::is_valid_guest_workspace(&policy.workspace) {
+        violations.push(CapabilityViolation {
+            code: "coding_workspace_invalid",
+            detail: format!(
+                "a bound workspace must be a guest folder under {} with no '.' or '..' segment",
+                crate::target::GUEST_WORKSPACE_ROOT
+            ),
+        });
+    }
+    if !policy.tools.is_empty() {
+        violations.push(CapabilityViolation {
+            code: "coding_sandbox_tools_present",
+            detail: "a bound Coding target loads no built-in tool; its tools come from the sandbox broker".into(),
+        });
+    }
+    if !policy.deny.is_empty() {
+        violations.push(CapabilityViolation {
+            code: "coding_sandbox_rule_present",
+            detail: "a bound Coding target carries no built-in deny rule; none would be in force"
+                .into(),
+        });
+    }
+    let identity = policy
+        .sandbox
+        .as_ref()
+        .map_or("", |s| s.binding_identity.as_str());
+    if !crate::target::is_valid_binding_identity(identity) {
+        violations.push(CapabilityViolation {
+            code: "coding_sandbox_binding_invalid",
+            detail: "the binding identity must be 64 lowercase hex characters".into(),
+        });
+    }
+    // Qualified only: a met version floor (`Capable`) never admits a bound
+    // turn, because its safety rests on live checks (ADR 0050 acceptance 5).
+    if let CapabilityState::Capable { reason } = native.capabilities.state("sandboxed-coding") {
+        violations.push(CapabilityViolation {
+            code: "capability_unsupported",
+            detail: format!("sandboxed-coding is compatible but not qualified: {reason}"),
+        });
+    } else {
+        require(native, "sandboxed-coding", violations);
     }
 }
 
@@ -420,6 +477,93 @@ mod tests {
         // No advisor: the flag is never consulted.
         t.advisor_model = None;
         assert_eq!(codes(t), Vec::<&str>::new());
+    }
+
+    fn coding_target(bound: bool) -> NativeExecutionTarget {
+        let mut snap = matrix(unsupported(), supported());
+        snap.flags.insert("coding".into(), supported());
+        let mut t = target(NativeProfile::Coding, snap);
+        t.coding = Some(if bound {
+            crate::target::CodingPolicy {
+                workspace: "/workspace/code/s1".into(),
+                permission_mode: crate::target::CodingPermissionMode::Ask,
+                tools: vec![],
+                deny: vec![],
+                sandbox: Some(crate::target::CodingSandbox {
+                    binding_identity: "ab".repeat(32),
+                }),
+            }
+        } else {
+            crate::target::CodingPolicy {
+                workspace: "/Users/me/repo".into(),
+                permission_mode: crate::target::CodingPermissionMode::Ask,
+                tools: vec!["Read".into()],
+                deny: vec![],
+                sandbox: None,
+            }
+        });
+        t
+    }
+
+    #[test]
+    fn bound_coding_needs_its_own_flag_and_an_empty_builtin_surface() {
+        let host = coding_target(false);
+        assert_eq!(codes(host.clone()), Vec::<&str>::new());
+
+        let mut bound = coding_target(true);
+        // Off until qualified: the flag is never implied by `coding`.
+        assert_eq!(codes(bound.clone()), vec!["capability_unknown"]);
+        bound.capabilities.flags.insert(
+            "sandboxed-coding".into(),
+            CapabilityState::Unsupported {
+                reason: "no qualification record".into(),
+            },
+        );
+        assert_eq!(codes(bound.clone()), vec!["capability_unsupported"]);
+        bound.capabilities.flags.insert(
+            "sandboxed-coding".into(),
+            CapabilityState::Capable {
+                reason: "floor met".into(),
+            },
+        );
+        assert_eq!(codes(bound.clone()), vec!["capability_unsupported"]);
+        bound
+            .capabilities
+            .flags
+            .insert("sandboxed-coding".into(), supported());
+        assert_eq!(codes(bound.clone()), Vec::<&str>::new());
+
+        let with = |t: &NativeExecutionTarget, f: &dyn Fn(&mut crate::target::CodingPolicy)| {
+            let mut t = t.clone();
+            f(t.coding.as_mut().unwrap());
+            codes(t)
+        };
+        assert_eq!(
+            with(&bound, &|p| p.tools = vec!["Bash".into()]),
+            vec!["coding_sandbox_tools_present"]
+        );
+        assert_eq!(
+            with(&bound, &|p| p.deny = vec!["Bash(rm -rf *)".into()]),
+            vec!["coding_sandbox_rule_present"]
+        );
+        for workspace in ["/Users/me/repo", "/workspace/../etc", "/workspace/", "code"] {
+            assert_eq!(
+                with(&bound, &|p| p.workspace = workspace.into()),
+                vec!["coding_workspace_invalid"],
+                "{workspace}"
+            );
+        }
+        assert_eq!(
+            with(&bound, &|p| p.sandbox.as_mut().unwrap().binding_identity =
+                "AB".repeat(32)),
+            vec!["coding_sandbox_binding_invalid"]
+        );
+        // The host rules stay host-only: the empty tool list above is the
+        // bound shape, never `coding_tools_empty`. A host policy is never judged by the bound rules, and its flag
+        // set is unchanged.
+        let mut host_guest_path = host.clone();
+        host_guest_path.coding.as_mut().unwrap().workspace = "/workspace/x".into();
+        assert_eq!(codes(host_guest_path), Vec::<&str>::new());
     }
 
     #[test]

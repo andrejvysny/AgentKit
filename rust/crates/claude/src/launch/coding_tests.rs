@@ -22,6 +22,7 @@ fn policy(mode: CodingPermissionMode) -> CodingPolicy {
         permission_mode: mode,
         tools: vec!["Read".into(), "Write".into(), "Bash".into()],
         deny: vec![],
+        sandbox: None,
     }
 }
 

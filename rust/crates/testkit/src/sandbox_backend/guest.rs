@@ -4,8 +4,9 @@
 //! the clock and calling the port.
 
 use agentkit_workspaces::{
-    ByteSource, Denial, FileMode, HostPort, NetworkPolicy, Observation, OperationId, OperationKind,
-    OperationRequest, OperationState, OutputLimit, PathRoot, RelPath, Sha256,
+    ArchiveSource, ByteSource, Denial, EXIT_STALE, FileMode, HostPort, NetworkPolicy, Observation,
+    OperationId, OperationKind, OperationRequest, OperationState, OutputLimit, PathRoot, RelPath,
+    Sha256,
 };
 
 use super::program::{CONNECT_REFUSED_EXIT, DISK_FULL_EXIT, Program, ProgramEnd};
@@ -40,6 +41,14 @@ enum Work {
         sha256: Sha256,
         bytes: Vec<u8>,
         mode: FileMode,
+        expected: Option<Sha256>,
+    },
+    Unpack {
+        root: PathRoot,
+        path: RelPath,
+        sha256: Sha256,
+        size: u64,
+        source: ArchiveSource,
     },
 }
 
@@ -86,6 +95,7 @@ impl FakeOp {
                     sha256,
                     bytes: ByteSource::Inline(bytes),
                     mode,
+                    expected_sha256,
                 },
                 _,
             ) => (
@@ -96,6 +106,26 @@ impl FakeOp {
                     sha256: sha256.clone(),
                     bytes: bytes.clone(),
                     mode: *mode,
+                    expected: expected_sha256.clone(),
+                },
+            ),
+            (
+                OperationKind::Unpack {
+                    root,
+                    path,
+                    sha256,
+                    size,
+                    source,
+                },
+                _,
+            ) => (
+                OperationState::Accepted,
+                Work::Unpack {
+                    root: *root,
+                    path: path.clone(),
+                    sha256: sha256.clone(),
+                    size: *size,
+                    source: source.clone(),
                 },
             ),
             (OperationKind::Exec { .. }, None) => unreachable!("an exec always has a program"),
@@ -145,6 +175,15 @@ impl FakeOp {
         }
         let outcome = match &self.work {
             Work::Write { .. } => Some(self.apply_write(env)),
+            Work::Unpack {
+                root,
+                path,
+                sha256,
+                size,
+                source,
+            } => Some(super::unpack::apply(
+                env, *root, path, sha256, *size, source,
+            )),
             Work::Exec { .. } => self.step_exec(env),
         };
         if let Some(state) = outcome {
@@ -159,12 +198,20 @@ impl FakeOp {
             sha256,
             bytes,
             mode,
+            expected,
         } = &self.work
         else {
             unreachable!("apply_write runs on writes only")
         };
         if Sha256::of(bytes) != *sha256 {
             return failed(1);
+        }
+        if let Some(expected) = expected {
+            let (tree, _) = env.tree(*root);
+            let current = tree.file(path).map(|file| Sha256::of(&file.bytes));
+            if current.as_ref() != Some(expected) {
+                return failed(EXIT_STALE);
+            }
         }
         if env.disk_full {
             return failed(DISK_FULL_EXIT);
@@ -296,7 +343,7 @@ impl FakeOp {
 impl Env<'_> {
     /// The tree `root` names and the quota left for it: both trees share
     /// one volume quota.
-    fn tree(&mut self, root: PathRoot) -> (&mut Volume, u64) {
+    pub(super) fn tree(&mut self, root: PathRoot) -> (&mut Volume, u64) {
         match root {
             PathRoot::Workspace => {
                 let left = self.quota.saturating_sub(self.home.used_bytes());
@@ -331,7 +378,7 @@ fn finish(program: &Program, env: &mut Env<'_>) -> OperationState {
     }
 }
 
-fn failed(code: i32) -> OperationState {
+pub(super) fn failed(code: i32) -> OperationState {
     OperationState::Failed {
         exit: Some(code),
         signal: None,

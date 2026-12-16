@@ -6,6 +6,7 @@
 //! - [`stream`]: byte streams split over data frames.
 //! - [`guest`]: host and supervisor messages.
 //! - [`launcher`]: adapter and launcher messages.
+//! - [`tar`]: the archive subset an `unpack` carries.
 //! - [`validate`]: id and digest checks and the documented bounds.
 
 mod envelope;
@@ -13,12 +14,14 @@ pub mod frame;
 pub mod guest;
 pub mod launcher;
 pub mod stream;
+pub mod tar;
 pub mod validate;
 
 pub use envelope::Envelope;
 pub use frame::{
     CONTROL_MAX_BYTES, DATA_MAX_BYTES, DataFrame, Frame, FrameDecoder, FrameError,
-    PROTOCOL_VERSION, encode_control, encode_data, parse_control, read_frame, write_frame,
+    MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, encode_control, encode_data, parse_control, read_frame,
+    write_frame,
 };
 pub use stream::{DataReceiver, StreamError, data_frames};
 pub use validate::{

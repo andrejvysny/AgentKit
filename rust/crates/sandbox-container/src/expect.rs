@@ -11,7 +11,7 @@ use agentkit_sandbox_proto::guest::Reply;
 pub(crate) enum Expect {
     /// `hello`: `hello` or `error`.
     Hello,
-    /// `exec` or `write`: `accepted`, `conflict` or `error`.
+    /// `exec`, `write` or `unpack`: `accepted`, `conflict` or `error`.
     Dispatch,
     /// `output`: `output_data` with at most `max` bytes, `unknown` or
     /// `error`.
@@ -28,6 +28,13 @@ pub(crate) enum Expect {
     },
     /// `list`: `entries` or `error`.
     List,
+    /// `find`: `found` or `error`.
+    Find,
+    /// `search`: `searched` with at most `max` bytes, or `error`.
+    Search {
+        /// Most bytes the data stream may carry.
+        max: u64,
+    },
     /// `usage`: `usage` or `error`.
     Usage,
     /// `shutdown`: `bye` or `error`.
@@ -57,10 +64,12 @@ impl Expect {
             | (Expect::Output { .. } | Expect::Cancel, Reply::Unknown)
             | (Expect::Cancel, Reply::State { .. })
             | (Expect::List, Reply::Entries { .. })
+            | (Expect::Find, Reply::Found { .. })
             | (Expect::Usage, Reply::Usage { .. })
             | (Expect::Shutdown, Reply::Bye) => Verdict::Complete,
             (Expect::Output { max }, Reply::OutputData(header)) => bounded(header.len, max),
             (Expect::Read { max }, Reply::FileData(header)) => bounded(header.len, max),
+            (Expect::Search { max }, Reply::Searched(header)) => bounded(header.len, max),
             _ => Verdict::Violation("a reply of the wrong kind"),
         }
     }
@@ -113,6 +122,35 @@ mod tests {
         ));
         assert!(matches!(
             Expect::Dispatch.verdict(&Reply::Bye),
+            Verdict::Violation(_)
+        ));
+    }
+
+    #[test]
+    fn find_and_search_answers_are_judged_too() {
+        use agentkit_sandbox_proto::guest::{SearchData, SearchStatus};
+        let found = Reply::Found {
+            status: SearchStatus::NoMatch,
+            paths: Vec::new(),
+            truncated: false,
+        };
+        assert_eq!(Expect::Find.verdict(&found), Verdict::Complete);
+        let searched = |len| {
+            Reply::Searched(SearchData {
+                status: SearchStatus::Matched,
+                truncated: false,
+                len,
+            })
+        };
+        let search = Expect::Search { max: 10 };
+        assert_eq!(search.verdict(&searched(10)), Verdict::Stream(10));
+        assert!(matches!(
+            search.verdict(&searched(11)),
+            Verdict::Violation(_)
+        ));
+        assert!(matches!(search.verdict(&found), Verdict::Violation(_)));
+        assert!(matches!(
+            Expect::Find.verdict(&searched(0)),
             Verdict::Violation(_)
         ));
     }

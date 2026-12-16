@@ -16,21 +16,35 @@
 //! 2. Policy: the exact normalised host and port must be granted (NET-1,
 //!    NET-2, NET-4). An IP literal is matched as text, so a name grant
 //!    never covers it. Refused: `403`, denial `not_granted`.
-//! 3. Tunnel limit (NET-8). Refused: `503`, denial `limit`.
-//! 4. Resolve the absolute name on the host (NET-3; no search domains),
+//! 3. Upload budgets (plan item 0.5): the proxy's total upload bytes in the
+//!    current window ([`EgressConfig::budget_window`]) and the target
+//!    host's. Either spent: `429`, denial `total_budget` or `host_budget`.
+//! 4. Tunnel limit (NET-8). Refused: `503`, denial `limit`.
+//! 5. Resolve the absolute name on the host (NET-3; no search domains),
 //!    bounded by [`EgressConfig::connect_timeout`]; IP literals are not
 //!    resolved.
-//! 5. Drop every address `agentkit_kernel::is_blocked` refuses or
+//! 6. Drop every address `agentkit_kernel::is_blocked` refuses or
 //!    [`EgressConfig::extra_blocked`] lists; connect to the first remaining
 //!    one at the granted port. None left: `502`, denial `blocked_address`.
 //!    Resolution or connect failure: `502`, counted but not a denial.
-//! 6. CONNECT only: answer `200`, then read the client's first TLS record
+//! 7. CONNECT only: answer `200`, then read the client's first TLS record
 //!    within the head timeout. It must be a ClientHello whose server name
 //!    is the granted host (no name only for an IP-literal target).
 //!    Otherwise the tunnel closes with denial `sni_mismatch` and nothing
 //!    reaches upstream. The record is then forwarded first.
-//! 7. Pipe both ways until both sides close, the grant is revoked (NET-6),
-//!    or the lifetime or byte bound is reached (NET-8).
+//!    A plain HTTP request's rewritten head is charged to the upload
+//!    budgets before it is sent; if it does not fit, `429` and the
+//!    matching budget denial, and nothing reaches upstream.
+//! 8. Pipe both ways until both sides close, the grant is revoked (NET-6),
+//!    the lifetime or byte bound is reached (NET-8), or the client tries
+//!    to send past an upload budget (denial `host_budget` or
+//!    `total_budget`; every client byte is charged before it is written,
+//!    so neither budget is ever exceeded).
+//!
+//! The budgets count upload (guest to upstream) only, since that is the
+//! direction data leaves by, in a fixed window kept in memory: they start
+//! from zero when the proxy restarts, and a guest can send up to twice a
+//! budget across a window boundary.
 //!
 //! Nothing is logged; [`EgressProxy::stats`] exposes counts only (NET-9).
 //!
@@ -42,6 +56,7 @@
 //! another site for those reaches it. Every CONNECT tunnel must start with
 //! TLS, so other protocols (SSH, for one) are refused through the proxy.
 
+mod budget;
 mod config;
 mod connection;
 mod denials;

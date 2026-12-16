@@ -35,10 +35,30 @@ use crate::ManualClock;
 mod guest;
 mod port;
 mod program;
+mod search;
 mod state;
+mod unpack;
 mod volume;
 
 pub use program::{CONNECT_REFUSED_EXIT, DISK_FULL_EXIT, Program, ProgramEnd, UNSCRIPTED_EXIT};
+
+/// An unpack's tar stream held in memory, for tests: each `open` reads it
+/// from the start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryArchive(pub Vec<u8>);
+
+impl MemoryArchive {
+    /// The stream as an operation's source.
+    pub fn source(bytes: Vec<u8>) -> agentkit_workspaces::ArchiveSource {
+        agentkit_workspaces::ArchiveSource::new(Arc::new(MemoryArchive(bytes)))
+    }
+}
+
+impl agentkit_workspaces::ArchiveBytes for MemoryArchive {
+    fn open(&self) -> std::io::Result<Box<dyn std::io::Read + Send>> {
+        Ok(Box::new(std::io::Cursor::new(self.0.clone())))
+    }
+}
 
 use state::{State, WorkspaceRec, quota_of};
 
@@ -101,6 +121,15 @@ impl FakeSandboxBackend {
     /// `QuotaExceeded`.
     pub fn set_descriptor(&self, descriptor: BackendDescriptor) -> &Self {
         self.lock().descriptor = descriptor;
+        self
+    }
+
+    /// The guest protocol every machine speaks (default 2). At 1, `find`,
+    /// `search`, an unpack and a compare-and-swap write answer
+    /// `ImageOutdated` and start nothing, as an image that predates
+    /// protocol 2 does.
+    pub fn set_guest_protocol(&self, protocol: u32) -> &Self {
+        self.lock().guest_protocol = protocol;
         self
     }
 

@@ -8,9 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 
 use agentkit_workspaces::{
-    BackendDescriptor, BackendResource, DenialBatch, DispatchAck, FileChunk, Generation,
-    ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy, Observation, OperationId,
-    OperationRequest, ReadFile, SandboxBackend, SandboxError, StopProof, StorageUsage, WorkspaceId,
+    BackendDescriptor, BackendResource, DenialBatch, DispatchAck, FileChunk, FindFiles, FoundFiles,
+    Generation, ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy, Observation,
+    OperationId, OperationRequest, ReadFile, SandboxBackend, SandboxError, SearchFiles,
+    SearchOutput, StopProof, StorageUsage, WorkspaceId,
 };
 use async_trait::async_trait;
 use tokio::sync::Notify;
@@ -136,6 +137,22 @@ impl SandboxBackend for Hooked {
 
     async fn list(&self, m: &MachineHandle, req: &ListEntries) -> Result<Listing, SandboxError> {
         self.inner.list(m, req).await
+    }
+
+    async fn guest_protocol(&self, m: &MachineHandle) -> Result<u32, SandboxError> {
+        self.inner.guest_protocol(m).await
+    }
+
+    async fn find(&self, m: &MachineHandle, req: &FindFiles) -> Result<FoundFiles, SandboxError> {
+        self.inner.find(m, req).await
+    }
+
+    async fn search(
+        &self,
+        m: &MachineHandle,
+        req: &SearchFiles,
+    ) -> Result<SearchOutput, SandboxError> {
+        self.inner.search(m, req).await
     }
 
     async fn stop_machine(

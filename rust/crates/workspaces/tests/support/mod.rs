@@ -15,10 +15,11 @@ use agentkit_kernel::Runtime;
 use agentkit_testkit::{FakeSandboxBackend, InMemoryWorkspaceRepository, ManualClock, Program};
 use agentkit_workspaces::{
     AgentId, BackendDescriptor, BackendResource, Binding, DenialBatch, DispatchAck, ExecRequest,
-    FileChunk, Generation, ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy,
-    Observation, OpContext, OperationId, OperationOutcome, OperationRequest, OperationState, Pause,
-    ReadFile, RelPath, SandboxBackend, SandboxError, ServiceConfig, Settlement, Sha256, StopProof,
-    StorageUsage, WorkspaceId, WorkspaceKey, WorkspaceKind, WorkspaceRepository, WorkspaceService,
+    FileChunk, FindFiles, FoundFiles, Generation, ListEntries, Listing, MachineHandle, MachineSpec,
+    NetworkPolicy, Observation, OpContext, OperationId, OperationOutcome, OperationRequest,
+    OperationState, Pause, ReadFile, RelPath, SandboxBackend, SandboxError, SearchFiles,
+    SearchOutput, ServiceConfig, Settlement, Sha256, StopProof, StorageUsage, WorkspaceId,
+    WorkspaceKey, WorkspaceKind, WorkspaceRepository, WorkspaceService,
 };
 use async_trait::async_trait;
 use tokio::sync::Notify;
@@ -202,6 +203,22 @@ impl SandboxBackend for Recording {
 
     async fn list(&self, m: &MachineHandle, req: &ListEntries) -> Result<Listing, SandboxError> {
         self.fake.list(m, req).await
+    }
+
+    async fn guest_protocol(&self, m: &MachineHandle) -> Result<u32, SandboxError> {
+        self.fake.guest_protocol(m).await
+    }
+
+    async fn find(&self, m: &MachineHandle, req: &FindFiles) -> Result<FoundFiles, SandboxError> {
+        self.fake.find(m, req).await
+    }
+
+    async fn search(
+        &self,
+        m: &MachineHandle,
+        req: &SearchFiles,
+    ) -> Result<SearchOutput, SandboxError> {
+        self.fake.search(m, req).await
     }
 
     async fn stop_machine(

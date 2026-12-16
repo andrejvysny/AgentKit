@@ -26,7 +26,8 @@ use agentkit_toolpacks_sandbox::{
 };
 use agentkit_workspaces::{
     AgentId, Binding, ExportFile, FileMode, FileRef, OpContext, OperationId, Pause, RelPath,
-    ServiceConfig, Sha256, WorkspaceKey, WorkspaceKind, WorkspaceService, WriteRequest,
+    SandboxBackend, ServiceConfig, Sha256, WorkspaceKey, WorkspaceKind, WorkspaceService,
+    WriteRequest,
 };
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
@@ -267,13 +268,22 @@ fn script(fake: &FakeSandboxBackend) {
 impl World {
     /// A world whose run is attached to `binding` (or to nothing).
     pub fn new(binding: Option<SandboxBinding>) -> Self {
+        Self::with_backend(binding, |fake| Arc::new(fake))
+    }
+
+    /// A world whose service reaches the fake through `wrap` (a test that
+    /// needs to change what the guest does between two calls).
+    pub fn with_backend(
+        binding: Option<SandboxBinding>,
+        wrap: impl FnOnce(FakeSandboxBackend) -> Arc<dyn SandboxBackend>,
+    ) -> Self {
         let clock = ManualClock::new(1_000_000);
         let fake = FakeSandboxBackend::with_clock(clock.clone());
         script(&fake);
         let repo = Arc::new(InMemoryWorkspaceRepository::new());
         let service = WorkspaceService::new(
             repo.clone(),
-            Arc::new(fake.clone()),
+            wrap(fake.clone()),
             clock.clone(),
             ServiceConfig::new(IMAGE),
         )

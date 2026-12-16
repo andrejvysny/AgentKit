@@ -195,6 +195,9 @@ struct Shared {
     plan_refusal: Arc<Mutex<Option<NativeRefusal>>>,
     preassigned: Arc<Mutex<Option<String>>>,
     seen_mcp: Arc<Mutex<Option<Option<McpEndpointSpec>>>>,
+    /// `call_timeout_ms` of the broker limits the executor passed to
+    /// `plan_turn_with_limits` (`None` = no limits).
+    seen_call_timeout: Arc<Mutex<Option<Option<i64>>>>,
     child_live: Arc<AtomicBool>,
     /// Scripted stderr tail returned by the fake child.
     stderr: Arc<Mutex<Vec<u8>>>,
@@ -274,6 +277,13 @@ impl StreamFrameAdapter for ScriptAdapter {
                     },
                     "apiKey" => AuthMode::ApiKey,
                     _ => AuthMode::Unknown,
+                }),
+                // Scripted as `"tools": ["<name>", ...]`; absent is None.
+                observed_tools: value["tools"].as_array().map(|tools| {
+                    tools
+                        .iter()
+                        .map(|t| t.as_str().unwrap_or_default().to_string())
+                        .collect()
                 }),
             }]),
             // Scripted as `{"e":"rate","st":"<status>","r":<resets_at s>}`.
@@ -392,6 +402,17 @@ impl NativeBackend for FakeBackend {
             native_session_id: self.shared.preassigned.lock().unwrap().clone(),
             fingerprint: "fp-test".into(),
         })
+    }
+
+    fn plan_turn_with_limits(
+        &self,
+        target: &NativeExecutionTarget,
+        input: &TurnInput,
+        mcp: Option<&McpEndpointSpec>,
+        limits: Option<&BrokerLimits>,
+    ) -> Result<LaunchPlan, NativeRefusal> {
+        *self.shared.seen_call_timeout.lock().unwrap() = Some(limits.map(|l| l.call_timeout_ms));
+        self.plan_turn(target, input, mcp)
     }
 
     fn encode_input(&self, input: &TurnInput) -> Result<Vec<u8>, NativeRefusal> {
@@ -636,6 +657,9 @@ struct RecordingFactory {
     /// Starts brokers without the permission host whatever was asked, as a
     /// factory that predates the Coding profile would.
     ignore_permission_prompt: AtomicBool,
+    /// Starts brokers WITH the permission host whatever was asked, as a
+    /// factory that ignores a sandbox-bound target would (ADR 0050).
+    force_permission_prompt: AtomicBool,
 }
 
 #[async_trait]
@@ -660,7 +684,8 @@ impl AttemptBrokerFactory for RecordingFactory {
             ctx.limits,
             authority,
             agentkit_native_broker::BrokerOptions {
-                permission_prompt: ctx.permission_prompt
+                permission_prompt: (ctx.permission_prompt
+                    || self.force_permission_prompt.load(Ordering::SeqCst))
                     && !self.ignore_permission_prompt.load(Ordering::SeqCst),
             },
         )
@@ -715,6 +740,7 @@ fn harness() -> Harness {
             contexts: Arc::new(Mutex::new(Vec::new())),
             prompts: Arc::new(Mutex::new(Vec::new())),
             ignore_permission_prompt: AtomicBool::new(false),
+            force_permission_prompt: AtomicBool::new(false),
         }),
     }
 }
@@ -872,6 +898,7 @@ impl Harness {
 }
 
 mod admission;
+mod bound;
 mod coding;
 mod continuation;
 mod dispatch;

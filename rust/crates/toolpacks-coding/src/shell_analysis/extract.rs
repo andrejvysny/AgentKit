@@ -21,6 +21,7 @@ const MAX_CWDS: usize = 8;
 
 struct Walker<'a> {
     jail: &'a Jail,
+    secret_denies: bool,
     reads: Vec<PathBuf>,
     commands: Vec<String>,
 }
@@ -33,9 +34,11 @@ pub(super) fn run(
     program: &Program,
     jail: &Jail,
     cwd: PathBuf,
+    secret_denies: bool,
 ) -> Result<(Vec<PathBuf>, Vec<String>), Fail> {
     let mut walker = Walker {
         jail,
+        secret_denies,
         reads: Vec::new(),
         commands: Vec::new(),
     };
@@ -147,6 +150,9 @@ impl Walker<'_> {
         self.commands.push(name.clone());
         if name == "cd" {
             return self.cd(&args, dirs).map(Some);
+        }
+        if !self.secret_denies && rules::walks_folders(&name, &args) {
+            return Err(format!("needs_secret_denies: {name}"));
         }
         let outcome = rules::apply(&name, &args)?;
         for dir in dirs {

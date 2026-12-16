@@ -5,7 +5,9 @@
 //! not-started shape.
 
 use agentkit_core::{ToolLimits, ToolResult};
-use agentkit_workspaces::{OperationOutcome, OperationState, PathRoot, Settlement, Sha256};
+use agentkit_workspaces::{
+    EXIT_STALE, EditOutcome, OperationOutcome, OperationState, PathRoot, Settlement, Sha256,
+};
 use serde_json::{Map, Value, json};
 
 use crate::envelope::{failed, result};
@@ -238,6 +240,65 @@ pub(crate) fn write(
         footer(state)
     );
     failed("write_failed", &message, Value::Object(data), limits)
+}
+
+/// The outcome of `sandbox_edit_file` at `path`. A write the guest refused
+/// because the file changed after the edit read it is `edit_stale`.
+pub(crate) fn edit(edited: &EditOutcome, path: &str, limits: &ToolLimits) -> ToolResult {
+    let outcome = &edited.outcome;
+    let mut data = base_data(outcome);
+    data.insert("path".into(), json!(path));
+    if let Some(applied) = &edited.applied {
+        data.insert("replacements".into(), json!(applied.replacements));
+        data.insert("bytes".into(), json!(applied.size));
+        data.insert("sha256".into(), json!(applied.sha256.as_str()));
+    }
+    let state = match &outcome.settlement {
+        Settlement::Uncertain { reason, fenced } => {
+            return uncertain("edit", outcome, reason, *fenced, limits);
+        }
+        Settlement::Settled(state) | Settlement::Interrupted(state) => *state,
+    };
+    data.insert("state".into(), json!(state_name(state)));
+    let interrupted = matches!(outcome.settlement, Settlement::Interrupted(_));
+    data.insert("interrupted".into(), json!(interrupted));
+    match state {
+        OperationState::Succeeded { .. } => {
+            let text = match &edited.applied {
+                Some(applied) => {
+                    let noun = if applied.replacements == 1 {
+                        "replacement"
+                    } else {
+                        "replacements"
+                    };
+                    format!(
+                        "Edited {path}: {} {noun}; the file is now {} bytes.",
+                        applied.replacements, applied.size
+                    )
+                }
+                None => format!(
+                    "Edited {path} (read back from an earlier delivery of this call; not edited again)."
+                ),
+            };
+            result(true, text.clone(), Some(text), Value::Object(data), limits)
+        }
+        OperationState::Failed {
+            exit: Some(EXIT_STALE),
+            ..
+        } => {
+            let message = format!(
+                "{path} changed after this call read it; nothing was written. Read it again and repeat the edit"
+            );
+            failed("edit_stale", &message, Value::Object(data), limits)
+        }
+        _ => {
+            let message = format!(
+                "{path} was not written {}; the disk may be full: check sandbox_get_status",
+                footer(state)
+            );
+            failed("write_failed", &message, Value::Object(data), limits)
+        }
+    }
 }
 
 #[cfg(test)]

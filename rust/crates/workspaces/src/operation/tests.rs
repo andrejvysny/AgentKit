@@ -116,3 +116,36 @@ fn kind_tags_match() {
         json!("write_file")
     );
 }
+
+#[test]
+fn protocol_two_kinds_say_so_and_unpack_records_as_a_write() {
+    let write = |expected_sha256: Option<Sha256>| OperationKind::WriteFile {
+        root: PathRoot::Workspace,
+        path: RelPath::parse("a").unwrap(),
+        sha256: Sha256::of(b"a"),
+        bytes: ByteSource::Inline(b"a".to_vec()),
+        mode: FileMode::REGULAR,
+        expected_sha256,
+    };
+    assert_eq!(write(None).guest_protocol(), 1);
+    assert_eq!(write(Some(Sha256::of(b"old"))).guest_protocol(), 2);
+    struct Empty;
+    impl ArchiveBytes for Empty {
+        fn open(&self) -> std::io::Result<Box<dyn std::io::Read + Send>> {
+            Ok(Box::new(std::io::empty()))
+        }
+    }
+    let source = ArchiveSource::new(std::sync::Arc::new(Empty));
+    let unpack = OperationKind::Unpack {
+        root: PathRoot::Workspace,
+        path: RelPath::parse("clone").unwrap(),
+        sha256: Sha256::of(b""),
+        size: 0,
+        source: source.clone(),
+    };
+    assert_eq!(unpack.guest_protocol(), 2);
+    assert_eq!(unpack.tag(), OperationKindTag::WriteFile);
+    assert_eq!(unpack.clone(), unpack, "a source equals itself");
+    let other = ArchiveSource::new(std::sync::Arc::new(Empty));
+    assert_ne!(source, other, "two sources are never equal");
+}

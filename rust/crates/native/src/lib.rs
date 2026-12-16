@@ -80,7 +80,8 @@ pub use repository::{
 };
 pub use target::{
     AuthExpectation, CONTENT_POLICY_VERSION, CONTENT_SCHEMA_VERSION, CodingPermissionMode,
-    CodingPolicy, ContentPolicy, EXECUTION_TARGET_SCHEMA_VERSION, ExecutionTarget, FeatureClass,
-    MAX_ADVISOR_MODEL_LEN, ModelLoopTarget, NativeExecutionTarget, NativeProfile,
-    is_valid_advisor_model,
+    CodingPolicy, CodingSandbox, ContentPolicy, EXECUTION_TARGET_SCHEMA_VERSION, ExecutionTarget,
+    FeatureClass, GUEST_WORKSPACE_ROOT, MAX_ADVISOR_MODEL_LEN, ModelLoopTarget,
+    NativeExecutionTarget, NativeProfile, is_valid_advisor_model, is_valid_binding_identity,
+    is_valid_guest_workspace,
 };

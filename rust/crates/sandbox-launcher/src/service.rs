@@ -1,4 +1,4 @@
-//! The launcher's six requests over a [`RuntimeApi`]. Every request checks
+//! The launcher's requests over a [`RuntimeApi`]. Every request checks
 //! its workspace id and generation before it builds a name or path;
 //! `ensure`, `stop`, `reset_home` and `destroy` hold the workspace's lock
 //! for their whole run.
@@ -10,6 +10,7 @@
 
 mod ensure;
 mod inventory;
+mod oci;
 mod stop;
 mod storage;
 
@@ -17,7 +18,7 @@ use std::sync::Arc;
 
 use agentkit_sandbox_proto::launcher::{Reply, Request};
 
-use crate::config::Config;
+use crate::config::{Config, OciRuntime};
 use crate::dirs::SocketDirs;
 use crate::error::{ServiceError, bounded};
 use crate::locks::WorkspaceLocks;
@@ -25,7 +26,8 @@ use crate::naming::{
     LABEL_GENERATION, LABEL_IMAGE, LABEL_WORKSPACE, Names, WorkspaceId, managed_filter,
     parse_generation_label, workspace_filter,
 };
-use crate::runtime::{ContainerSummary, RuntimeApi, RuntimeError};
+use crate::runtime::{ContainerSummary, Engine, RuntimeApi, RuntimeError};
+use crate::seccomp::{self, Delivery};
 use crate::state::StateStore;
 use crate::trust::TrustRoot;
 use crate::usage::UsageCache;
@@ -44,6 +46,12 @@ pub(crate) struct Service {
     /// Held from the capacity count to the create, so two workspaces never
     /// both take the last of `max_containers`.
     creating: tokio::sync::Mutex<()>,
+    /// The runtime on the socket, read before the first create. Only a
+    /// successful answer is kept.
+    engine: tokio::sync::OnceCell<Engine>,
+    /// The OCI runtime new containers get, once chosen
+    /// ([`Service::oci_runtime`]). Only a successful choice is kept.
+    oci: tokio::sync::OnceCell<Option<OciRuntime>>,
 }
 
 /// One container of a workspace, as the launcher reads it.
@@ -99,6 +107,8 @@ impl Service {
             names,
             trust,
             creating: tokio::sync::Mutex::new(()),
+            engine: tokio::sync::OnceCell::new(),
+            oci: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -112,6 +122,29 @@ impl Service {
             .open_checked(&self.config.state_dir, own_uid)
             .map(drop)
             .map_err(|error| ServiceError::Local(format!("state directory refused: {error}")))
+    }
+
+    /// How the pinned seccomp profile reaches this runtime: inline for
+    /// Docker; for Podman a file in the state directory, written again
+    /// before every create. Call after [`Service::check_state_dir`]. An
+    /// unknown or unreachable runtime refuses the create.
+    async fn seccomp_delivery(&self) -> Result<Delivery, ServiceError> {
+        let engine = *self
+            .engine
+            .get_or_try_init(|| self.runtime.engine())
+            .await?;
+        match engine {
+            Engine::Docker => Ok(Delivery::Inline),
+            Engine::Podman => {
+                let dir = self.config.state_dir.clone();
+                tokio::task::spawn_blocking(move || seccomp::write_profile(&dir))
+                    .await
+                    .map_err(|error| ServiceError::Local(error.to_string()))?
+                    .map_err(|error| {
+                        ServiceError::Local(format!("cannot write the seccomp profile: {error}"))
+                    })
+            }
+        }
     }
 
     /// Answer one request. Never panics on request content; every failure
@@ -145,6 +178,7 @@ impl Service {
                 self.destroy(&workspace_id).await.map(|()| Reply::Done)
             }
             Request::Inventory => self.inventory().await,
+            Request::Describe => self.describe().await,
         };
         let reply = outcome.unwrap_or_else(|error| Reply::Error(error.to_wire()));
         if let Some(summary) = summary {
@@ -221,7 +255,10 @@ fn describe(request: &Request) -> Option<String> {
         } => format!("stop {} g{generation}", bounded(workspace_id)),
         Request::ResetHome { workspace_id } => format!("reset_home {}", bounded(workspace_id)),
         Request::Destroy { workspace_id } => format!("destroy {}", bounded(workspace_id)),
-        Request::Inspect { .. } | Request::Usage { .. } | Request::Inventory => return None,
+        Request::Inspect { .. }
+        | Request::Usage { .. }
+        | Request::Inventory
+        | Request::Describe => return None,
     };
     Some(text)
 }

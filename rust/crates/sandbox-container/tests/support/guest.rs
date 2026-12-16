@@ -53,10 +53,15 @@ pub fn reply_with(id: u64, header: Reply, bytes: &[u8]) -> Vec<Vec<u8>> {
 
 /// The honest answer to `hello` for `peer` and `digest`.
 pub fn hello(id: u64, peer: &Peer, digest: &str) -> Action {
+    hello_at(id, peer, digest, PROTOCOL_VERSION)
+}
+
+/// The answer to `hello` of a guest that speaks `protocol`.
+pub fn hello_at(id: u64, peer: &Peer, digest: &str, protocol: u32) -> Action {
     Action::Send(vec![reply(
         id,
         Reply::Hello {
-            protocol: PROTOCOL_VERSION,
+            protocol,
             generation: peer.generation,
             image_digest: digest.to_owned(),
             channel_token: peer.token.clone(),
@@ -102,7 +107,7 @@ async fn run(start: Start, script: Script) {
 pub async fn serve(mut stream: UnixStream, peer: &Peer, script: &Script) {
     let mut decoder = FrameDecoder::new();
     let mut buf = vec![0; 64 * 1024];
-    // A write's reply waits for the end of its data stream.
+    // A write's or an unpack's reply waits for the end of its stream.
     let mut writes: Vec<(u64, Request)> = Vec::new();
     loop {
         while let Ok(Some(frame)) = decoder.next_frame() {
@@ -111,7 +116,7 @@ pub async fn serve(mut stream: UnixStream, peer: &Peer, script: &Script) {
                     let Ok(envelope) = parse_control::<RequestEnvelope>(&json) else {
                         return;
                     };
-                    if matches!(envelope.body, Request::Write(_)) {
+                    if matches!(envelope.body, Request::Write(_) | Request::Unpack(_)) {
                         writes.push((envelope.id, envelope.body));
                         continue;
                     }

@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use agentkit_sandbox_proto::launcher::{
-    HeldWorkspace, LauncherError, Reply, ReplyEnvelope, Request, Tier,
+    Description, HeldWorkspace, LauncherError, LauncherErrorCode, Reply, ReplyEnvelope, Request,
+    Tier,
 };
 use agentkit_sandbox_proto::{Envelope, Frame, FrameDecoder, encode_control, parse_control};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -132,6 +133,21 @@ impl LauncherClient {
         }
     }
 
+    /// What the launcher's machines are; `None` from a launcher that
+    /// predates `describe` (it refuses the request as invalid).
+    pub(crate) async fn describe(&self) -> Result<Option<Description>, LauncherFailure> {
+        match self.call(Request::Describe).await {
+            Ok(Reply::Described(description)) => Ok(Some(description)),
+            Ok(other) => Err(unexpected("describe", &other)),
+            Err(LauncherFailure::Refused(error))
+                if error.code == LauncherErrorCode::InvalidRequest =>
+            {
+                Ok(None)
+            }
+            Err(failure) => Err(failure),
+        }
+    }
+
     /// `reset_home` or `destroy`, which answer `done`.
     pub(crate) async fn done(&self, request: Request) -> Result<(), LauncherFailure> {
         match self.call(request).await? {
@@ -208,6 +224,7 @@ fn unexpected(what: &str, reply: &Reply) -> LauncherFailure {
         Reply::Usage { .. } => "usage",
         Reply::Inventory { .. } => "inventory",
         Reply::Done => "done",
+        Reply::Described(_) => "described",
         Reply::Error(_) => "error",
     };
     LauncherFailure::Unreachable(format!("answered `{name}` to {what}"))

@@ -18,13 +18,25 @@
 //! `--safe-mode` is never passed: on CLI 2.1.336 it drops MCP servers, so
 //! the CLI exits 1 because the `--permission-prompt-tool` is not found
 //! (live check 2026-12-04, AGENTKIT-191).
+//!
+//! A policy bound to a sandbox workspace (ADR 0050) takes a separate
+//! branch: the base argv's `--tools ""` and `--permission-prompts none`
+//! stay, `--allowedTools` is exactly the broker's tools, no prompt tool
+//! and no `--permission-mode` are passed, the pinned settings deny every
+//! built-in name ([`BOUND_DENIED_BUILTINS`]), the working directory is the
+//! private `<run_root>/cwd`, and `MCP_TOOL_TIMEOUT` follows the frozen
+//! broker limits ([`bound_mcp_request_budget_ms`]). It needs the
+//! `sandboxed-coding` capability. Host-mode launches are unchanged.
 
 use std::path::Path;
 
 use agentkit_native::{
-    CodingPermissionMode, CodingPolicy, McpEndpointSpec, NativeExecutionTarget, NativeRefusal,
+    BrokerLimits, CodingPermissionMode, CodingPolicy, McpEndpointSpec, NativeExecutionTarget,
+    NativeRefusal,
 };
 use serde_json::json;
+
+use super::BROKER_MCP_REQUEST_BUDGET_MS;
 
 /// Deny rules pinned for every Coding turn. Verified form (spike Q-10):
 /// `Bash(rm -rf *)` blocked without reaching the host.
@@ -48,12 +60,166 @@ pub(crate) fn policy(target: &NativeExecutionTarget) -> Result<&CodingPolicy, Na
         .ok_or_else(|| refusal("coding_policy_missing", "a Coding target needs its policy"))
 }
 
+/// Built-in tool names a sandbox-bound turn denies in its pinned settings,
+/// as a second wall behind `--tools ""` (ADR 0050 section 1): every name in
+/// the Tool column of the vendor tools reference
+/// (<https://code.claude.com/docs/en/tools-reference>, read 2026-12-10),
+/// in table order, including removed and surface-specific tools. A copy of
+/// that column is checked in at
+/// `tests/fixtures/tools-reference-2026-12-10.txt`; the list is refreshed
+/// with the `sandboxed-coding` qualification.
+pub const BOUND_DENIED_BUILTINS: &[&str] = &[
+    "Agent",
+    "Artifact",
+    "AskUserQuestion",
+    "Bash",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "Edit",
+    "EndConversation",
+    "EnterPlanMode",
+    "EnterWorktree",
+    "ExitPlanMode",
+    "ExitWorktree",
+    "Glob",
+    "Grep",
+    "ListAgents",
+    "ListMcpResourcesTool",
+    "ListPlugins",
+    "ListSkills",
+    "LSP",
+    "Monitor",
+    "NotebookEdit",
+    "PowerShell",
+    "propose_skills",
+    "PushNotification",
+    "Read",
+    "ReadMcpResourceTool",
+    "RemoteTrigger",
+    "REPL",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "SearchPlugins",
+    "SearchSkills",
+    "SendFeedback",
+    "SendMessage",
+    "SendUserFile",
+    "ShareOnboardingGuide",
+    "Skill",
+    "SubagentHandback",
+    "SuggestPluginInstall",
+    "SuggestSkills",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskOutput",
+    "TaskStop",
+    "TaskUpdate",
+    "TodoWrite",
+    "ToolSearch",
+    "WaitForMcpServers",
+    "WebFetch",
+    "WebSearch",
+    "Workflow",
+    "Write",
+];
+
+/// Margin the vendor MCP request budget keeps above the broker's approval
+/// gate plus effect timeout (review R5, ADR 0050 section 2).
+const MCP_BUDGET_MARGIN_MS: i64 = 60_000;
+
+/// Whether `target` is a Coding target bound to a sandbox workspace.
+pub(crate) fn is_bound(target: &NativeExecutionTarget) -> bool {
+    target.profile == agentkit_native::NativeProfile::Coding
+        && target.coding.as_ref().is_some_and(CodingPolicy::is_bound)
+}
+
+/// Vendor MCP request budget (`MCP_TOOL_TIMEOUT`, ms) of a bound launch:
+/// the frozen approval gate plus effect timeout plus a margin, never below
+/// the host-mode budget. Without frozen limits the broker defaults apply,
+/// which gives the host-mode budget.
+pub fn bound_mcp_request_budget_ms(limits: Option<&BrokerLimits>) -> i64 {
+    let limits = limits.copied().unwrap_or_default();
+    limits
+        .authorize_timeout_ms
+        .max(0)
+        .saturating_add(limits.call_timeout_ms.max(0))
+        .saturating_add(MCP_BUDGET_MARGIN_MS)
+        .max(BROKER_MCP_REQUEST_BUDGET_MS)
+}
+
+/// Shape checks for a sandbox-bound Coding target (ADR 0050 section 1):
+/// guest workspace, no built-in tool or rule, a well-formed binding, and a
+/// broker that serves tools but no permission prompt tool.
+fn validate_bound(
+    policy: &CodingPolicy,
+    mcp: Option<&McpEndpointSpec>,
+) -> Result<(), NativeRefusal> {
+    if !agentkit_native::is_valid_guest_workspace(&policy.workspace) {
+        return Err(refusal(
+            "coding_workspace_invalid",
+            "a bound workspace must be a guest folder under /workspace/",
+        ));
+    }
+    if !policy.tools.is_empty() {
+        return Err(refusal(
+            "coding_sandbox_tools_present",
+            "a bound Coding turn loads no built-in tool",
+        ));
+    }
+    if !policy.deny.is_empty() {
+        return Err(refusal(
+            "coding_sandbox_rule_present",
+            "a bound Coding turn carries no built-in deny rule",
+        ));
+    }
+    let identity = policy
+        .sandbox
+        .as_ref()
+        .map_or("", |s| s.binding_identity.as_str());
+    if !agentkit_native::is_valid_binding_identity(identity) {
+        return Err(refusal(
+            "coding_sandbox_binding_invalid",
+            "the binding identity must be 64 lowercase hex characters",
+        ));
+    }
+    let spec = mcp.ok_or_else(|| {
+        refusal(
+            "mcp_endpoint_missing",
+            "a bound Coding turn runs its tools through the broker endpoint",
+        )
+    })?;
+    let prefix = format!("mcp__{}__", spec.server_name);
+    if spec.server_name.trim().is_empty()
+        || spec.broker_tool_names.is_empty()
+        || spec.broker_tool_names.iter().any(|name| {
+            name.contains(',') || name.len() <= prefix.len() || !name.starts_with(&prefix)
+        })
+    {
+        return Err(refusal(
+            "mcp_endpoint_shape",
+            "a bound broker needs a server name and exact tool names on that server",
+        ));
+    }
+    if spec.permission_prompt_tool.is_some() {
+        return Err(refusal(
+            "coding_sandbox_permission_host_present",
+            "a bound Coding turn has no permission prompt host; every approval is a broker tool's",
+        ));
+    }
+    Ok(())
+}
+
 /// Shape checks beyond the shared capability validation.
 pub(crate) fn validate(
     target: &NativeExecutionTarget,
     mcp: Option<&McpEndpointSpec>,
 ) -> Result<(), NativeRefusal> {
     let policy = policy(target)?;
+    if policy.is_bound() {
+        return validate_bound(policy, mcp);
+    }
     if !Path::new(&policy.workspace).is_absolute() {
         return Err(refusal(
             "coding_workspace_invalid",
@@ -132,6 +298,22 @@ pub(crate) fn shape_argv(
         argv.push(preapproved.join(","));
     }
     preapproved
+}
+
+/// Appends the bound profile flags (ADR 0050 section 1). The base argv
+/// already turns every built-in off (`--tools ""`) and every prompt off
+/// (`--permission-prompts none`); no prompt tool and no permission mode
+/// are passed. Returns the preapproved names: exactly the broker's tools.
+pub(crate) fn shape_bound_argv(argv: &mut Vec<String>, spec: &McpEndpointSpec) -> Vec<String> {
+    argv.push("--allowedTools".into());
+    argv.push(spec.broker_tool_names.join(","));
+    spec.broker_tool_names.clone()
+}
+
+/// Pinned settings of a bound turn: deny every built-in name
+/// ([`BOUND_DENIED_BUILTINS`]); no `ask` rule.
+pub(crate) fn bound_settings_value() -> serde_json::Value {
+    json!({ "permissions": { "deny": BOUND_DENIED_BUILTINS } })
 }
 
 /// `full_auto` allow rule for a granted tool. A bare `Read` allow rule

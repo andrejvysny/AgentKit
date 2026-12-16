@@ -35,6 +35,7 @@ mod files;
 mod machines;
 mod network;
 mod operations;
+mod protocol2;
 
 pub use commands::fake_harness;
 
@@ -94,6 +95,11 @@ use operations::{
     same_id_and_args_is_idempotent, same_id_other_args_conflicts, terminal_receipt_is_stable,
     unknown_operation_is_unknown,
 };
+use protocol2::{
+    compare_and_swap_write_lands_only_over_the_read_file,
+    find_lists_files_by_glob_below_a_directory, read_reports_the_file_mode,
+    search_prints_files_lines_and_counts, unpack_creates_a_new_directory_whole,
+};
 
 backend_cases!(
     describe_is_stable,
@@ -126,6 +132,11 @@ backend_cases!(
     raw_read_returns_binary_bytes,
     network_denied_without_grant_is_drained,
     network_policy_applies_live,
+    find_lists_files_by_glob_below_a_directory,
+    search_prints_files_lines_and_counts,
+    compare_and_swap_write_lands_only_over_the_read_file,
+    read_reports_the_file_mode,
+    unpack_creates_a_new_directory_whole,
 );
 
 /// Runs every case against a harness built fresh by `make`.
@@ -215,6 +226,7 @@ fn write_claiming_at(
         sha256: Sha256::of(claimed),
         bytes: ByteSource::Inline(bytes.to_vec()),
         mode: FileMode::REGULAR,
+        expected_sha256: None,
     };
     request(id, m, &[path.as_bytes(), bytes].concat(), kind)
 }

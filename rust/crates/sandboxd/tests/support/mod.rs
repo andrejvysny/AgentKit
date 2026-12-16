@@ -72,8 +72,21 @@ impl Guest {
             shell: PathBuf::from("/bin/bash"),
             shim_addr: "127.0.0.1:0".parse().unwrap(),
             mode,
+            ripgrep: ripgrep(),
         }
     }
+}
+
+/// The ripgrep `find` and `search` run: the first `rg` on `PATH`, else
+/// the image's path.
+pub fn ripgrep() -> PathBuf {
+    std::env::var_os("PATH")
+        .and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join("rg"))
+                .find(|candidate| candidate.is_file())
+        })
+        .unwrap_or_else(|| PathBuf::from("/usr/bin/rg"))
 }
 
 /// The host end of one channel.
@@ -115,6 +128,7 @@ pub async fn start_in(guest: &Guest, mode: ProcessMode) -> Host {
         .request(Request::Hello {
             protocol: PROTOCOL_VERSION,
             generation: GENERATION,
+            max_protocol: None,
         })
         .await;
     assert_eq!(
@@ -347,6 +361,7 @@ pub fn write_request(
         sha256: sha256_hex(claimed),
         size: bytes.len() as u64,
         mode: 0o644,
+        expected_sha256: None,
     }
 }
 
