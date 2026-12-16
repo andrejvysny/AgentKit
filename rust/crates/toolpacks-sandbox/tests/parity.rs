@@ -1,4 +1,4 @@
-//! ADR 0050 §2 parity tools on the fake backend: `sandbox_edit_file`
+//! ADR 0055 §2 parity tools on the fake backend: `sandbox_edit_file`
 //! (unique match, missing, several, `replace_all`, permission bits kept, a
 //! redelivery that never edits twice, a file changed between the read and
 //! the write (`edit_stale`), refusals before any operation),
@@ -381,7 +381,7 @@ fn racing_world() -> (World, Arc<Racing>) {
     (world, racing.expect("wrapped"))
 }
 
-/// ADR 0050 §2: a file that changed between the edit's read and its write
+/// ADR 0055 §2: a file that changed between the edit's read and its write
 /// is refused by the guest's compare-and-swap (`edit_stale`, exit 116);
 /// the other write stays and the edit's receipt is a failure.
 #[tokio::test]

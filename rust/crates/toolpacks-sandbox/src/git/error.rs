@@ -1,4 +1,4 @@
-//! Why a clean-clone copy-in or a git export did not happen (ADR 0050 §4,
+//! Why a clean-clone copy-in or a git export did not happen (ADR 0055 §4,
 //! §5). Every variant has a fixed code with a row in the failure table.
 
 use agentkit_workspaces::{PatchRefusal, SandboxError};

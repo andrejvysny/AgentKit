@@ -1,4 +1,4 @@
-//! The launcher's description of its machines (ADR 0052 §5.1, §5.4): the
+//! The launcher's description of its machines (ADR 0057 §5.1, §5.4): the
 //! isolation boundary, the runtime and the recorded checklist items it does
 //! not meet, from host-side checks only. [`ContainerBackend::probe`] asks
 //! once and keeps the answer; `describe` reports it from then on.
@@ -8,9 +8,9 @@
 //! - the image digest must be the configured one or a retained one
 //!   (anything else is refused and names both digests);
 //! - a boundary this crate does not know is refused, which keeps the
-//!   sandbox off (ADR 0052 C-24);
+//!   sandbox off (ADR 0057 C-24);
 //! - an unmet item this crate does not know reads as the weakest
-//!   boundary, unverified (ADR 0052 §5.1), so the descriptor never
+//!   boundary, unverified (ADR 0057 §5.1), so the descriptor never
 //!   overstates it.
 //!
 //! A launcher that predates `describe` leaves the fixed fallback: the
@@ -31,7 +31,7 @@ use crate::port::descriptor;
 
 /// What [`ContainerBackend::probe`] found: the descriptor `describe`
 /// reports from then on, and the runtime the launcher named (for the
-/// owner's banner, ADR 0052 §5.4); no runtime from a launcher that
+/// owner's banner, ADR 0057 §5.4); no runtime from a launcher that
 /// predates `describe`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LauncherProbe {
@@ -144,7 +144,7 @@ pub(crate) fn checked(
         Boundary::UserSpaceKernel => SandboxBoundary::UserSpaceKernel,
         Boundary::VendorMicroVm => SandboxBoundary::VendorMicroVm,
         Boundary::MicroVm => SandboxBoundary::MicroVm,
-        // ADR 0052 C-24: an unknown boundary keeps the sandbox off.
+        // ADR 0057 C-24: an unknown boundary keeps the sandbox off.
         Boundary::Unknown => return Err(malformed("the boundary is not one this server knows")),
     };
     let mut verified = true;

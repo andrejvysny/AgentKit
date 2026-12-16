@@ -194,7 +194,7 @@ async fn the_host_authority_overrides_the_pinned_mode_and_fails_closed() {
     assert_eq!(world.fake.dispatch_calls_total(), 0);
 }
 
-/// ADR 0050 §3, Plan: the read tools run (glob, grep, read by lines),
+/// ADR 0055 §3, Plan: the read tools run (glob, grep, read by lines),
 /// every change is refused final, and nothing reaches the machine as an
 /// operation.
 #[tokio::test]

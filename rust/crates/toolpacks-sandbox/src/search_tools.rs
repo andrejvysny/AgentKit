@@ -1,4 +1,4 @@
-//! `sandbox_glob` and `sandbox_grep` (ADR 0050 §2): read tools over the
+//! `sandbox_glob` and `sandbox_grep` (ADR 0055 §2): read tools over the
 //! guest's ripgrep. They pass no ledger and take no lease, and run in every
 //! mode, Plan included. No argument becomes a ripgrep flag: the workspace
 //! service and the guest build a fixed argv from typed fields. Paths come

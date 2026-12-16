@@ -71,7 +71,7 @@ impl OciRuntime {
 }
 
 /// What the configuration's `oci_runtime` asks for: one runtime by name,
-/// or `auto` (ADR 0052 §3), which the launcher resolves against the
+/// or `auto` (ADR 0057 §3), which the launcher resolves against the
 /// container runtime's `GET /info` before its first create. Never sent as
 /// `HostConfig.Runtime` itself: only a resolved [`OciRuntime`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

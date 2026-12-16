@@ -1,4 +1,4 @@
-//! Sandbox-bound `Coding` at the executor (ADR 0050 section 1,
+//! Sandbox-bound `Coding` at the executor (ADR 0055 section 1,
 //! acceptance 4): no permission host, frozen broker limits reach the plan,
 //! and the init frame's tool surface fails the attempt closed.
 
@@ -26,7 +26,7 @@ fn bound_target() -> NativeExecutionTarget {
     target
 }
 
-/// The bound stanza freezes its own effect timeout (ADR 0050 section 2).
+/// The bound stanza freezes its own effect timeout (ADR 0055 section 2).
 fn bound_spec() -> BrokerSpec {
     BrokerSpec {
         limits: Some(BrokerLimitsSpec {

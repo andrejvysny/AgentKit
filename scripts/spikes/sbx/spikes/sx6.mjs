@@ -1,4 +1,4 @@
-// SX-6: the CLI details ADR 0052 assumes (4.2, 4.3). Questions with an
+// SX-6: the CLI details ADR 0057 assumes (4.2, 4.3). Questions with an
 // answer to record report `needs-review` with the answer; a hang or an
 // unclear failure reports `fail`.
 
@@ -81,7 +81,7 @@ export async function sx6(run) {
     }
     namesIn(await run.json(["ls", "--json"]), "ls --json");
     const v = await inspect(run, made.name);
-    // ADR 0052 4.3: after create the adapter needs no mounts, no
+    // ADR 0057 4.3: after create the adapter needs no mounts, no
     // secrets, no published ports and the policy, all from inspect.
     const counts = Object.fromEntries(
       [

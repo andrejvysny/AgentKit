@@ -1,6 +1,6 @@
 // Strict reading of `sbx --json` output. A field a check depends on that
 // is absent or has an unexpected type fails the check; it never reads as
-// empty (ADR 0052 4.2 step 7).
+// empty (ADR 0057 4.2 step 7).
 
 export class DryRun extends Error {
   constructor() {

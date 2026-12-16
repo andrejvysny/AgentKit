@@ -1,4 +1,4 @@
-//! Staging of `edit_file` (ADR 0050 §2): under the workspace lease, before
+//! Staging of `edit_file` (ADR 0055 §2): under the workspace lease, before
 //! any row, read the file whole, find the text, compute the new content
 //! and stage one compare-and-swap write of it. Nothing is written when the
 //! text is missing or not unique, the file is not UTF-8 text, or the result

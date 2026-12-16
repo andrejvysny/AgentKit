@@ -658,7 +658,7 @@ struct RecordingFactory {
     /// factory that predates the Coding profile would.
     ignore_permission_prompt: AtomicBool,
     /// Starts brokers WITH the permission host whatever was asked, as a
-    /// factory that ignores a sandbox-bound target would (ADR 0050).
+    /// factory that ignores a sandbox-bound target would (ADR 0055).
     force_permission_prompt: AtomicBool,
 }
 

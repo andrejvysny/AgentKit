@@ -192,7 +192,7 @@ fn interrupted_while_parked_is_interrupted_only_after_a_requested_interrupt() {
     ));
 }
 
-/// ADR 0050: the real init frame's `tools` array survives normalization.
+/// ADR 0055: the real init frame's `tools` array survives normalization.
 /// Under `--tools ""` the owned-MCP captures list exactly the broker's
 /// tools and the plain captures list none, which is the surface a
 /// sandbox-bound turn's executor check accepts.

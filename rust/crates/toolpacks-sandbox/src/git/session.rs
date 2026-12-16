@@ -1,4 +1,4 @@
-//! Names the host writes into the owner's repository (ADR 0050 §5,
+//! Names the host writes into the owner's repository (ADR 0055 §5,
 //! "Keeping the host base alive"): host-derived, never guest-supplied.
 
 use super::error::GitFlowError;

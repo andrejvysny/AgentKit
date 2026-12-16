@@ -1,4 +1,4 @@
-# ADR 0050: Native Coding turns bound to a sandbox, clean-clone copy-in and git export
+# ADR 0055: Native Coding turns bound to a sandbox, clean-clone copy-in and git export
 
 Status: Proposed (2026-12-10). Builds on ADR 0038 (workspaces, tool pack),
 ADR 0039 (server backend), ADR 0040 (macOS microVM backend), ADR 0041
@@ -107,7 +107,7 @@ Claude teammate runs refuse a sandbox today
 `CodingPolicy` gains one optional field:
 
 ```rust
-/// Present when the turn's tools run in a sandbox workspace (ADR 0050).
+/// Present when the turn's tools run in a sandbox workspace (ADR 0055).
 #[serde(default, skip_serializing_if = "Option::is_none")]
 pub sandbox: Option<CodingSandbox>,
 
@@ -675,7 +675,7 @@ It is a new table behind `WorkspaceRepository`, written under the workspace
 lease. It gets an in-memory twin and runs the repository suite on both.
 This is a `SCHEMA_VERSION` bump from 25 (`store/src/schema.rs:27`), with
 the downgrade tests. The number is assigned when the change lands, after
-whatever ADR 0051 and 0052 take.
+whatever ADR 0056 and 0052 take.
 
 **Operation ids for host-driven operations.** Copy-in and export run
 without a model call, so no ledger hands them an execution id. The

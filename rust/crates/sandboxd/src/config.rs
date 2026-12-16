@@ -81,7 +81,7 @@ pub struct Config {
     /// The shell a command runs through as `<shell> -c <command>`.
     pub shell: PathBuf,
     /// The image's ripgrep, by absolute path, that `find` and `search`
-    /// run (ADR 0050 §2). The root disk is read-only and pinned by the
+    /// run (ADR 0055 §2). The root disk is read-only and pinned by the
     /// image digest, so the workload cannot replace it.
     pub ripgrep: PathBuf,
     /// Where the egress shim listens (`127.0.0.1:3128`).

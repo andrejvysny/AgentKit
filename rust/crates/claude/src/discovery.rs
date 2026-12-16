@@ -1372,7 +1372,7 @@ impl ClaudeSupportMatrix {
     }
 }
 
-/// `sandboxed-coding` (ADR 0050): off (`Unsupported`, never `Capable`)
+/// `sandboxed-coding` (ADR 0055): off (`Unsupported`, never `Capable`)
 /// until a qualification record with profile [`SANDBOXED_CODING_PROFILE`]
 /// exists for this exact version on this OS, and never below the coding
 /// floor. The record's source is the flag's evidence.
@@ -1409,7 +1409,7 @@ fn sandboxed_coding_state(
         },
         _ => CapabilityState::Unsupported {
             reason: "no recorded sandboxed-coding qualification for this CLI version \
-                     (ADR 0050 acceptance 5)"
+                     (ADR 0055 acceptance 5)"
                 .to_owned(),
         },
     }
@@ -1981,7 +1981,7 @@ mod tests {
         assert_eq!(unknown.state("coding"), CapabilityState::Unknown);
     }
 
-    /// ADR 0050: `sandboxed-coding` is off (`Unsupported`, never `Capable`)
+    /// ADR 0055: `sandboxed-coding` is off (`Unsupported`, never `Capable`)
     /// until a record with exactly its profile exists for the exact
     /// version on this OS; an `"all"` record or another OS does not count.
     #[test]
@@ -2026,13 +2026,13 @@ mod tests {
             os: std::env::consts::OS.to_owned(),
             profile: SANDBOXED_CODING_PROFILE.to_owned(),
             qualified_at: "2026-12-10T00:00:00Z".to_owned(),
-            source: "qualification:ADR-0050-test".to_owned(),
+            source: "qualification:ADR-0055-test".to_owned(),
         });
         assert_eq!(
             ClaudeSupportMatrix::snapshot(Some("2.1.952")).state("sandboxed-coding"),
             CapabilityState::Supported {
                 qualified_version: "2.1.952".to_owned(),
-                evidence: "qualification:ADR-0050-test".to_owned(),
+                evidence: "qualification:ADR-0055-test".to_owned(),
             }
         );
         // Exact version string only.

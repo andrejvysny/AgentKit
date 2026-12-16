@@ -1,4 +1,4 @@
-//! Byte-identity goldens for the host launch shapes (ADR 0050 acceptance
+//! Byte-identity goldens for the host launch shapes (ADR 0055 acceptance
 //! 4): the bound Coding branch must leave every host-mode Coding and Chat
 //! launch exactly as it was. The digests below were captured on the tree
 //! before the bound branch existed.

@@ -236,7 +236,7 @@ export class Run {
     return namesIn(await this.json(argv), argv.join(" "));
   }
 
-  // Everything per-user that ADR 0052 4.4 says the adapter never
+  // Everything per-user that ADR 0057 4.4 says the adapter never
   // changes, plus the user's other sandboxes, volumes and templates.
   // Harness names are dropped so the before/after diff shows only
   // changes to what was there before.

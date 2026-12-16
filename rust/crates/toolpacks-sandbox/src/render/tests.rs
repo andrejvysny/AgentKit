@@ -155,7 +155,7 @@ fn a_refused_connection_names_host_and_port_and_the_recorded_request() {
     );
 }
 
-/// ADR 0050 §2: a compare-and-swap write the guest refused because the file
+/// ADR 0055 §2: a compare-and-swap write the guest refused because the file
 /// changed after the edit read it is `edit_stale`, not `write_failed`; any
 /// other failure stays `write_failed`, and an unknown outcome stays
 /// uncertain.

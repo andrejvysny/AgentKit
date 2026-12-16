@@ -286,7 +286,7 @@ fn validate_native_target(native: &NativeExecutionTarget) -> Result<(), Vec<Capa
     }
 }
 
-/// A Coding policy bound to a sandbox workspace (ADR 0050 section 1): the
+/// A Coding policy bound to a sandbox workspace (ADR 0055 section 1): the
 /// workspace is a guest folder, no built-in tool or rule is frozen, the
 /// binding identity has its digest shape, and the version-qualified
 /// `sandboxed-coding` flag is present.
@@ -328,7 +328,7 @@ fn validate_bound_coding(
         });
     }
     // Qualified only: a met version floor (`Capable`) never admits a bound
-    // turn, because its safety rests on live checks (ADR 0050 acceptance 5).
+    // turn, because its safety rests on live checks (ADR 0055 acceptance 5).
     if let CapabilityState::Capable { reason } = native.capabilities.state("sandboxed-coding") {
         violations.push(CapabilityViolation {
             code: "capability_unsupported",

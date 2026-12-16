@@ -81,7 +81,7 @@ impl ToolKind {
     }
 
     /// Write-effect tools: they pass the durable ledger and the mode table.
-    /// An edit is a write (ADR 0050 §3).
+    /// An edit is a write (ADR 0055 §3).
     pub(crate) fn changes(self) -> bool {
         matches!(
             self,

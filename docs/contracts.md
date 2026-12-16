@@ -321,7 +321,7 @@ the call parks for the owner, whose request carries the approval card. Each code
 row (class, default sentence, next step) in `core/src/failure_table_sandbox.rs`;
 the codes the pack shares with other tools (`invalid_arguments`, `read_only`,
 `file_too_large`, `tool_result_uncertain`, and for the
-[ADR 0050](adr/0050-native-coding-turns-in-the-sandbox.md) parity tools
+[ADR 0055](adr/0055-native-coding-turns-in-the-sandbox.md) parity tools
 `edit_no_change`, `encoding_unsupported`, `invalid_glob` and `search_limit`)
 keep their existing rows. No event type is added.
 
@@ -389,7 +389,7 @@ characters), or `Approve <tool>?`. It requests no mode.
 | `encoding_unsupported` | service; `sandbox_edit_file` (not started) | The file is not UTF-8 text; it is not edited. Shares the coding pack's row. |
 | `edit_no_change` | `sandbox_edit_file` (not started) | `old_string` equals `new_string`. Shares the coding pack's row. |
 | `invalid_glob` | `sandbox_glob` | The guest's ripgrep refused the glob. A refused `sandbox_grep` pattern, glob or type is `invalid_arguments` with ripgrep's message. Shares the coding pack's row. |
-| `clone_too_large` | host copy-in (`git::GitFlow::clone_in`) | The repository at the base is over a copy-in limit: 50,000 paths, 1 GiB of files, 256 MiB for one file or 4,096 bytes for a path ([ADR 0050](adr/0050-native-coding-turns-in-the-sandbox.md) §4). Nothing entered the sandbox. |
+| `clone_too_large` | host copy-in (`git::GitFlow::clone_in`) | The repository at the base is over a copy-in limit: 50,000 paths, 1 GiB of files, 256 MiB for one file or 4,096 bytes for a path ([ADR 0055](adr/0055-native-coding-turns-in-the-sandbox.md) §4). Nothing entered the sandbox. |
 | `clone_refused` | host copy-in | A tracked entry the guest must not receive: a `.git` path in any spelling, a non-normal or escaping path, a mode outside `100644`/`100755`/`120000`/`160000`, or a link whose target is absolute or leaves the clone. Nothing entered the sandbox. |
 | `clone_tree_mismatch` | host copy-in | The guest's base commit does not hold the tree the host computed from its listing (gitlinks left out). The clone is not recorded. |
 | `clone_base_missing` | host copy-in, export, apply | The base commit is gone from the owner's repository (pruned, or the session's base pin deleted) or from the guest clone, or the folder holds no ready clone. |

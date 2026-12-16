@@ -1,4 +1,4 @@
-//! Non-mutating searches of the backend port (ADR 0050 §2): `find` lists
+//! Non-mutating searches of the backend port (ADR 0055 §2): `find` lists
 //! files by glob, `search` runs a regular expression over file contents.
 //! Both run in the guest with the image's ripgrep and a fixed argv; no
 //! field becomes a flag of the caller's choosing. Like `read_file` and

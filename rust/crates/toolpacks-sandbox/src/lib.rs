@@ -5,7 +5,7 @@
 //! toolset `sandbox` (`sandbox_run`, `sandbox_read_file`,
 //! `sandbox_write_file`, `sandbox_list_files`, `sandbox_export_file`,
 //! `sandbox_get_status`, and for parity with a coding agent's built-ins
-//! `sandbox_edit_file`, `sandbox_glob` and `sandbox_grep`, ADR 0050 §2),
+//! `sandbox_edit_file`, `sandbox_glob` and `sandbox_grep`, ADR 0055 §2),
 //! and only to a run the host pinned a workspace to
 //! ([`SandboxBindingResolver`], SBX-11): no tool takes a workspace argument.
 //! [`SandboxPermissionGuard`] applies the sandbox mode table (D-13, D-29)

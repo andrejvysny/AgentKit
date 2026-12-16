@@ -1,8 +1,8 @@
-# Docker Sandboxes spikes (ADR 0052 section 4.8, gate S-11)
+# Docker Sandboxes spikes (ADR 0057 section 4.8, gate S-11)
 
 This directory holds the evidence notes for spikes SX-1 to SX-7. No
 adapter code for Docker Sandboxes may land until every spike has come
-out in favour on both hosts below (ADR 0052 4.8). The owner accepts the
+out in favour on both hosts below (ADR 0057 4.8). The owner accepts the
 restated H-4 and the weakened H-9 only once the spikes pass.
 
 The harness is `scripts/spikes/sbx/`. Its README says what each spike
@@ -58,13 +58,13 @@ Update a cell only from a note in this directory: `pass`, `fail` or
   SSH forwarding <...>; global secrets <count>
 - Harness: commit <sha> (from report.md); options <...>
 - Run output kept at: <path on the spike host>
-- ADR question: <copied from ADR 0052 4.8>
-- Accept if: <copied from ADR 0052 4.8>
+- ADR question: <copied from ADR 0057 4.8>
+- Accept if: <copied from ADR 0057 4.8>
 
 ## Verdict
 
 <One paragraph: does the spike come out in favour, and on what
-evidence? If not, which ADR 0052 section must change.>
+evidence? If not, which ADR 0057 section must change.>
 
 ## Checks
 

@@ -1,5 +1,5 @@
 //! `find` and `search`: the image's ripgrep run with a fixed argv built
-//! from typed fields (ADR 0050 §2, "How Find and Search run in the guest").
+//! from typed fields (ADR 0055 §2, "How Find and Search run in the guest").
 //!
 //! - The search directory is resolved below its root one component at a
 //!   time without following links, and ripgrep starts in it through the

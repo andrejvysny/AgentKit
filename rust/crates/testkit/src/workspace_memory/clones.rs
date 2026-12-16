@@ -1,4 +1,4 @@
-//! Clone records of the twin (ADR 0050 §4), with the port's rules.
+//! Clone records of the twin (ADR 0055 §4), with the port's rules.
 
 use agentkit_workspaces::{
     CloneRecord, CloneState, LeaseToken, ObjectId, RelPath, RepositoryError, WorkspaceState,

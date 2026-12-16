@@ -114,7 +114,7 @@ pub enum CodingPermissionMode {
 pub struct CodingPolicy {
     /// Absolute path of the granted workspace; the CLI runs there. When
     /// [`Self::sandbox`] is present this is instead the guest working
-    /// folder under `/workspace/`, never opened as a host path (ADR 0050).
+    /// folder under `/workspace/`, never opened as a host path (ADR 0055).
     pub workspace: String,
     pub permission_mode: CodingPermissionMode,
     /// Built-in tools the CLI may load, e.g. `Read`, `Edit`, `Bash`.
@@ -124,7 +124,7 @@ pub struct CodingPolicy {
     /// when [`Self::sandbox`] is present.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deny: Vec<String>,
-    /// Present when the turn's tools run in a sandbox workspace (ADR 0050).
+    /// Present when the turn's tools run in a sandbox workspace (ADR 0055).
     /// Absent on host-mode policies, whose wire form and digest are
     /// unchanged; an older build refuses a bound policy through
     /// `deny_unknown_fields` instead of running it on the host.
@@ -133,13 +133,13 @@ pub struct CodingPolicy {
 }
 
 impl CodingPolicy {
-    /// Whether this policy binds the turn to a sandbox workspace (ADR 0050).
+    /// Whether this policy binds the turn to a sandbox workspace (ADR 0055).
     pub fn is_bound(&self) -> bool {
         self.sandbox.is_some()
     }
 }
 
-/// The sandbox binding of a Coding turn (ADR 0050 section 1).
+/// The sandbox binding of a Coding turn (ADR 0055 section 1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CodingSandbox {
@@ -162,7 +162,7 @@ pub fn is_valid_binding_identity(id: &str) -> bool {
 }
 
 /// Whether `path` is an acceptable guest working folder for a bound turn
-/// (ADR 0050): an absolute path under [`GUEST_WORKSPACE_ROOT`] with at least
+/// (ADR 0055): an absolute path under [`GUEST_WORKSPACE_ROOT`] with at least
 /// one segment below it and no empty, `.` or `..` segment, no NUL and no
 /// backslash. Checked as text: the guest is not the host, so host path
 /// rules never apply.
@@ -495,7 +495,7 @@ mod tests {
         }
     }
 
-    /// ADR 0050: a host-mode policy serializes and digests exactly as it
+    /// ADR 0055: a host-mode policy serializes and digests exactly as it
     /// did before `sandbox` existed (captured on the tree before the field).
     #[test]
     fn host_coding_policy_wire_and_digest_are_unchanged() {

@@ -1,5 +1,5 @@
 //! `unpack`: create one directory from the tar stream of the request's
-//! data frames (ADR 0050 §4, "Transport: the new guest request `Unpack`").
+//! data frames (ADR 0055 §4, "Transport: the new guest request `Unpack`").
 //!
 //! - The stream is read through [`agentkit_sandbox_proto::tar::TarReader`],
 //!   which refuses, per entry, a path that is absolute, has `..` or is not

@@ -1,6 +1,6 @@
 //! The reference [`SandboxRepoSource`]: tracked files of the owner's
 //! repository at a base commit, read from the object database with
-//! hardened git (ADR 0050 §4).
+//! hardened git (ADR 0055 §4).
 
 use std::path::PathBuf;
 

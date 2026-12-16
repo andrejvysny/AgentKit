@@ -1,4 +1,4 @@
-//! `sandbox_read_file` in line mode (ADR 0050 §2): numbered lines from a
+//! `sandbox_read_file` in line mode (ADR 0055 §2): numbered lines from a
 //! start line, composed on the host from text chunks of a file of at most
 //! `READ_FILE_MAX_BYTES`. It shows at most `MODEL_MAX_LINES` lines or
 //! `READ_MAX_BYTES` of output; a single line longer than that is cut, so

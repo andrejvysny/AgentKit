@@ -44,7 +44,7 @@ pub enum StartupError {
     /// The configured OCI runtime cannot be used on this host: `runsc`
     /// (chosen, or picked by `auto` before) is not registered with the
     /// container runtime, or is registered with arguments that open host
-    /// sockets (ADR 0052 §3). Not raised while the container runtime does
+    /// sockets (ADR 0057 §3). Not raised while the container runtime does
     /// not answer: creates are then refused until it does.
     #[error("OCI runtime refused: {0}")]
     Runtime(String),

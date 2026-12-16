@@ -23,7 +23,7 @@ pub struct BackendDescriptor {
     /// the service must check usage before each mutating operation.
     pub enforces_disk_quota: bool,
     /// The isolation boundary between the workload and the host, from
-    /// host-side checks, never from what a guest reports (ADR 0052 §5.4).
+    /// host-side checks, never from what a guest reports (ADR 0057 §5.4).
     #[serde(default)]
     pub boundary: SandboxBoundary,
     /// True when the backend checked `boundary`; false when it assumed it
@@ -36,7 +36,7 @@ pub struct BackendDescriptor {
     pub unmet: Vec<RecordedItem>,
 }
 
-/// The isolation boundary of a backend, weakest first (ADR 0052 §5.4).
+/// The isolation boundary of a backend, weakest first (ADR 0057 §5.4).
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
@@ -55,7 +55,7 @@ pub enum SandboxBoundary {
     MicroVm,
 }
 
-/// One recorded item of the backend checklist (ADR 0052 §1).
+/// One recorded item of the backend checklist (ADR 0057 §1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordedItem {

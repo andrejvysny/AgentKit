@@ -19,7 +19,7 @@ pub enum Request {
     /// `max_protocol` (the field is unknown to it and serde skips unknown
     /// fields), so a host that offers `1..=2` reaches old and new images
     /// alike, and learns from the answer which requests it may send: one
-    /// connection per machine leaves no second try (ADR 0050 §2).
+    /// connection per machine leaves no second try (ADR 0055 §2).
     Hello {
         /// The oldest version the host speaks.
         protocol: u32,
@@ -186,7 +186,7 @@ pub enum SearchMode {
 }
 
 /// A ripgrep search below one directory. Every field is typed: none
-/// becomes a flag of its own choosing (ADR 0050 §2, "No argument
+/// becomes a flag of its own choosing (ADR 0055 §2, "No argument
 /// injection"). Gitignored files are skipped; links are never followed.
 /// Paths in the output are below `root` (not below `path`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

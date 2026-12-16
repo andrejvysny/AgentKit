@@ -1,4 +1,4 @@
-# Stand-in for the derived image of ADR 0052 4.3 (`agentkit-sandbox-sbx`),
+# Stand-in for the derived image of ADR 0057 4.3 (`agentkit-sandbox-sbx`),
 # for the spikes only. The real one runs `agentkit-sandboxd hold`, a mode
 # that does not exist yet; this one only replaces the entrypoint of the
 # pinned sandbox image (sandbox-image/, loaded by `./build.sh load` as

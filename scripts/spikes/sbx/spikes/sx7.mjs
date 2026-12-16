@@ -1,5 +1,5 @@
 // SX-7: the control channel's carrier, `sbx exec -i` (H-6, H-9).
-// ADR 0052 4.3 "Control channel", "Lifetime and recovery", 4.8.
+// ADR 0057 4.3 "Control channel", "Lifetime and recovery", 4.8.
 
 import { randomBytes } from "node:crypto";
 import { logRoots, processes, scanFor } from "../lib/host.mjs";

@@ -1,4 +1,4 @@
-# ADR 0052: More sandbox backends (gVisor, Docker Sandboxes), backend selection and Proxmox
+# ADR 0057: More sandbox backends (gVisor, Docker Sandboxes), backend selection and Proxmox
 
 Status: Proposed (2026-12-10). Implements items 2.1 (gVisor tier), 2.6
 (Docker Sandboxes backend), P.1 (Proxmox qualification) and P.2 (startup
@@ -25,8 +25,8 @@ Once accepted, this ADR amends:
   Sandboxes backend (section 4.3).
 
 Apart from that §1 amendment, it does not change ADR 0040, and it does
-not change ADR 0051. ADR 0051 adds `supports_builder`
-to the same descriptor (ADR 0051 §8). The two fields are independent, and
+not change ADR 0056. ADR 0056 adds `supports_builder`
+to the same descriptor (ADR 0056 §8). The two fields are independent, and
 the Docker Sandboxes and gVisor backends both answer `false` there.
 
 **Citation basis.** Code citations are at commit `40dac07` unless marked
@@ -812,7 +812,7 @@ vsock, no owned init and no command line, and the guest has a network
 device. It is also **not** a way to run the Claude Code CLI inside the
 guest. D1 and the third-round answer keep the CLI on the host, with every
 tool running in the machine and the subscription login never entering
-the guest (ADR 0050). Docker's `claude-code` template, which runs
+the guest (ADR 0055). Docker's `claude-code` template, which runs
 `claude --dangerously-skip-permissions` with credentials proxied into the
 sandbox (<https://docs.docker.com/ai/sandboxes/agents/claude-code/>), is
 therefore not used.
@@ -1014,7 +1014,7 @@ The owner-facing text, as a requirement (OneMind's ADR sets the wording):
 Proxmox needs no isolation code of its own. Each shape maps onto a
 backend above.
 
-| OneMind runs in | Backend | Builder tier (ADR 0051) | Host setup |
+| OneMind runs in | Backend | Builder tier (ADR 0056) | Host setup |
 |---|---|---|---|
 | **PVE VM with nested virtualization** (recommended once AGENTKIT-211 exists) | Linux microVM. Until it exists: gVisor, or Docker Sandboxes on Ubuntu 24.04 with opt-in | Only with the Linux microVM | On the PVE host, Intel: `options kvm-intel nested=Y`; AMD: `options kvm-amd nested=1`; then reload the module. Guest CPU type `host` (`qm set <vmid> --cpu host`); `vmx` or `svm` must show in the guest's `/proc/cpuinfo` (<https://pve.proxmox.com/wiki/Nested_Virtualization>) |
 | **PVE VM without nested virtualization** | gVisor (systrap needs no virtualization), else container | No | Docker with runsc registered (section 3) |
@@ -1129,7 +1129,7 @@ hosts", with the settings above.
 
 Every row runs on a real backend, as C-1 to C-12 did. The row numbers
 from C-22 are **provisional**. C-13 to C-15 are taken by the gap
-analysis (ADR 0050 uses C-15), and C-16 to C-21 by ADR 0051. ADRs 0050
+analysis (ADR 0055 uses C-15), and C-16 to C-21 by ADR 0056. ADRs 0055
 and 0051 are being written at the same time.
 
 **gVisor (G-1):**

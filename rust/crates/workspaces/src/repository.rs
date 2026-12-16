@@ -31,7 +31,7 @@
 //! keeps its key for attribution, and the next use of the key creates a new
 //! record with a new id.
 //!
-//! Clone records (ADR 0050 §4) are fenced writes too: one record per
+//! Clone records (ADR 0055 §4) are fenced writes too: one record per
 //! (workspace, folder), its export base moved only by a compare-and-swap.
 //!
 //! Time is always an argument; the repository never reads a clock.

@@ -1,4 +1,4 @@
-//! Clone records (ADR 0050 §4, "Clone record"): one per (workspace,
+//! Clone records (ADR 0055 §4, "Clone record"): one per (workspace,
 //! folder) holding a clean clone of a host repository. Written under the
 //! workspace lease; the export base moves only when the owner accepts a
 //! proposal.

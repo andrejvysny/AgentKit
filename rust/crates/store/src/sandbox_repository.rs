@@ -1,5 +1,5 @@
 //! The SQLite store as the workspaces context's `WorkspaceRepository` (ADR
-//! 0038, schema version 23; clone records of ADR 0050 at version 26).
+//! 0038, schema version 23; clone records of ADR 0055 at version 26).
 //!
 //! Every call is one unit of work on the store's worker inside one SQLite
 //! transaction (a savepoint inside an ambient one): a fenced write checks

@@ -1,4 +1,4 @@
-//! Hardened host git (ADR 0050 §4, "Hardened git"): one absolute `git`, a
+//! Hardened host git (ADR 0055 §4, "Hardened git"): one absolute `git`, a
 //! cleared environment, fixed `-c` options and every filter driver the
 //! repository config names overridden with nothing. Every call has a
 //! deadline and its child is killed when the call is dropped.
@@ -12,7 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::error::{GitFlowError, cut};
 
-/// The deadline of one host git call (ADR 0050 §4).
+/// The deadline of one host git call (ADR 0055 §4).
 pub const GIT_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Options on every call. `core.hooksPath`, `core.fsmonitor`,

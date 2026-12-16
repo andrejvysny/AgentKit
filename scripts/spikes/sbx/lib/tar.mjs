@@ -1,6 +1,6 @@
 // Reads an image tar's own references and digests without loading it,
 // so the harness can refuse a tar whose repository would overwrite a
-// template that is not the harness's (ADR 0052 4.4) and so SX-5 knows
+// template that is not the harness's (ADR 0057 4.4) and so SX-5 knows
 // which digests to look for. Handles docker-archive (manifest.json) and
 // OCI layout (index.json); reads only the small top-level files.
 

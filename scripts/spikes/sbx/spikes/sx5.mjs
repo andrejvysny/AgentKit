@@ -1,5 +1,5 @@
 // SX-5: is the running sandbox's image verifiable host-side (H-7)?
-// ADR 0052 4.3 "Image", 4.5 row H-7, 4.8.
+// ADR 0057 4.3 "Image", 4.5 row H-7, 4.8.
 
 import { parseJson } from "../lib/json.mjs";
 import { loadTemplate } from "../lib/template.mjs";

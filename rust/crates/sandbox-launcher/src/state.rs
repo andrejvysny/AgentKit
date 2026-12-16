@@ -6,7 +6,7 @@
 //! the launcher from starting (fail closed).
 //!
 //! A second file, `runtime.json`, records that the launcher created a
-//! container under runsc (ADR 0052 §3): from then on `oci_runtime: "auto"`
+//! container under runsc (ADR 0057 §3): from then on `oci_runtime: "auto"`
 //! without runsc refuses rather than falls back to the runtime's default.
 //! It is a separate file so that an older launcher, which reads only
 //! `generations.json`, still starts on the same directory.

@@ -105,7 +105,7 @@ pub struct WriteRequest {
     pub mode: FileMode,
 }
 
-/// An exact string replacement in one text file (ADR 0050 §2). The
+/// An exact string replacement in one text file (ADR 0055 §2). The
 /// service reads the file under the workspace lease, replaces the text and
 /// writes the result back with a compare-and-swap on the digest it read
 /// (guest protocol 2), keeping the file's permission bits.
@@ -148,7 +148,7 @@ pub struct EditOutcome {
     pub applied: Option<EditApplied>,
 }
 
-/// A tree to unpack (ADR 0050 §4): a tar stream of the subset
+/// A tree to unpack (ADR 0055 §4): a tar stream of the subset
 /// `agentkit-sandbox-proto` reads, its digest and its length.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnpackRequest {

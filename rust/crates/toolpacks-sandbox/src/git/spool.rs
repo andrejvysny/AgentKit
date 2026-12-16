@@ -1,5 +1,5 @@
 //! The copy-in tar stream, written once to a host spool file and hashed on
-//! the way (ADR 0050 §4, "Transport"). The format is the subset of
+//! the way (ADR 0055 §4, "Transport"). The format is the subset of
 //! `agentkit_sandbox_proto::tar`: ustar headers, regular files and links,
 //! pax `path` / `linkpath` records for long values.
 

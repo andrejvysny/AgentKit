@@ -1,4 +1,4 @@
-//! Sandbox-bound Coding launch shape (ADR 0050 section 1, acceptance 4).
+//! Sandbox-bound Coding launch shape (ADR 0055 section 1, acceptance 4).
 
 use std::path::PathBuf;
 
@@ -167,7 +167,7 @@ fn bound_settings_deny_every_builtin_and_ask_nothing() {
 }
 
 /// The deny list is exactly the Tool column of the vendor tools reference
-/// as checked in (ADR 0050 section 1: every built-in name, not a subset).
+/// as checked in (ADR 0055 section 1: every built-in name, not a subset).
 #[test]
 fn bound_deny_list_is_the_whole_tools_reference_table() {
     use std::collections::BTreeSet;
@@ -210,7 +210,7 @@ fn bound_mcp_budget_follows_the_frozen_limits() {
         env(&default, "MCP_TOOL_TIMEOUT").as_deref(),
         Some(BROKER_MCP_REQUEST_BUDGET_MS.to_string().as_str())
     );
-    // ADR 0050 section 2: 360 s approval + 680 s effect + 60 s margin.
+    // ADR 0055 section 2: 360 s approval + 680 s effect + 60 s margin.
     let raised = BrokerLimits {
         call_timeout_ms: 680_000,
         ..BrokerLimits::default()

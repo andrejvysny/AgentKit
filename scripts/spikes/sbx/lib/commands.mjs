@@ -1,7 +1,7 @@
 // The only `sbx` invocations the harness may make, and the guard every
 // call passes before it is spawned (or printed, in a dry run).
 //
-// ADR 0052 section 4.4 limits what may change: only sandboxes, volumes,
+// ADR 0057 section 4.4 limits what may change: only sandboxes, volumes,
 // templates and sandbox-scoped policy rules the harness itself created,
 // all named `aks-spike-<run>-<n>`. Global policy, settings, secrets,
 // sign-in, prune and reset are never touched, and `--cloud` is never
@@ -146,7 +146,7 @@ export function guard(argv, owned, options = {}) {
   }
   if (argv.length === 0) throw new Refused("empty sbx call");
   const bad = forbiddenPrefix(argv);
-  if (bad) throw new Refused(`sbx ${bad} is never run (ADR 0052 4.4)`);
+  if (bad) throw new Refused(`sbx ${bad} is never run (ADR 0057 4.4)`);
   const help = argv.at(-1) === "--help";
   const { path, rest } = subcommandOf(help ? argv.slice(0, -1) : argv);
   if (!(path in SUBCOMMANDS)) {
@@ -199,7 +199,7 @@ export function guard(argv, owned, options = {}) {
   for (const target of targets) {
     if (!owned(target)) {
       throw new Refused(
-        `sbx ${path} ${target}: not created by this run (ADR 0052 4.4)`,
+        `sbx ${path} ${target}: not created by this run (ADR 0057 4.4)`,
       );
     }
   }

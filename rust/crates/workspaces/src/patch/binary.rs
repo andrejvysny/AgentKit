@@ -9,7 +9,7 @@
 //! result of that size before it checks anything else. So for a delta the
 //! validator inflates just the header (at most [`DELTA_HEADER_MAX_BYTES`]
 //! bytes of output, whatever the input) and bounds the result there, before
-//! any git runs (ADR 0050 §5: "a binary block whose stated result exceeds
+//! any git runs (ADR 0055 §5: "a binary block whose stated result exceeds
 //! 64 MiB").
 
 use miniz_oxide::inflate::stream::{InflateState, inflate};

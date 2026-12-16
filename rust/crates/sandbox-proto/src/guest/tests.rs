@@ -364,7 +364,7 @@ fn refuses_unknown_types_codes_and_bad_numbers() {
 
 /// Protocol 1 peers must keep working: a v1 host's messages parse, and a
 /// v2 host's messages to a v1 guest carry nothing a v1 guest would
-/// misread (ADR 0050 §2, "No version fallback").
+/// misread (ADR 0055 §2, "No version fallback").
 #[test]
 fn protocol_one_shapes_are_unchanged() {
     // What a protocol 1 host sends: no `max_protocol`, no `expected_sha256`.

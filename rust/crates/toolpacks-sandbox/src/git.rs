@@ -1,4 +1,4 @@
-//! Clean-clone copy-in and git export for a bound Coding session (ADR 0050
+//! Clean-clone copy-in and git export for a bound Coding session (ADR 0055
 //! §4, §5): the reference [`GitRepoSource`] and [`GitPatchApplier`] over
 //! [`HardenedGit`], and the driver that moves a repository into a guest
 //! and a guest's changes back out as a validated proposal. Every host git

@@ -1,4 +1,4 @@
-//! The reference patch applier (ADR 0050 §5, "Applying the patch, in the
+//! The reference patch applier (ADR 0055 §5, "Applying the patch, in the
 //! host's own repository"): a private index, `apply --cached`, a tree check
 //! in Rust and `commit-tree`, all with hardened git in the owner's
 //! repository. No checkout is touched and no ref moves until every check

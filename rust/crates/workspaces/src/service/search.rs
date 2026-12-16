@@ -1,4 +1,4 @@
-//! Reads the tool pack composes Coding tools from (ADR 0050 §2): `find`
+//! Reads the tool pack composes Coding tools from (ADR 0055 §2): `find`
 //! (glob), `search` (ripgrep) and `read_text` (larger text chunks for a
 //! read by lines). Like the other reads they take no lease and write no
 //! row; a never-used binding finds nothing and creates nothing (F-16).

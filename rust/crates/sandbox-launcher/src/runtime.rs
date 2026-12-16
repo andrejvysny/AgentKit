@@ -57,7 +57,7 @@ pub(crate) enum Removal {
 }
 
 /// What `GET /info` says about the OCI runtimes the container runtime has
-/// registered (ADR 0052 §3, check 1). A field the answer leaves out is
+/// registered (ADR 0057 §3, check 1). A field the answer leaves out is
 /// empty or `None`, never guessed.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct RuntimeInfo {

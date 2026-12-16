@@ -41,7 +41,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const owned = (n) =>
   n.startsWith("aks-spike-0123abcd-") || n === "aks-spike-sbx";
 
-test("the guard refuses everything ADR 0052 4.4 forbids", () => {
+test("the guard refuses everything ADR 0057 4.4 forbids", () => {
   for (const argv of [
     ["policy", "init", "deny-all"],
     ["policy", "reset"],

@@ -174,7 +174,7 @@ pub fn build_launch_plan_with_limits(
             )
         }
         NativeProfile::Coding if bound => {
-            // ADR 0050: built-ins stay off and prompts stay off from the
+            // ADR 0055: built-ins stay off and prompts stay off from the
             // base argv; the broker's sandbox tools are the whole surface.
             let spec = mcp.expect("validated: Coding carries an endpoint");
             let preapproved = coding::shape_bound_argv(&mut argv, spec);
@@ -290,7 +290,7 @@ pub fn build_launch_plan_with_limits(
         // budget ABOVE the broker call timeout (BrokerLimits default
         // 120 000 ms) so the broker, not the transport, is the first to
         // decide a slow governed call.
-        // A bound Coding turn freezes larger broker limits (ADR 0050
+        // A bound Coding turn freezes larger broker limits (ADR 0055
         // section 2), so its budget follows them; every other launch keeps
         // the fixed budget.
         let budget = if bound {
@@ -459,7 +459,7 @@ pub fn config_identity(
     if let Some(model) = &target.advisor_model {
         identity["advisorModel"] = json!(model);
     }
-    // Present only on a sandbox-bound Coding target (ADR 0050): env values
+    // Present only on a sandbox-bound Coding target (ADR 0055): env values
     // are not otherwise part of the identity, and a bound launch's MCP
     // request budget follows its frozen limits. Host identities are
     // unchanged.
@@ -484,7 +484,7 @@ pub fn pinned_settings_json(target: &NativeExecutionTarget) -> String {
         .as_ref()
         .filter(|_| target.profile == NativeProfile::Coding);
     if coding.is_some_and(|policy| policy.is_bound()) {
-        // ADR 0050: deny every built-in name as a second wall.
+        // ADR 0055: deny every built-in name as a second wall.
         let mut settings = coding::bound_settings_value();
         if let Some(model) = target.advisor_model.as_deref() {
             settings["advisorModel"] = json!(model);
@@ -606,7 +606,7 @@ fn validate_shape(
             require_supported(target, "coding")?;
             require_supported(target, "strict-mcp-config")?;
             if coding::is_bound(target) {
-                // Off until a qualification record exists (ADR 0050): a met
+                // Off until a qualification record exists (ADR 0055): a met
                 // floor (`Capable`) is not enough.
                 require_qualified(target, "sandboxed-coding")?;
             }

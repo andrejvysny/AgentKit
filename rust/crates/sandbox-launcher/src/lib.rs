@@ -32,9 +32,9 @@
 //!   (`runc`, `crun`, `runsc` or `auto`) picks the OCI runtime by name.
 //!   `runsc` must be listed by the runtime's `GET /info`, every container
 //!   created under it is inspected before it starts, and `auto` picks it
-//!   when listed but never falls back once it was used (ADR 0052 §3).
+//!   when listed but never falls back once it was used (ADR 0057 §3).
 //! - `describe` answers the machines' boundary from those settings and
-//!   checks (ADR 0052 §5.1): a user-space kernel under runsc, the host
+//!   checks (ADR 0057 §5.1): a user-space kernel under runsc, the host
 //!   kernel otherwise.
 //! - Startup changes nothing in the runtime; it counts the launcher's
 //!   containers by label and chooses the OCI runtime. A runsc that is

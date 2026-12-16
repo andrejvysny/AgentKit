@@ -1,4 +1,4 @@
-//! Clone records (ADR 0050 §4): one per (workspace, folder), written once,
+//! Clone records (ADR 0055 §4): one per (workspace, folder), written once,
 //! the export base moved only by a compare-and-swap, ended once.
 
 use std::sync::Arc;

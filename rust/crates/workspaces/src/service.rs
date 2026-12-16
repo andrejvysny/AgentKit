@@ -128,7 +128,7 @@ impl WorkspaceService {
     }
 
     /// What the backend says it is: its family, isolation boundary and the
-    /// checklist items it does not meet (ADR 0052 §5.4). Read from the
+    /// checklist items it does not meet (ADR 0057 §5.4). Read from the
     /// backend on each call; it changes nothing.
     pub fn descriptor(&self) -> BackendDescriptor {
         self.backend.describe()

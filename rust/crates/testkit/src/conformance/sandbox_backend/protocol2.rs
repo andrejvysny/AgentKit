@@ -1,4 +1,4 @@
-//! Guest protocol 2 (ADR 0050 §2): `find`, `search`, the compare-and-swap
+//! Guest protocol 2 (ADR 0055 §2): `find`, `search`, the compare-and-swap
 //! write, the file mode of a read, and `unpack`. Patterns are plain words
 //! and globs are `*.ext` or `dir/*`, so the fake's smaller language and a
 //! real guest's ripgrep answer alike; results are compared as sets where

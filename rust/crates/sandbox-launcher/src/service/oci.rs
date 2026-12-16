@@ -1,5 +1,5 @@
 //! Which OCI runtime new containers get, and what the launcher says about
-//! its machines (ADR 0052 §3, §5.1). Host-side checks only; nothing a
+//! its machines (ADR 0057 §3, §5.1). Host-side checks only; nothing a
 //! guest reports is read.
 //!
 //! - `runc`, `crun` or unset: used as configured, with no check.
@@ -18,7 +18,7 @@
 //! create is refused. Only a successful choice is kept, for the life of
 //! the process. A refused one is asked again at the next create, so a
 //! fixed host needs no launcher restart. The `--host-uds` check therefore
-//! runs once per process, as ADR 0052 §3 places it at start: re-registering
+//! runs once per process, as ADR 0057 §3 places it at start: re-registering
 //! runsc with other arguments needs a launcher restart to be checked. The
 //! per-container inspect below still checks the runtime name on every
 //! create, but not the arguments.
@@ -42,7 +42,7 @@ use crate::runtime::{RuntimeArgs, RuntimeInfo};
 /// The name runsc is registered under.
 const RUNSC: &str = "runsc";
 
-/// Recorded items a container on the host kernel does not meet (ADR 0052
+/// Recorded items a container on the host kernel does not meet (ADR 0057
 /// §2): its own kernel and init, a hypervisor, a hard disk quota, status
 /// after host loss.
 const SHARED_KERNEL_UNMET: &[RecordedItem] = &[

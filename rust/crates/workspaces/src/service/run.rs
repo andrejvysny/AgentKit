@@ -139,7 +139,7 @@ impl WorkspaceService {
         Ok(self.run(ctx, binding, Plan::Write(request)).await?.0)
     }
 
-    /// Replace text in one file (ADR 0050 §2): read it under the lease (a
+    /// Replace text in one file (ADR 0055 §2): read it under the lease (a
     /// regular UTF-8 file of at most `WRITE_FILE_MAX_BYTES`), refuse with
     /// `EditNotFound` or `EditNotUnique` before any row, then write the
     /// result with a compare-and-swap on the digest read, keeping the
@@ -182,7 +182,7 @@ impl WorkspaceService {
     }
 
     /// Create one new directory below the binding's folder from a tar
-    /// stream (ADR 0050 §4, guest protocol 2): it appears whole or not at
+    /// stream (ADR 0055 §4, guest protocol 2): it appears whole or not at
     /// all, and must not exist yet. Like `copy_in` it marks the workspace
     /// as holding user files before the bytes can land. A stream over
     /// [`UNPACK_STREAM_MAX_BYTES`] is refused before any row.

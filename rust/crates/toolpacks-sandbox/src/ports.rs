@@ -1,5 +1,5 @@
 //! The host ports of the pack: where a run's sandbox comes from, where an
-//! approved export goes, and for a bound Coding session (ADR 0050 §4, §5)
+//! approved export goes, and for a bound Coding session (ADR 0055 §4, §5)
 //! where a clean clone's files come from and where a git export proposal
 //! goes. OneMind implements them; tests use fakes or the reference git
 //! implementations in [`crate::git`].
@@ -150,7 +150,7 @@ pub struct RepoEntry {
 }
 
 /// The tracked files of a repository at one commit: nothing untracked,
-/// ignored or from `.git` (ADR 0050 §4, "How the host reads the
+/// ignored or from `.git` (ADR 0055 §4, "How the host reads the
 /// repository").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoListing {
@@ -183,7 +183,7 @@ pub trait SandboxRepoSource: Send + Sync {
     ) -> Result<Vec<Vec<u8>>, GitFlowError>;
 }
 
-/// A validated git export, handed to the host as a proposal (ADR 0050 §5,
+/// A validated git export, handed to the host as a proposal (ADR 0055 §5,
 /// "The proposal card"). Accepting it is the owner's decision, in every
 /// mode.
 #[derive(Debug, Clone, PartialEq, Eq)]

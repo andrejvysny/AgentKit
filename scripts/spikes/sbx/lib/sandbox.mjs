@@ -4,7 +4,7 @@
 import { findKeys, findStrings, namesIn, parseJson } from "./json.mjs";
 import { newProcesses, processes } from "./host.mjs";
 
-// What ADR 0052 4.3 "Create" asks for: mountless (no PATH), skills off,
+// What ADR 0057 4.3 "Create" asks for: mountless (no PATH), skills off,
 // no MCP servers, fixed CPU and memory. `--static-mcp none` and
 // `--skills off` are documented on the create page; if the installed
 // version refuses one, SX-6 records it and every create fails loudly.

@@ -1,4 +1,4 @@
-//! The reference driver of a bound Coding session's repository (ADR 0050
+//! The reference driver of a bound Coding session's repository (ADR 0055
 //! §4, §5): copy a clean clone in, export the guest's changes as a
 //! validated proposal, and accept a proposal as a branch. The host drives
 //! every step; no model tool reaches it. Operation ids come from the
@@ -42,7 +42,7 @@ const EXPORT_DIR: &str = ".sandbox/export";
 /// file, not the command's output, so a redelivered (replayed) step still
 /// has them.
 const CLONE_DIR: &str = ".sandbox/clone";
-/// The guest's git with the options of ADR 0050 §5.
+/// The guest's git with the options of ADR 0055 §5.
 const GUEST_GIT: &str = "git -c core.hooksPath=/dev/null -c core.quotePath=true \
      -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.relative=false";
 
@@ -71,7 +71,7 @@ pub struct CloneReport {
     /// Gitlinks (submodules) left out of the guest, escaped.
     pub left_out: Vec<String>,
     /// Tracked files copied in that match the coding pack's credential
-    /// patterns, escaped (ADR 0050 §4, "Tracked secrets"). They are part
+    /// patterns, escaped (ADR 0055 §4, "Tracked secrets"). They are part
     /// of the tree, so they are copied; the report names them.
     pub tracked_secrets: Vec<String>,
     /// False when the same clone was already recorded (a redelivery).

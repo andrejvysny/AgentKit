@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Docker Sandboxes spike harness: ADR 0052 section 4.8, SX-1 to SX-7.
+// Docker Sandboxes spike harness: ADR 0057 section 4.8, SX-1 to SX-7.
 // See README.md in this directory before running it.
 
 import { spawnSync } from "node:child_process";
@@ -33,7 +33,7 @@ import { sx7 } from "./spikes/sx7.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..", "..", "..");
-// ADR 0052 4.2 step 2: the lowest version the probe accepts.
+// ADR 0057 4.2 step 2: the lowest version the probe accepts.
 export const MIN_VERSION = "0.56.0";
 // CLI facts first, then storage, network, guest and channel. SX-5 is
 // last because its replacement row loads another image under the
@@ -49,7 +49,7 @@ const USAGE = `Usage: node scripts/spikes/sbx/sbx-spikes.mjs --sbx /abs/path/to/
                            must be outside the repository)
   --only LIST              spikes to run, e.g. sx1,sx7 (default: all)
   --agent NAME             built-in agent for plain sandboxes (default: shell)
-  --template-tar PATH      the derived image tar (ADR 0052 4.3), tagged aks-spike-*
+  --template-tar PATH      the derived image tar (ADR 0057 4.3), tagged aks-spike-*
   --template-tar-alt PATH  a different image under the same tag (SX-5 replacement)
   --exit-template-tar PATH an image whose entrypoint exits (SX-7), tagged aks-spike-*
   --exit-wait-seconds N    how long SX-7 waits for that sandbox to stop (default 60)
@@ -132,7 +132,7 @@ function checkBin(options) {
   return options.sbx;
 }
 
-// ADR 0052 4.2: version range floor, signed in, and a readable list.
+// ADR 0057 4.2: version range floor, signed in, and a readable list.
 // Refuses unless every answer is unambiguous. Returns the version.
 async function preflight(run) {
   const version = await run.sbx(["version", "--json"], {
@@ -150,7 +150,7 @@ async function preflight(run) {
     throw new Refused(`cannot read the sbx version: ${error.message}`);
   }
   if (compareVersions(v, MIN_VERSION) < 0) {
-    throw new Refused(`sbx ${v} is below ${MIN_VERSION} (ADR 0052 4.2)`);
+    throw new Refused(`sbx ${v} is below ${MIN_VERSION} (ADR 0057 4.2)`);
   }
   let state;
   try {
@@ -187,7 +187,7 @@ async function preflight(run) {
     const others = names.filter((n) => !n.startsWith("aks-spike-"));
     if (others.length) {
       run.note(
-        `${others.length} other sandboxes exist: not a dedicated OS user (ADR 0052 4.4)`,
+        `${others.length} other sandboxes exist: not a dedicated OS user (ADR 0057 4.4)`,
       );
     }
   }
@@ -268,7 +268,7 @@ export async function main(
   const problems = hostProblems(facts);
   if (problems.length && !options.dryRun) {
     print(
-      `refused: unsupported host for the spikes (ADR 0052 4.2): ${problems.join("; ")}`,
+      `refused: unsupported host for the spikes (ADR 0057 4.2): ${problems.join("; ")}`,
     );
     return EXIT.refused;
   }

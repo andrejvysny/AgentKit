@@ -24,7 +24,7 @@ const MICROVM_KIND: &str = "microvm";
 /// What the backend reports before its launcher described itself (or when
 /// it cannot): a microVM's disks are a hard quota; a container's volume is
 /// not, so the service checks usage. The boundary is assumed to be the
-/// weakest, unverified, so it is never overstated (ADR 0052 §5.1).
+/// weakest, unverified, so it is never overstated (ADR 0057 §5.1).
 pub(crate) fn descriptor(microvm_disk_bytes: Option<u64>) -> BackendDescriptor {
     BackendDescriptor {
         kind: if microvm_disk_bytes.is_some() {

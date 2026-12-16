@@ -1,5 +1,5 @@
 // SX-3: host endpoints other than Docker's proxy and resolver (H-4 as
-// restated in ADR 0052 4.1; 4.4 "SSH agent forwarding", "Secrets").
+// restated in ADR 0057 4.1; 4.4 "SSH agent forwarding", "Secrets").
 
 import { existsSync } from "node:fs";
 import { openCanaries } from "../lib/host.mjs";

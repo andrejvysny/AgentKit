@@ -1,5 +1,5 @@
 // SX-1: volumes, and whether a stop can be proven (H-2).
-// ADR 0052 4.3 "Storage and generations", 4.8.
+// ADR 0057 4.3 "Storage and generations", 4.8.
 
 import { processes } from "../lib/host.mjs";
 import { findKeys, namesIn, parseJson } from "../lib/json.mjs";

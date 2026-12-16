@@ -1,4 +1,4 @@
-//! `sandbox_edit_file` (ADR 0050 §2): an exact string replacement, a write
+//! `sandbox_edit_file` (ADR 0055 §2): an exact string replacement, a write
 //! like `sandbox_write_file` (ledger, mode table, network ask, not-started
 //! shape before its row). The workspace service reads the file, matches
 //! and writes back under the workspace lease, after its own replay check,

@@ -1,4 +1,4 @@
-//! Clone records (ADR 0050 §4, schema version 26): one row per
+//! Clone records (ADR 0055 §4, schema version 26): one row per
 //! (workspace, folder), fenced writes, the export base moved by a
 //! compare-and-swap.
 

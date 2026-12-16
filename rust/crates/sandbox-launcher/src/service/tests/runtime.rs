@@ -1,5 +1,5 @@
 //! The OCI runtime choice, the runsc checks around a create and `describe`
-//! (ADR 0052 §3, §5.1; C-22 against a fake engine).
+//! (ADR 0057 §3, §5.1; C-22 against a fake engine).
 
 use agentkit_sandbox_proto::launcher::{Boundary, Description, RecordedItem};
 

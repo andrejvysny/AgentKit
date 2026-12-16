@@ -72,7 +72,7 @@ pub enum Request {
     /// the runtime lists them. Changes nothing. Answers `inventory`.
     Inventory,
     /// What boundary this launcher's machines have, from host-side checks
-    /// only, never from a guest (ADR 0052 §5.1). Changes nothing. Answers
+    /// only, never from a guest (ADR 0057 §5.1). Changes nothing. Answers
     /// `described`. A launcher that predates it answers `invalid_request`,
     /// and the adapter then assumes [`Boundary::SharedKernel`].
     Describe,
@@ -83,10 +83,10 @@ pub const DESCRIBE_TEXT_MAX_BYTES: usize = 128;
 /// Most recorded items a `described` answer lists.
 pub const DESCRIBE_UNMET_MAX: usize = 16;
 
-/// The isolation boundary of a launcher's machines (ADR 0052 §5.4),
+/// The isolation boundary of a launcher's machines (ADR 0057 §5.4),
 /// weakest first. A value this crate does not know reads as
 /// [`Boundary::Unknown`]; the adapter refuses it, which keeps the sandbox
-/// off (ADR 0052 C-24).
+/// off (ADR 0057 C-24).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Boundary {
@@ -105,7 +105,7 @@ pub enum Boundary {
     Unknown,
 }
 
-/// A recorded checklist item (ADR 0052 §1, R-1 to R-9).
+/// A recorded checklist item (ADR 0057 §1, R-1 to R-9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordedItem {

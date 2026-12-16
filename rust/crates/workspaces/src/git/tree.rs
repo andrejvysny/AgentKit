@@ -1,4 +1,4 @@
-//! Git object ids, tree listings and the expected tree id (ADR 0050 §4,
+//! Git object ids, tree listings and the expected tree id (ADR 0055 §4,
 //! "Tree check"): a pure function from an `ls-tree -r` listing to the id
 //! git gives the same tree. Git tree ids are content addresses, so a guest
 //! that committed exactly the listed blobs holds a tree with this id.

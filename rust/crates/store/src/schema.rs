@@ -25,7 +25,7 @@ pub(crate) const APPLICATION_ID: i64 = 0x414b5253;
 /// version 24 records a sandbox workspace's previous image (WP-5.3);
 /// version 25 adds the native admission ledger (AGENTKIT-197); version 26
 /// adds task admission receipts that survive task deletion (AGENTKIT-233);
-/// version 27 adds the sandbox clone records (ADR 0050 §4).
+/// version 27 adds the sandbox clone records (ADR 0055 §4).
 pub const SCHEMA_VERSION: i64 = 27;
 const VERSION: i64 = SCHEMA_VERSION;
 
@@ -670,7 +670,7 @@ fn migrate_admission_receipts(connection: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-/// Sandbox clone records (ADR 0050 §4), additive at schema version 27. One
+/// Sandbox clone records (ADR 0055 §4), additive at schema version 27. One
 /// row per (workspace, folder) holding a clean clone of a host repository:
 /// the pinned host base commit and its tree (gitlinks left out), the
 /// guest's base commit, the host base and export base tree that move when

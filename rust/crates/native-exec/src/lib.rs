@@ -83,7 +83,7 @@ pub struct AttemptBrokerContext<'a> {
     /// a host-mode `Coding` target, whose vendor CLI routes its own tool
     /// permissions to the authority's `decide_permission`. A broker started
     /// without it is refused before the plan. False for a sandbox-bound
-    /// Coding target (ADR 0050), whose broker must not serve it.
+    /// Coding target (ADR 0055), whose broker must not serve it.
     pub permission_prompt: bool,
 }
 
@@ -1106,7 +1106,7 @@ where
         // ADR 0043 decision 4: the run's own auth report must match the
         // admitted expectation before any tool runs. Fail closed.
         let mut auth_mismatch: Option<String> = None;
-        // ADR 0050: a bound Coding turn's init must list only broker tools.
+        // ADR 0055: a bound Coding turn's init must list only broker tools.
         let mut tool_surface = coding::ToolSurfaceGate::new(&target, broker.as_ref());
         let mut transport_faults: Vec<TransportFault> = Vec::new();
         let mut timed_out: Option<FailureClass> = None;

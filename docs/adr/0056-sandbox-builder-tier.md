@@ -1,4 +1,4 @@
-# ADR 0051: Sandbox builder tier (Docker build and Compose in the microVM)
+# ADR 0056: Sandbox builder tier (Docker build and Compose in the microVM)
 
 Status: Proposed (2026-12-10). Implements owner decision D2 ("builder
 tier: yes, high priority") and its scope answer: `docker build` and
@@ -735,7 +735,7 @@ answers false, the service refuses before it asks the backend, with a new
 code, `sandbox_builder_unavailable`, which gets a row in
 `docs/contracts.md`. Today that means the server container backend, the
 gVisor tier and every Linux host until AGENTKIT-211. The Docker Sandboxes
-backend is decided in ADR 0052, not here.
+backend is decided in ADR 0057, not here.
 
 **The disclosure.** The OneMind dialog states, before the owner confirms:
 
@@ -791,7 +791,7 @@ requirement.
 - A container that writes to a bind-mounted `/workspace` as a non-root
   container user leaves files owned by a subordinate uid (100000 and up).
   sandboxd runs as uid 1000, so sandbox reads, exports and the git export
-  of ADR 0050 may fail on those files until the workload changes their
+  of ADR 0055 may fail on those files until the workload changes their
   owner, for example from a container running as its root, which maps to
   uid 1000. The tool guide says so.
 - A machine that hits the 1 GiB per-tunnel or 10-minute limits fails a
@@ -818,8 +818,8 @@ the builder image, later on the Linux microVM.
 | C-12 | Restated. Holds for every process a command starts, and for every process at a machine stop. This includes a process that enters the daemon's user namespace with `nsenter` and switches to a subordinate uid (section 6). Containers started through the daemon may outlive their command (section 6). |
 | C-14 | The egress byte budget also counts container traffic. |
 
-**New rows, C-16 to C-21.** The numbers are provisional, because ADR 0050
-and ADR 0052 are being written at the same time; C-13 to C-15 are already
+**New rows, C-16 to C-21.** The numbers are provisional, because ADR 0055
+and ADR 0057 are being written at the same time; C-13 to C-15 are already
 taken by the gap analysis.
 
 - **C-16, compose egress.** From a container on a user-defined Compose

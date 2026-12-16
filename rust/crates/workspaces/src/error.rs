@@ -229,7 +229,7 @@ pub enum SandboxError {
         /// What was looked for.
         what: String,
     },
-    /// An edit's text does not occur in the file (ADR 0050 §2). Nothing
+    /// An edit's text does not occur in the file (ADR 0055 §2). Nothing
     /// was written.
     #[error("the text to replace does not occur in {path}")]
     EditNotFound {

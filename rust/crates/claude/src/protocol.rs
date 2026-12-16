@@ -557,7 +557,7 @@ impl ClaudeStreamAdapter {
             .unwrap_or_default();
         let observed_auth =
             opt_str(frame, "apiKeySource", "init_api_key_source_type")?.map(auth_from_key_source);
-        // The loaded tool surface, verbatim (ADR 0050). Only a list of
+        // The loaded tool surface, verbatim (ADR 0055). Only a list of
         // strings counts; anything else is "not reported", which a bound
         // Coding turn fails closed on and every other profile ignores.
         let observed_tools = frame

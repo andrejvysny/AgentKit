@@ -1,4 +1,4 @@
-//! The git export validator (ADR 0050 §5, "Validation on the host"): a
+//! The git export validator (ADR 0055 §5, "Validation on the host"): a
 //! pure parser of the patch a guest produced. It runs no git, no process
 //! and no file system call, and accepts a closed grammar: `diff --git`
 //! sections with `index`, `new file mode`, `deleted file mode`,

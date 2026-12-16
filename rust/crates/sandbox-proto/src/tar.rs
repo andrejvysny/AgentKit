@@ -1,4 +1,4 @@
-//! The tar subset an `unpack` carries (ADR 0050 §4, "Transport"): POSIX
+//! The tar subset an `unpack` carries (ADR 0055 §4, "Transport"): POSIX
 //! ustar headers, regular files, directories and symbolic links, with pax
 //! extended headers only for long `path` and `linkpath` values. Both ends
 //! use this module: the guest unpacks through [`TarReader`] and a fake

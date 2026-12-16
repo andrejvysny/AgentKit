@@ -55,7 +55,7 @@ function kvmAccess() {
   }
 }
 
-// ADR 0052 4.2 step 3 and 4: the spikes run only where the probe would
+// ADR 0057 4.2 step 3 and 4: the spikes run only where the probe would
 // accept the backend. Returns the reasons to refuse (empty = fine).
 export function hostProblems(facts) {
   const problems = [];

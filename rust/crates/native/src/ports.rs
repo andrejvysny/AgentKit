@@ -516,7 +516,7 @@ pub trait NativeBackend: Send + Sync {
     ) -> Result<LaunchPlan, NativeRefusal>;
 
     /// [`Self::plan_turn`] with the broker limits frozen for this attempt
-    /// (ADR 0050: a sandbox-bound Coding launch sizes its vendor MCP request
+    /// (ADR 0055: a sandbox-bound Coding launch sizes its vendor MCP request
     /// budget from them). The executor always calls this. The default
     /// ignores the limits, so a driver whose launch does not depend on them
     /// stays unchanged.

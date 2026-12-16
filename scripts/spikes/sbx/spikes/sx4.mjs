@@ -1,5 +1,5 @@
 // SX-4: what runs next to the workload in the guest (H-5, H-8).
-// ADR 0052 4.1 "H-5", 4.3 "Limits", 4.8.
+// ADR 0057 4.1 "H-5", 4.3 "Limits", 4.8.
 
 import { parseProbe, probeScript } from "../lib/probes.mjs";
 import { createSandbox, execProbe } from "../lib/sandbox.mjs";
@@ -102,7 +102,7 @@ export async function sx4(run) {
       await run.check(spike, `template/${id}`, async () => ({
         status: "not-run",
         detail:
-          "needs --template-tar (the derived image ADR 0052 4.3 describes)",
+          "needs --template-tar (the derived image ADR 0057 4.3 describes)",
       }));
     }
   }

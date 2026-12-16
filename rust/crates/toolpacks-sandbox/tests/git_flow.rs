@@ -1,4 +1,4 @@
-//! Clean-clone copy-in and git export against real git (ADR 0050 §4, §5;
+//! Clean-clone copy-in and git export against real git (ADR 0055 §4, §5;
 //! containment row C-15). The host repository is a real repository in a
 //! temporary directory, read and changed only through the reference
 //! `GitRepoSource` and `GitPatchApplier`; the guest is the fake backend,

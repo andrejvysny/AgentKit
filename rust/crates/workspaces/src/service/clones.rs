@@ -1,4 +1,4 @@
-//! Clone records through the service (ADR 0050 §4): written under the
+//! Clone records through the service (ADR 0055 §4): written under the
 //! workspace lease, like every other workspace write. The host drives the
 //! copy-in and the export (no model call); these calls only record what it
 //! verified.

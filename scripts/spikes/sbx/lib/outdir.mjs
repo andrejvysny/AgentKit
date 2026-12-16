@@ -1,7 +1,7 @@
 // The run's output directory holds the manifest that `--cleanup-only`
 // trusts and raw logs that can name the Docker account, so it must be
 // private: owned by the current user, mode 0700, and reachable only
-// through directories no other user can rename or replace (ADR 0052
+// through directories no other user can rename or replace (ADR 0057
 // 4.4 recommends a dedicated OS user on a shared host).
 
 import {

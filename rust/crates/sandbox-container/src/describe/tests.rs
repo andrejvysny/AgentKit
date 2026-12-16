@@ -46,7 +46,7 @@ fn a_known_answer_fills_the_boundary_and_the_unmet_items_in_order() {
 
 #[test]
 fn an_unknown_boundary_is_refused() {
-    // ADR 0052 C-24: an unknown boundary keeps the sandbox off.
+    // ADR 0057 C-24: an unknown boundary keeps the sandbox off.
     let error = checked(&config(None), &description(Boundary::Unknown, Vec::new())).unwrap_err();
     assert!(
         matches!(&error, SandboxError::Unavailable { reason } if reason.contains("boundary")),

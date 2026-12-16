@@ -21,7 +21,7 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 
 /// The newest guest protocol version this crate speaks. Version 2 adds
 /// `find`, `search`, `unpack`, the conditional write
-/// (`write.expected_sha256`) and `file_data.mode` (ADR 0050 §2).
+/// (`write.expected_sha256`) and `file_data.mode` (ADR 0055 §2).
 pub const PROTOCOL_VERSION: u32 = 2;
 /// The oldest guest protocol version this crate still speaks: a host
 /// offers it as the floor of `hello`, so a guest of an older image answers

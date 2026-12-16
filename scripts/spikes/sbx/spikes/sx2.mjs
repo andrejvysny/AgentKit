@@ -1,5 +1,5 @@
 // SX-2 (and C-25): what `deny-all` and a per-sandbox deny block.
-// ADR 0052 4.1 "H-3", 4.4 "Policy", 4.8.
+// ADR 0057 4.1 "H-3", 4.4 "Policy", 4.8.
 
 import { openCanaries } from "../lib/host.mjs";
 import { findStrings } from "../lib/json.mjs";

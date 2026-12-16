@@ -21,7 +21,7 @@
 //!   writes and unpack need 2 and are refused before they are sent to an
 //!   older guest (`sandbox_image_outdated`).
 //! - Descriptor: [`ContainerBackend::probe`] asks the launcher to
-//!   `describe` its machines (ADR 0052 §5); until it succeeds, and for a
+//!   `describe` its machines (ADR 0057 §5); until it succeeds, and for a
 //!   launcher that predates it, the descriptor names the weakest boundary,
 //!   unverified.
 //!

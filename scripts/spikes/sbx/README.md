@@ -1,7 +1,7 @@
-# Docker Sandboxes spike harness (ADR 0052 section 4.8, gate S-11)
+# Docker Sandboxes spike harness (ADR 0057 section 4.8, gate S-11)
 
 This harness runs spikes SX-1 to SX-7 from
-`docs/adr/0052-sandbox-backends-docker-gvisor-probe.md` section 4.8. No
+`docs/adr/0057-sandbox-backends-docker-gvisor-probe.md` section 4.8. No
 adapter code for Docker Sandboxes (`agentkit-sandbox-sbx`) may land until
 every spike has come out in favour, on Ubuntu 24.04 with KVM and on
 macOS, with `sbx` 0.56.0 or later. The ADR names the owner's other
@@ -38,7 +38,7 @@ checked".
 
 ## What the harness may change, and what it never touches
 
-ADR 0052 section 4.4 sets the limits, and `lib/commands.mjs` enforces
+ADR 0057 section 4.4 sets the limits, and `lib/commands.mjs` enforces
 them on every call, the dry run included.
 
 - **Never run:** `policy init`, `policy reset`, `policy allow`,
@@ -93,7 +93,7 @@ them on every call, the dry run included.
 
 ## Before you run it
 
-1. Use a supported host (ADR 0052 4.2). The harness refuses any other:
+1. Use a supported host (ADR 0057 4.2). The harness refuses any other:
    - **Linux:** Ubuntu 24.04 or later, amd64 or arm64. `/dev/kvm` must
      be openable by the running user.
    - **macOS:** 14 or later on Apple silicon.
@@ -103,7 +103,7 @@ them on every call, the dry run included.
    `sbx login`. The harness never signs in or out. It refuses when it
    cannot confirm the sign-in from `sbx diagnose --json` (see "Unverified
    assumptions").
-3. Recommended: run as a dedicated OS user (ADR 0052 4.4) with the
+3. Recommended: run as a dedicated OS user (ADR 0057 4.4) with the
    `deny-all` preset, SSH agent forwarding off and no secrets. Under your
    own user, the harness still runs, but it notes that other sandboxes
    exist and skips the daemon rows.
@@ -266,7 +266,7 @@ sandbox.
 - the tied process lines, Linux and macOS separately;
 - the `ls`/VMM pair after a restart and after a crash.
 
-If local volumes do not exist, ADR 0052 4.3 says the storage design
+If local volumes do not exist, ADR 0057 4.3 says the storage design
 changes and needs an amendment. Record SX-1 as failed with that reason.
 
 ### SX-2: what `deny-all` blocks (H-3, C-25)
@@ -455,7 +455,7 @@ logged.
 - the guest state, with throughput and backpressure figures;
 - the log roots searched, and where the daemon's logs actually are;
 - the state after the entrypoint exits, which decides "Whether `hold`
-  should exit when the supervisor ends" in ADR 0052's "Not decided".
+  should exit when the supervisor ends" in ADR 0057's "Not decided".
 
 `exec -D` (debug logging) was not searched for the canary. The guard
 does not allow global flags other than `--no-input`. Check it by hand if
@@ -502,13 +502,13 @@ settles them:
 - **Daemon process:** the daemon is a process named `sandboxd` (ADR
   0052 4.5).
 
-Findings from the pages that bear on ADR 0052:
+Findings from the pages that bear on ADR 0057:
 
 - **Local volumes:** `sbx create -v NAME:MOUNTPATH` is marked "Cloud
   only", and the volume page says named-volume create and inspect require
   `--cloud`. Local persistent volumes appear only as kit volumes
   (`volume@1`), which persist after `rm` and reattach by sandbox name.
-  If a live run confirms this, ADR 0052 4.3's "two `sbx volume`s per
+  If a live run confirms this, ADR 0057 4.3's "two `sbx volume`s per
   workspace" design does not hold locally, and SX-1 fails.
 - **The agent argument:** `sbx create`'s usage is `AGENT|SANDBOX_KIT
   [PATH...]`, so an agent argument appears to be required. The harness

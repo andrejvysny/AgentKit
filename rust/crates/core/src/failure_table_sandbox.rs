@@ -194,7 +194,7 @@ pub(crate) static SANDBOX: &[Spec] = &[
         "The host could not store the export.",
         "Report the error to the user; do not retry in a loop.",
     ),
-    // `sandbox_edit_file` (ADR 0050 §2). `search_limit` of the search
+    // `sandbox_edit_file` (ADR 0055 §2). `search_limit` of the search
     // tools reuses the coding pack's row; the codes are shared.
     s(
         "edit_not_found",

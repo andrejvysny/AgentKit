@@ -8,7 +8,7 @@
 //! with the host on; a broker without it is refused before the plan, since
 //! the CLI would otherwise run with every prompt silently denied.
 //!
-//! A Coding turn bound to a sandbox workspace (ADR 0050) is different: the
+//! A Coding turn bound to a sandbox workspace (ADR 0055) is different: the
 //! CLI loads no built-in tool, its broker serves the sandbox tools and no
 //! permission host, and the init frame's tool list must be exactly a subset
 //! of what the broker serves. Anything else fails the attempt closed with
@@ -64,7 +64,7 @@ pub(crate) fn permission_host_misfit(
     None
 }
 
-/// Fail-closed check of a bound turn's vendor tool surface (ADR 0050
+/// Fail-closed check of a bound turn's vendor tool surface (ADR 0055
 /// section 1, "Tool surface check"). Inactive for every other target.
 pub(crate) struct ToolSurfaceGate {
     /// The broker's exact tool names; `None` when the target is not bound.

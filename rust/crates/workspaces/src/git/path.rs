@@ -1,4 +1,4 @@
-//! Path rules for repository paths (ADR 0050 §5, "Refused paths"), shared
+//! Path rules for repository paths (ADR 0055 §5, "Refused paths"), shared
 //! by the copy-in check of host tree entries (§4) and the patch validator.
 //! Pure: no file system call.
 

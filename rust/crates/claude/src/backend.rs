@@ -236,7 +236,7 @@ impl NativeBackend for ClaudeCodeBackend {
         // profiles get the stable AgentKit-owned cwd shared by every attempt
         // (see `build_launch_plan`), created idempotently and NEVER removed
         // by per-attempt cleanup. A sandbox-bound Coding turn's workspace
-        // is a guest folder, never a host path (ADR 0050): it takes the
+        // is a guest folder, never a host path (ADR 0055): it takes the
         // Chat cwd and the host never opens the workspace string.
         let host_workspace = target.profile == NativeProfile::Coding
             && target
@@ -710,7 +710,7 @@ mod tests {
         t
     }
 
-    /// ADR 0050: a bound turn runs in the stable private cwd, stages the
+    /// ADR 0055: a bound turn runs in the stable private cwd, stages the
     /// deny-every-built-in settings, and never touches the guest folder
     /// string as a host path.
     #[test]

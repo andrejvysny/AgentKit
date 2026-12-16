@@ -70,7 +70,7 @@ pub enum NativeEvent {
         /// frame's `tools` array), verbatim. `None` when the frame carried
         /// no well-formed list; absent in older persisted events. A bound
         /// Coding turn fails closed on any name its broker does not serve
-        /// and on a missing list (ADR 0050).
+        /// and on a missing list (ADR 0055).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         observed_tools: Option<Vec<String>>,
     },
@@ -316,7 +316,7 @@ pub enum FailureClass {
     /// or settings route a different credential.
     AuthModeMismatch,
     /// A sandbox-bound Coding turn's vendor reported a tool surface other
-    /// than exactly its broker's tools, or none at all (ADR 0050). Not
+    /// than exactly its broker's tools, or none at all (ADR 0055). Not
     /// retryable: the same launch would load the same surface.
     ToolSurfaceMismatch,
     UnsupportedContent,

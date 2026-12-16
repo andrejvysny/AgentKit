@@ -1,4 +1,4 @@
-// Spawns `sbx` (and a few read-only host tools) the way ADR 0052 4.2
+// Spawns `sbx` (and a few read-only host tools) the way ADR 0057 4.2
 // step 7 requires of the adapter: absolute path, cleared environment,
 // `--no-input`, bounded output, no shell. Every call is guarded
 // (commands.mjs), logged to <out>/commands.jsonl with its raw output in
@@ -39,7 +39,7 @@ export function sbxEnv(bin, source = process.env) {
   return env;
 }
 
-// What ADR 0052 4.2 step 7 names: HOME and a fixed system PATH only.
+// What ADR 0057 4.2 step 7 names: HOME and a fixed system PATH only.
 export function minimalEnv(source = process.env) {
   return { HOME: source.HOME ?? homedir(), PATH: SYSTEM_PATH };
 }

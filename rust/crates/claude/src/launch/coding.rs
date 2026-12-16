@@ -19,7 +19,7 @@
 //! the CLI exits 1 because the `--permission-prompt-tool` is not found
 //! (live check 2026-12-04, AGENTKIT-191).
 //!
-//! A policy bound to a sandbox workspace (ADR 0050) takes a separate
+//! A policy bound to a sandbox workspace (ADR 0055) takes a separate
 //! branch: the base argv's `--tools ""` and `--permission-prompts none`
 //! stay, `--allowedTools` is exactly the broker's tools, no prompt tool
 //! and no `--permission-mode` are passed, the pinned settings deny every
@@ -61,7 +61,7 @@ pub(crate) fn policy(target: &NativeExecutionTarget) -> Result<&CodingPolicy, Na
 }
 
 /// Built-in tool names a sandbox-bound turn denies in its pinned settings,
-/// as a second wall behind `--tools ""` (ADR 0050 section 1): every name in
+/// as a second wall behind `--tools ""` (ADR 0055 section 1): every name in
 /// the Tool column of the vendor tools reference
 /// (<https://code.claude.com/docs/en/tools-reference>, read 2026-12-10),
 /// in table order, including removed and surface-specific tools. A copy of
@@ -126,7 +126,7 @@ pub const BOUND_DENIED_BUILTINS: &[&str] = &[
 ];
 
 /// Margin the vendor MCP request budget keeps above the broker's approval
-/// gate plus effect timeout (review R5, ADR 0050 section 2).
+/// gate plus effect timeout (review R5, ADR 0055 section 2).
 const MCP_BUDGET_MARGIN_MS: i64 = 60_000;
 
 /// Whether `target` is a Coding target bound to a sandbox workspace.
@@ -149,7 +149,7 @@ pub fn bound_mcp_request_budget_ms(limits: Option<&BrokerLimits>) -> i64 {
         .max(BROKER_MCP_REQUEST_BUDGET_MS)
 }
 
-/// Shape checks for a sandbox-bound Coding target (ADR 0050 section 1):
+/// Shape checks for a sandbox-bound Coding target (ADR 0055 section 1):
 /// guest workspace, no built-in tool or rule, a well-formed binding, and a
 /// broker that serves tools but no permission prompt tool.
 fn validate_bound(
@@ -300,7 +300,7 @@ pub(crate) fn shape_argv(
     preapproved
 }
 
-/// Appends the bound profile flags (ADR 0050 section 1). The base argv
+/// Appends the bound profile flags (ADR 0055 section 1). The base argv
 /// already turns every built-in off (`--tools ""`) and every prompt off
 /// (`--permission-prompts none`); no prompt tool and no permission mode
 /// are passed. Returns the preapproved names: exactly the broker's tools.
