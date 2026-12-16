@@ -27,8 +27,7 @@ pub mod transport;
 pub use backend::ClaudeCodeBackend;
 pub use discovery::{
     ClaudeLocator, ClaudeSupportMatrix, QualificationEvidence, QualificationMatch, QualifiedBy,
-    SANDBOXED_CODING_PROFILE,
-    recheck_replaced,
+    SANDBOXED_CODING_PROFILE, recheck_replaced,
 };
 pub use launch::{
     BOUND_DENIED_BUILTINS, CLAUDE_MD_MAX_BYTES, CODING_MAX_TURNS, ChatLaunchProfiles,
