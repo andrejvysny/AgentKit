@@ -12,6 +12,7 @@ mod error;
 mod execution_completion;
 mod guard;
 mod native_command_drain;
+mod observation;
 mod policy;
 mod ports;
 mod proposal_support;
@@ -35,6 +36,7 @@ pub use durable_execution::{
 pub use error::{GovernanceError, GovernanceResult};
 pub use guard::{ApprovalAsk, ToolGuard, ToolGuardContext, ToolGuardVerdict};
 pub use native_command_drain::drain_native_command_completions;
+pub use observation::{CallObservation, CallObserver, CallStage, GuardDisposition};
 pub use policy::{
     SessionWritePolicy, ToolWritePolicy, WriteAllowance, WritePolicyMode, WriteQuery, WriteRisk,
 };
@@ -47,6 +49,7 @@ pub use proposal_tool::{
 pub use proposals::{ProposalApplyGuard, ProposalRevisionSource, ProposalService};
 pub use staging::{
     ContributorFailure, StagedTools, StaticToolContributor, WithheldTool, stage_tools,
+    stage_tools_observed,
 };
 
 pub(crate) use agentkit_engine::SharedRuntime;

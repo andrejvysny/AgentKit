@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 
+use crate::{CallObserver, CallStage, GuardDisposition, observation::Observation};
 mod card;
 mod execution_recheck;
 
@@ -225,6 +226,17 @@ pub async fn stage_tools(
     guards: &[Arc<dyn ToolGuard>],
     context: ToolContributionContext,
 ) -> GovernanceResult<StagedTools> {
+    stage_tools_observed(contributors, guards, context, None).await
+}
+
+/// Attach a bounded local observer only to explicitly consented staging scopes.
+/// The observer has no role in visibility, guard decisions or execution.
+pub async fn stage_tools_observed(
+    contributors: &[Arc<dyn ToolContributor>],
+    guards: &[Arc<dyn ToolGuard>],
+    context: ToolContributionContext,
+    observer: Option<Arc<CallObserver>>,
+) -> GovernanceResult<StagedTools> {
     for contributor in contributors {
         validate_namespace(contributor.as_ref())?;
     }
@@ -257,7 +269,13 @@ pub async fn stage_tools(
         .flat_map(|contributor| contributor.legacy_names())
         .collect();
     register_tools(
-        collected, guards, &context, allowed, failed, toolsets, legacy,
+        collected,
+        guards,
+        &context,
+        allowed,
+        failed,
+        (toolsets, legacy),
+        observer,
     )
     .await
 }
@@ -309,8 +327,8 @@ async fn register_tools(
     context: &ToolContributionContext,
     allowed: Option<BTreeSet<String>>,
     failed: Vec<ContributorFailure>,
-    toolsets: Vec<agentkit_core::Toolset>,
-    legacy: Vec<agentkit_core::LegacyName>,
+    (toolsets, legacy): (Vec<agentkit_core::Toolset>, Vec<agentkit_core::LegacyName>),
+    observer: Option<Arc<CallObserver>>,
 ) -> GovernanceResult<StagedTools> {
     let mut registry = ToolRegistry::new();
     for toolset in toolsets {
@@ -345,6 +363,7 @@ async fn register_tools(
             continue;
         }
         let guarded = Arc::new(GuardedTool {
+            observer: observer.clone(),
             tool,
             guards: guards.to_vec(),
             snapshot,
@@ -406,6 +425,7 @@ impl Unresolved {
 }
 
 struct GuardedTool {
+    observer: Option<Arc<CallObserver>>,
     tool: Arc<dyn Tool>,
     guards: Vec<Arc<dyn ToolGuard>>,
     snapshot: ToolGuardContext,
@@ -436,6 +456,7 @@ impl Tool for GuardedTool {
         self.tool.check_constraints(input)
     }
     async fn record_schema_refusal(&self, context: &ToolContext, args: &Value, message: &str) {
+        Observation::begin(self.observer.as_deref(), context).finish(CallStage::SchemaRefusal);
         // The durable wrapper owns the receipt ledger; without it this host
         // mode records nothing (the trusted-host mirror of `durable: None`).
         let Some(durable) = &self.snapshot.contribution.durable else {
@@ -461,11 +482,13 @@ impl Tool for GuardedTool {
         mut context: ToolContext,
         input: Value,
     ) -> Result<ToolResult, CoreError> {
+        let mut observation = Observation::begin(self.observer.as_deref(), &context);
         let staged = &self.snapshot.contribution;
         if context.chat_id != staged.chat_id
             || context.run_id != staged.run_id
             || context.scope_id != staged.scope_id
         {
+            observation.finish(CallStage::InvalidContext);
             return Ok(guard_refusal(
                 &context,
                 "Tool invocation does not match staged run",
@@ -492,7 +515,12 @@ impl Tool for GuardedTool {
                 )
                 .await?
             {
-                crate::PreGuard::Replay(result) | crate::PreGuard::Refused(result) => {
+                crate::PreGuard::Replay(result) => {
+                    observation.finish(CallStage::Replay);
+                    return Ok(result);
+                }
+                crate::PreGuard::Refused(result) => {
+                    observation.finish(CallStage::DurableRefusal);
                     return Ok(result);
                 }
                 // The operation is uncertain and no answer names this
@@ -539,10 +567,16 @@ impl Tool for GuardedTool {
                 // Denial wins: a refusal no human may overrule ends the
                 // call here, however many other guards offered an approval.
                 Ok(Ok(ToolGuardVerdict::Refused(reason))) => {
+                    observation.policy(GuardDisposition::Deny);
+                    observation.finish(CallStage::GuardRefusal);
                     return Ok(guard_refusal(&context, &reason));
                 }
                 Ok(Ok(ToolGuardVerdict::AwaitingHuman(ask))) => approvable.push(ask),
-                _ => return Ok(guard_refusal(&context, "guard error")),
+                _ => {
+                    observation.policy(GuardDisposition::Error);
+                    observation.finish(CallStage::GuardRefusal);
+                    return Ok(guard_refusal(&context, "guard error"));
+                }
             }
         }
         if let Some(Unresolved::Ask {
@@ -561,6 +595,11 @@ impl Tool for GuardedTool {
                 card::uncertainty_ask(&definition.name, generation, *arguments_unknown),
             );
         }
+        observation.policy(if approvable.is_empty() {
+            GuardDisposition::Allow
+        } else {
+            GuardDisposition::Ask
+        });
         let mut standing_digest = None;
         if !approvable.is_empty()
             && let Some(result) = self
@@ -574,6 +613,7 @@ impl Tool for GuardedTool {
                 )
                 .await?
         {
+            observation.finish(CallStage::ApprovalStopped);
             return Ok(result);
         }
         if let Some(guard) = &context.dispatch_guard {
@@ -604,7 +644,10 @@ impl Tool for GuardedTool {
                 crate::Admission::Granted { execution_id: id } => {
                     execution_id = Some(id);
                 }
-                crate::Admission::Refused(result) => return Ok(*result),
+                crate::Admission::Refused(result) => {
+                    observation.finish(CallStage::AdmissionRefusal);
+                    return Ok(*result);
+                }
             }
         }
         if definition.capability == "process.exec" {
@@ -617,6 +660,7 @@ impl Tool for GuardedTool {
                 cancellation: context.cancellation.clone(),
             }));
         }
+        observation.finish(CallStage::Dispatch);
         super::execution_completion::execute_receipted(
             self.tool.clone(),
             durable,

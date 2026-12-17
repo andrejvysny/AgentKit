@@ -4,6 +4,16 @@ pub agentkit_governance::Admission::Granted
 pub agentkit_governance::Admission::Granted::execution_id: alloc::string::String
 pub agentkit_governance::Admission::Refused(alloc::boxed::Box<agentkit_core::types::ToolResult>)
 pub agentkit_governance::Admission::Skipped
+pub enum agentkit_governance::CallStage
+pub agentkit_governance::CallStage::AdmissionRefusal
+pub agentkit_governance::CallStage::ApprovalStopped
+pub agentkit_governance::CallStage::Dispatch
+pub agentkit_governance::CallStage::DurableRefusal
+pub agentkit_governance::CallStage::GuardRefusal
+pub agentkit_governance::CallStage::Interrupted
+pub agentkit_governance::CallStage::InvalidContext
+pub agentkit_governance::CallStage::Replay
+pub agentkit_governance::CallStage::SchemaRefusal
 pub enum agentkit_governance::ContributedTool
 pub agentkit_governance::ContributedTool::DirectWrite(alloc::rcs::arc::Arc<dyn agentkit_core::types::Tool>)
 pub agentkit_governance::ContributedTool::Read(alloc::rcs::arc::Arc<dyn agentkit_core::types::Tool>)
@@ -31,6 +41,12 @@ pub agentkit_governance::GovernanceError::WriteToolRequiresChat
 pub agentkit_governance::GovernanceError::WriteToolRequiresWriteEffectAndTrustedActor
 impl agentkit_governance::GovernanceError
 pub fn agentkit_governance::GovernanceError::context_classification(&self) -> agentkit_engine::error::ContextClassification
+pub enum agentkit_governance::GuardDisposition
+pub agentkit_governance::GuardDisposition::Allow
+pub agentkit_governance::GuardDisposition::Ask
+pub agentkit_governance::GuardDisposition::Deny
+pub agentkit_governance::GuardDisposition::Error
+pub agentkit_governance::GuardDisposition::NotReached
 #[non_exhaustive] pub enum agentkit_governance::PreGuard
 pub agentkit_governance::PreGuard::Proceed
 pub agentkit_governance::PreGuard::Reauthorized
@@ -70,6 +86,19 @@ pub agentkit_governance::ApprovalGrant::context_sha256: core::option::Option<all
 pub agentkit_governance::ApprovalGrant::request_id: alloc::string::String
 pub agentkit_governance::ApprovalGrant::uncertainty_card: bool
 pub agentkit_governance::ApprovalGrant::uncertainty_generation: core::option::Option<alloc::string::String>
+pub struct agentkit_governance::CallObservation
+pub agentkit_governance::CallObservation::attempt_id: core::option::Option<alloc::string::String>
+pub agentkit_governance::CallObservation::call_id: core::option::Option<alloc::string::String>
+pub agentkit_governance::CallObservation::policy: agentkit_governance::GuardDisposition
+pub agentkit_governance::CallObservation::run_id: alloc::string::String
+pub agentkit_governance::CallObservation::sequence: u64
+pub agentkit_governance::CallObservation::stage: agentkit_governance::CallStage
+pub struct agentkit_governance::CallObserver
+impl agentkit_governance::CallObserver
+pub fn agentkit_governance::CallObserver::channel() -> (alloc::rcs::arc::Arc<Self>, tokio::sync::mpsc::bounded::Receiver<agentkit_governance::CallObservation>)
+pub fn agentkit_governance::CallObserver::count(&self, agentkit_governance::GuardDisposition) -> u64
+pub fn agentkit_governance::CallObserver::missed(&self) -> u64
+pub fn agentkit_governance::CallObserver::started(&self) -> u64
 pub struct agentkit_governance::ContributorFailure
 pub agentkit_governance::ContributorFailure::namespace: alloc::string::String
 pub agentkit_governance::ContributorFailure::reason: alloc::string::String
@@ -303,6 +332,7 @@ pub fn agentkit_governance::execution_context_sha256(&agentkit_governance::Durab
 pub fn agentkit_governance::execution_id(&str, &str, core::option::Option<&str>) -> alloc::string::String
 pub fn agentkit_governance::native_write_fingerprint(&serde_json::value::Value) -> alloc::string::String
 pub async fn agentkit_governance::stage_tools(&[alloc::rcs::arc::Arc<dyn agentkit_governance::ToolContributor>], &[alloc::rcs::arc::Arc<dyn agentkit_governance::ToolGuard>], agentkit_governance::ToolContributionContext) -> agentkit_governance::GovernanceResult<agentkit_governance::StagedTools>
+pub async fn agentkit_governance::stage_tools_observed(&[alloc::rcs::arc::Arc<dyn agentkit_governance::ToolContributor>], &[alloc::rcs::arc::Arc<dyn agentkit_governance::ToolGuard>], agentkit_governance::ToolContributionContext, core::option::Option<alloc::rcs::arc::Arc<agentkit_governance::CallObserver>>) -> agentkit_governance::GovernanceResult<agentkit_governance::StagedTools>
 pub fn agentkit_governance::ts_args_sha256(&serde_json::value::Value) -> alloc::string::String
 pub fn agentkit_governance::ts_canonical_json(&serde_json::value::Value) -> alloc::string::String
 pub fn agentkit_governance::wrap_static_writes(&agentkit_core::registry::ToolRegistry, alloc::rcs::arc::Arc<agentkit_governance::DurableExecution>, &agentkit_governance::ToolContributionContext) -> agentkit_core::registry::ToolRegistry

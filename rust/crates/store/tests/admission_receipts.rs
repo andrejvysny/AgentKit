@@ -113,7 +113,9 @@ async fn a_version_25_database_gains_the_receipt_ledger_on_open() {
     drop(SqliteStore::open(&path, 16).expect("open"));
     {
         let raw = rusqlite::Connection::open(&path).expect("raw connection");
-        raw.execute_batch("DROP TABLE task_admission_receipts;")
+        // The v25 fixture predates both v26 receipts and v27 sandbox clones.
+        // Leave exact schema validation enabled during the upgrade.
+        raw.execute_batch("DROP TABLE sandbox_clone; DROP TABLE task_admission_receipts;")
             .expect("drop ledger");
         raw.pragma_update(None, "user_version", 25)
             .expect("downgrade");
