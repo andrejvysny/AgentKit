@@ -355,6 +355,16 @@ const TERMINAL_SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const PREPARING_INTERVAL_MS: u64 = 2_000;
 /// Quiet time after which `run.progress` repeats an unchanged phase.
 const PROGRESS_INTERVAL_MS: u64 = 5_000;
+/// The assistant record a tool batch pushes before its results: the step's
+/// text, the call ids already announced while streaming and the calls as the
+/// provider first emitted them. Absent for resumed calls, whose record is
+/// already in the history.
+#[derive(Clone, Copy, Default)]
+struct AssistantRecord<'a> {
+    content: &'a str,
+    announced: Option<&'a HashSet<String>>,
+    original_calls: Option<&'a HashMap<String, ToolCall>>,
+}
 #[derive(Default)]
 struct Turn {
     delta: String,
@@ -558,8 +568,7 @@ impl State {
             self.iteration = 1;
             let calls = self.options.resume_calls.clone();
             let cap = calls.len();
-            self.tools(&registry, &HashSet::new(), "", calls, cap, false, None)
-                .await?;
+            self.tools(&registry, calls, cap, None).await?;
             if self.suspended {
                 return Ok(Terminal::Completed);
             }
@@ -651,12 +660,13 @@ impl State {
                 }
                 self.tools(
                     &registry,
-                    &turn.announced,
-                    &content,
                     calls,
                     self.options.max_tool_calls_per_iteration,
-                    true,
-                    Some(&turn.original_calls),
+                    Some(AssistantRecord {
+                        content: &content,
+                        announced: Some(&turn.announced),
+                        original_calls: Some(&turn.original_calls),
+                    }),
                 )
                 .await?;
                 if self.suspended {
@@ -681,7 +691,7 @@ impl State {
                         self.options.runtime.id_with_prefix("advisor_h"),
                         crate::consult::FAILURE_QUESTION,
                     );
-                    self.tools(&registry, &HashSet::new(), "", vec![call], 1, true, None)
+                    self.tools(&registry, vec![call], 1, Some(AssistantRecord::default()))
                         .await?;
                     if self.suspended {
                         return Ok(Terminal::Completed);
@@ -719,12 +729,12 @@ impl State {
                     );
                     self.tools(
                         &registry,
-                        &HashSet::new(),
-                        &content,
                         vec![call],
                         1,
-                        true,
-                        None,
+                        Some(AssistantRecord {
+                            content: &content,
+                            ..AssistantRecord::default()
+                        }),
                     )
                     .await?;
                     if self.suspended {
@@ -1193,13 +1203,16 @@ impl State {
     async fn tools(
         &mut self,
         registry: &ToolRegistry,
-        announced: &HashSet<String>,
-        content: &str,
         mut calls: Vec<ToolCall>,
         cap: usize,
-        push_assistant: bool,
-        original_call_map: Option<&HashMap<String, ToolCall>>,
+        assistant_record: Option<AssistantRecord<'_>>,
     ) -> Result<(), CoreError> {
+        let push_assistant = assistant_record.is_some();
+        let AssistantRecord {
+            content,
+            announced,
+            original_calls: original_call_map,
+        } = assistant_record.unwrap_or_default();
         let original_calls = calls
             .iter()
             .map(|call| {
@@ -1238,7 +1251,7 @@ impl State {
             || (calls.len() > 1 && argument_preparation.iter().any(Option::is_some));
         if push_assistant {
             for call in &calls {
-                if !announced.contains(&call.id) {
+                if !announced.is_some_and(|ids| ids.contains(&call.id)) {
                     self.emit("run.tool.requested",json!({"toolCallId":call.id,"toolName":call.name,"argumentsJson":call.arguments_json})).await?;
                 }
             }
