@@ -21,23 +21,29 @@ impl ChatProvider for Provider {
             name: name.into(),
             arguments_json: args.into(),
         };
-        let event = if self.turns.fetch_add(1, Ordering::SeqCst) == 0 {
+        // Invalid arguments JSON refuses every sibling in its batch, so that
+        // call comes alone in a later turn to keep its own outcome class.
+        let tool_calls = match self.turns.fetch_add(1, Ordering::SeqCst) {
+            0 => vec![
+                call("c1", "echo", r#"{"text":"secret-argument"}"#),
+                call("c2", "missing", "{}"),
+                call("c4", "echo", "{}"),
+                call("c5", "boom", "{}"),
+            ],
+            1 => vec![call("c3", "echo", "{not json")],
+            _ => vec![],
+        };
+        let event = if tool_calls.is_empty() {
             ProviderEvent::Completed {
-                content: String::new(),
-                tool_calls: vec![
-                    call("c1", "echo", r#"{"text":"secret-argument"}"#),
-                    call("c2", "missing", "{}"),
-                    call("c3", "echo", "{not json"),
-                    call("c4", "echo", "{}"),
-                    call("c5", "boom", "{}"),
-                ],
-                finish_reason: "tool_calls".into(),
+                content: "done".into(),
+                tool_calls,
+                finish_reason: "stop".into(),
             }
         } else {
             ProviderEvent::Completed {
-                content: "done".into(),
-                tool_calls: vec![],
-                finish_reason: "stop".into(),
+                content: String::new(),
+                tool_calls,
+                finish_reason: "tool_calls".into(),
             }
         };
         Box::pin(futures_util::stream::iter([Ok(event)]))
@@ -126,13 +132,13 @@ async fn every_tool_call_produces_one_record_with_an_outcome_class() {
         [
             ("c1", "ok"),
             ("c2", "unknown_tool"),
-            ("c3", "invalid_json"),
             ("c4", "invalid_structure"),
             ("c5", "tool_error"),
+            ("c3", "invalid_json"),
         ]
     );
     assert_eq!(records[0]["data"]["model"], "test-model");
-    assert_eq!(records[4]["data"]["failureCode"], "exec_failed");
+    assert_eq!(records[3]["data"]["failureCode"], "exec_failed");
     assert!(records[0]["data"]["durationMs"].is_number());
     assert!(records[0]["data"]["argumentBytes"].as_f64().unwrap() > 0.0);
     assert!(records[0]["data"]["resultBytes"].as_f64().unwrap() > 0.0);
