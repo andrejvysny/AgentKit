@@ -241,6 +241,7 @@ async fn budget_refuses_overflow_and_bounds_forwarded_output() {
         reserve: 5,
         explicit_reserve: false,
         rho: 1.0,
+        output_raise: Default::default(),
     };
     let mut request = ChatRequest {
         messages: vec![ChatMessage::text("user", &"x".repeat(64))],
@@ -285,6 +286,7 @@ fn smaller_profile_ceiling_admits_only_safe_complete_requests() {
         reserve: 16_384,
         explicit_reserve: false,
         rho: 1.1,
+        output_raise: Default::default(),
     };
     let request = ChatRequest {
         model: "qwen4-35b-a3b-openrouter".into(),
@@ -402,6 +404,7 @@ async fn final_usage_guards_later_requests_in_the_same_turn() {
         reserve: 16_384,
         explicit_reserve: false,
         rho: 1.0,
+        output_raise: Default::default(),
     };
     let request = |estimated: usize| ChatRequest {
         model: RECOVERY_PROFILE.into(),
@@ -512,6 +515,7 @@ fn account_omits_implicit_limit_but_retains_explicit_limit() {
         reserve: 5,
         explicit_reserve: false,
         rho: 1.0,
+        output_raise: Default::default(),
     };
     let mut request = ChatRequest::default();
     let event = budget
@@ -550,6 +554,7 @@ fn selected_content_tools_and_reply_reserve_share_the_exact_estimate_boundary() 
         reserve: 8,
         explicit_reserve: false,
         rho: 1.0,
+        output_raise: Default::default(),
     };
     assert!(
         budget
@@ -628,6 +633,7 @@ fn calibration_scales_the_message_budget_by_one_over_rho() {
         reserve: 200,
         explicit_reserve: false,
         rho,
+        output_raise: Default::default(),
     };
     assert_eq!(budget(1.0).message_budget(&[]), 800);
     // chars/4 is low by half: only 400 estimated tokens fit.
@@ -666,5 +672,61 @@ fn composition_splits_a_request_by_segment() {
     assert_eq!(
         parts["estimatedInputTokens"].as_u64().unwrap(),
         tools + 1 + 2 + 2 + 3
+    );
+}
+
+#[test]
+fn an_authorized_raise_respects_the_model_limit_and_an_unforwarded_limit() {
+    let budget = ContextBudget {
+        window: 100_000,
+        source: "descriptor",
+        reserve: 1_000,
+        explicit_reserve: false,
+        rho: 1.0,
+        output_raise: Default::default(),
+    };
+    let admit = |request: &mut ChatRequest, implicit: bool| {
+        budget
+            .admit(
+                request,
+                "id".into(),
+                implicit,
+                ToolLane::ChatCompletions,
+                "test",
+                None,
+            )
+            .unwrap()
+    };
+    let mut profile = agentkit_core::builtin_profile("qwen4-35b-a3b-openrouter").unwrap();
+    profile.limits.max_output = 4_096.0;
+    let mut request = ChatRequest {
+        messages: vec![ChatMessage::text("user", "hello")],
+        profile: Some(Arc::new(profile)),
+        max_output_tokens: Some(500),
+        ..Default::default()
+    };
+    budget.output_raise.authorize(Some(50_000));
+    let event = admit(&mut request, false);
+    assert_eq!(request.max_output_tokens, Some(4_096), "the model's limit");
+    assert_eq!(event["initialOutputTokens"], 500);
+    // Nothing forwarded a limit: the cut was the provider's default.
+    let mut request = ChatRequest {
+        messages: vec![ChatMessage::text("user", "hello")],
+        ..Default::default()
+    };
+    let event = admit(&mut request, false);
+    assert_eq!(request.max_output_tokens, None);
+    assert!(event.get("authorizedOutputTokens").is_none());
+    budget.output_raise.authorize(None);
+    let mut request = ChatRequest {
+        messages: vec![ChatMessage::text("user", "hello")],
+        max_output_tokens: Some(500),
+        ..Default::default()
+    };
+    admit(&mut request, false);
+    assert_eq!(
+        request.max_output_tokens,
+        Some(500),
+        "cleared after the pass"
     );
 }

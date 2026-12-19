@@ -137,6 +137,7 @@ pub agentkit_chat::AgentExecutorOptions::delegation_guidance: core::option::Opti
 pub agentkit_chat::AgentExecutorOptions::execution_budgets: agentkit_core::budget::BudgetLimits
 pub agentkit_chat::AgentExecutorOptions::history_limit: usize
 pub agentkit_chat::AgentExecutorOptions::hook_timeouts: agentkit_chat::ChatHookTimeouts
+pub agentkit_chat::AgentExecutorOptions::length_rescue_max_output_tokens: core::option::Option<u64>
 pub agentkit_chat::AgentExecutorOptions::max_output_tokens: core::option::Option<u64>
 pub agentkit_chat::AgentExecutorOptions::max_tool_calls_per_iteration: usize
 pub agentkit_chat::AgentExecutorOptions::max_tool_iterations: u32

@@ -3,7 +3,7 @@ use super::{
     hooks::{AgentExecutorOptions, bounded},
 };
 use crate::*;
-use agentkit_core::{ChatMessage, ChatProvider, RunOptions, Terminal, ToolRegistry};
+use agentkit_core::{ChatMessage, RunOptions, Terminal, ToolRegistry};
 use agentkit_store::MessageInput;
 use futures::StreamExt;
 use std::collections::HashSet;
@@ -62,7 +62,7 @@ pub(super) struct ChatSession {
     pub context: ExecutionContext,
     pub options: AgentExecutorOptions,
     pub base: RunOptions,
-    pub provider: Arc<dyn ChatProvider>,
+    pub provider: Arc<super::hooks::PreparedProvider>,
     pub registry: Arc<ToolRegistry>,
     pub sink: Arc<DurableEvents>,
     pub anchor: String,
@@ -196,6 +196,9 @@ impl ChatSession {
         } else if self.length_rescue_due(&pass) {
             passes += 1;
             pass = self.length_rescue(pass, passes).await?;
+            if self.output_exhausted(&pass) {
+                return Err(ChatError::Failure(length_rescue::exhausted_failure()));
+            }
         } else if pass.terminal == Terminal::Completed
             && pass.content.trim().is_empty()
             && pass.tool_calls == 0
@@ -412,7 +415,10 @@ impl ChatSession {
         self.context
             .emit(
                 "run.warning",
-                json!({"code":"retry_pass","message":message,"pass":pass,"reason":reason}),
+                // The tool calls of earlier passes ran and stay part of the
+                // turn; only the streamed text resets (`keepsToolWork`).
+                json!({"code":"retry_pass","message":message,"pass":pass,"reason":reason,
+                    "keepsToolWork":matches!(reason, "empty_after_tools" | "length_rescue" | "correction")}),
             )
             .await?;
         self.context

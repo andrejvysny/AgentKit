@@ -184,6 +184,22 @@ impl Turn {
             .map(|data| data["reason"].clone())
             .collect()
     }
+    async fn failure_codes(&self) -> Vec<Value> {
+        let events = self.host.store().events("run", None, 1000).await.unwrap();
+        events
+            .into_iter()
+            .filter(|event| event.event["type"] == "run.failed")
+            .map(|event| event.event["data"]["errorCode"].clone())
+            .collect()
+    }
+    async fn admissions(&self) -> Vec<Value> {
+        let events = self.host.store().events("run", None, 1000).await.unwrap();
+        events
+            .into_iter()
+            .filter(|event| event.event["type"] == "run.context.admitted")
+            .map(|event| event.event["data"].clone())
+            .collect()
+    }
     async fn status(&self) -> TaskStatus {
         let task = self.host.store().get_task("run").await.unwrap().unwrap();
         task.status
@@ -244,13 +260,90 @@ async fn a_length_cut_after_tools_is_rescued_with_its_history() {
 }
 
 #[tokio::test]
-async fn a_rescue_that_is_empty_again_ends_with_empty_response() {
+async fn a_rescue_cut_again_settles_as_output_exhausted() {
     let turn = Turn::run(vec![Text("", "length"), Text("", "length")]).await;
-    assert_eq!(turn.status().await, TaskStatus::Completed);
+    assert_eq!(turn.status().await, TaskStatus::Failed);
     assert_eq!(turn.requests(), 2, "exactly one rescue");
     assert_eq!(turn.reasons().await, vec![json!("length_rescue")]);
-    assert_eq!(turn.warnings("empty_response").await.len(), 1);
+    assert!(turn.warnings("empty_response").await.is_empty());
     assert!(turn.warnings("tool_less_retry").await.is_empty());
+    assert_eq!(turn.failure_codes().await, vec![json!("output_exhausted")]);
+    let task = turn.host.store().get_task("run").await.unwrap().unwrap();
+    assert!(
+        task.error
+            .as_deref()
+            .is_some_and(|error| error.starts_with("output_exhausted: ")),
+        "{:?}",
+        task.error
+    );
+    assert_eq!(task.attempt_count, 1, "never replayed");
+}
+
+#[tokio::test]
+async fn an_exhausted_rescue_keeps_the_turns_tool_work() {
+    let turn = Turn::run(vec![Call("echo"), Text("", "length"), Text("", "length")]).await;
+    assert_eq!(turn.status().await, TaskStatus::Failed);
+    assert_eq!(turn.failure_codes().await, vec![json!("output_exhausted")]);
+    let boundary = &turn.warnings("retry_pass").await[0];
+    assert_eq!(boundary["reason"], "length_rescue");
+    assert_eq!(boundary["keepsToolWork"], true);
+    let messages = turn.host.store().messages("chat", false).await.unwrap();
+    let result = messages
+        .iter()
+        .any(|message| message.role == "tool" && message.tool_call_id.as_deref() == Some("call0"));
+    assert!(result, "the tool result before the rescue stays stored");
+}
+
+fn capped(rescue_ceiling: Option<u64>) -> AgentExecutorOptions {
+    AgentExecutorOptions {
+        max_output_tokens: Some(1_000),
+        length_rescue_max_output_tokens: rescue_ceiling,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn an_authorized_ceiling_raises_only_the_rescue_pass() {
+    let replies = vec![Text("", "length"), Call("echo"), Text("answer", "stop")];
+    let turn = Turn::run_with(replies, capped(Some(24_000)), true).await;
+    assert_eq!(turn.status().await, TaskStatus::Completed);
+    let limits: Vec<_> = (0..turn.requests())
+        .map(|index| turn.request(index).max_output_tokens)
+        .collect();
+    assert_eq!(limits, vec![Some(1_000), Some(24_000), Some(24_000)]);
+    assert_eq!(turn.answer().await, "answer");
+}
+
+#[tokio::test]
+async fn without_a_ceiling_the_rescue_keeps_the_initial_allowance() {
+    let turn = Turn::run_with(
+        vec![Text("", "length"), Text("answer", "stop")],
+        capped(None),
+        true,
+    )
+    .await;
+    assert_eq!(turn.request(1).max_output_tokens, Some(1_000));
+}
+
+#[tokio::test]
+async fn the_raise_stays_inside_the_window() {
+    let turn = Turn::run_with(
+        vec![Text("", "length"), Text("answer", "stop")],
+        capped(Some(10_000_000)),
+        true,
+    )
+    .await;
+    let raised = turn.request(1).max_output_tokens.unwrap();
+    let admission = turn.admissions().await;
+    let window = admission[1]["windowTokens"].as_u64().unwrap();
+    let prompt = admission[1]["estimatedInputTokens"].as_u64().unwrap();
+    assert!(
+        raised > 1_000 && raised + prompt < window,
+        "{raised} {window}"
+    );
+    assert_eq!(admission[1]["authorizedOutputTokens"], 10_000_000);
+    assert_eq!(admission[1]["initialOutputTokens"], 1_000);
+    assert!(admission[0].get("authorizedOutputTokens").is_none());
 }
 
 #[tokio::test]
