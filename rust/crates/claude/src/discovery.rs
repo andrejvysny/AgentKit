@@ -89,13 +89,14 @@ const ADVISOR_QUALIFIED_VERSION: (u32, u32, u32) = (2, 1, 340);
 /// as tested. Entries are plain flag names.
 ///
 /// What a record covers: the driver's launch as pinned when the run was
-/// recorded, per profile, not a digest of it. Every record so far predates
-/// `showThinkingSummaries` ([`NativeExecutionTarget::reasoning_summaries`](agentkit_native::NativeExecutionTarget::reasoning_summaries)).
-/// The option is off by default and leaves an off launch byte-identical, so
-/// those records keep their meaning. A turn with the option on adds one
-/// display key to the per-run settings; live on 2.1.353 it changed only the
-/// reasoning text streamed and in the complete `thinking` block, so the
-/// records stay valid for it, but no live run has qualified it.
+/// recorded, per profile, not a digest of it, so the ledger cannot tell a
+/// launch with `showThinkingSummaries`
+/// ([`NativeExecutionTarget::reasoning_summaries`](agentkit_native::NativeExecutionTarget::reasoning_summaries))
+/// from one without. Every record so far predates the option. It is off by
+/// default and an off launch is byte-identical, so those records keep their
+/// meaning. A launch with it on is admitted but unqualified: it adds one
+/// display key to the per-run settings, which live on 2.1.353 changed only
+/// the reasoning text, but no recorded run has exercised it.
 pub const RECORDED_QUALIFIED: &[&str] = &[];
 
 /// Proof that a real qualification run passed for one exact CLI version
