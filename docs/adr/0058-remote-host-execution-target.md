@@ -55,10 +55,12 @@ Containment::None }`. No API may present a remote host as a sandbox.
 
 ### 2. New context `agentkit-hosts` (layer 3)
 
-`CONTEXT_DEPS["agentkit-hosts"] = ["agentkit-engine"]`. It owns:
+`CONTEXT_DEPS["agentkit-hosts"] = []`: the context needs only the kernel
+(the `Runtime` clock). It owns:
 
 - **`HostTransport` port.**
-  - `describe`, `connect(target, pin, credential)`
+  - `describe`, `probe(target)` (the presented key, before pinning),
+    `connect(target, pin, credential)`, `disconnect`
   - `dispatch(op)`, `observe(op, after_seq)`, `cancel(op)`
   - `read_file`, `list`, `find`, `search`, `stat`
   - `write_file(path, bytes, expected_sha256)`, written to a temp file and renamed
@@ -72,23 +74,28 @@ Containment::None }`. No API may present a remote host as a sandbox.
   - After a disconnect, the operation becomes `Uncertain`. Only the
     operation's own evidence on the host (decision 3) may settle it. A lost
     link is never treated as a stop.
-  - Serves cooperative writer coordination (decision 1).
+  - Serves cooperative writer coordination (decision 1). The journal
+    insert refuses a `Changing` operation while another `Changing`
+    operation of the same host is open on an overlapping root
+    (`RootBusy`); an `Uncertain` operation keeps its root.
+  - Settles a refusal before anything was sent as `Finished` with outcome
+    `NotStarted(reason)`.
+  - `recover()` after a restart turns every `Dispatching` or `Running` row
+    into `Uncertain`; `abandon()` is the owner's way to settle an
+    uncertain row without evidence (outcome `Abandoned`).
 - **`HostCredentialSource` port.** The consumer gives key material only at
   `connect`. It never appears in a tool result, event, log or `Debug`
   output, and it is zeroised after use.
 - **`HostIdentityPin`.** The consumer passes the pinned host key with every
   `connect`. A mismatch is `HostError::IdentityChanged` and nothing is sent.
   Pinning on first use is the consumer's flow. The port only enforces the pin.
-- **`HostError` enum:**
-  - `Unreachable`
-  - `IdentityChanged`
-  - `AuthFailed`
-  - `OperationConflict`
-  - `Uncertain`
-  - `OutsideRoot`
-  - `Unsupported`
-  - `LimitExceeded`
-
+- **`HostError` enum.** Connection: `Unreachable`, `IdentityChanged`,
+  `AuthFailed`, `Disconnected`, `NotConnected`. Operations:
+  `OperationConflict`, `Uncertain`, `NotStarted`, `OperationNotFound`,
+  `Busy`. Paths and files: `OutsideRoot`, `PathNotFound`, `WrongKind`,
+  `WriteConflict`. Bounds and input: `Unsupported`, `LimitExceeded`,
+  `InvalidInput`. Journal: `Repository`. `HostError::code()` gives each a
+  stable failure code. The journal port has its own `RepositoryError`.
   A `String` is context only (CLAUDE.md error rule).
 - **In-memory twin in `testkit`** and one conformance suite that runs on the
   twin and on the SSH adapter.
@@ -166,13 +173,10 @@ them through an MCP bridge under the same governance.
 - `agentkit-runtime` composes the SSH adapter and is the only crate that
   names it. `napi` and `http` expose connect, test and pin operations for the
   consumer.
-- New failure codes go in the failure catalog:
-  - `host_unreachable`
-  - `host_identity_changed`
-  - `host_auth_failed`
-  - `remote_not_attached`
-  - `remote_operation_uncertain`
-  - `remote_outside_root`
+- The failure codes `HostError::code()` returns (for example
+  `host_unreachable`, `host_identity_changed`, `host_auth_failed`,
+  `remote_operation_uncertain`, `remote_outside_root`), plus the toolpack's
+  `remote_not_attached`, go in the failure catalog.
 - New DTOs follow the three-edit rule (DTO, `schema_bundle.json`, TypeBox
   mirror) and `contracts:check`. Any new `run.warning` code gets a row in
   `docs/contracts.md`.
