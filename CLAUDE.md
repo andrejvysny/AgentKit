@@ -11,9 +11,7 @@ in the Plane project `AGENTKIT` (`AGENTKIT-<n>`).
 
 ## Layout
 
-- `rust/`: cargo workspace, toolchain pinned in `rust-toolchain.toml`. Run cargo from `rust/`.
-- `packages/`: `contracts`, `client`, `react`, `core`, `native` (plus per-platform addon packages), `testing`, and the `agentkit` umbrella.
-- `scripts/`, `rust/scripts/`: gates, packaging and qualification. Run bun and node from the repo root.
+- Run cargo from `rust/` (the workspace and its pinned toolchain live there) and bun and node from the repo root.
 - `docs/ports.md`, `docs/contracts.md` and `docs/rust/*.md` are large. Search them for the section you need instead of reading them whole.
 
 ## Crate layers
@@ -86,6 +84,8 @@ A new SQLite table or index is a `SCHEMA_VERSION` bump in
 There is no hosted CI. A gate counts only when it ran on the tree you are
 reporting. Say which gates ran and which did not.
 
+- Fast gate: `bash scripts/check.sh` (fmt, `check-arch --changed` and biome on the changed files, read from the working tree, under a minute). In a cloud session a Stop hook runs it and sends a red result back to you up to three times. It runs no tests, so it does not replace the gates below.
+- Behaviour: follow the `verify` skill (`.claude/skills/verify/SKILL.md`) to exercise the changed part and one failing case.
 - Full battery: `node scripts/gates.mjs`. Logs go to `.gate-logs/<step>.log`. It builds and tests everything, so run it before calling a change done, not in the edit loop. Subsets: `--only=fmt,clippy,test,arch`, `--skip=api`.
 - Merge gate: `node scripts/merge.mjs --base <rev>` (default `origin/master`) on a committed, clean tree. It runs `cargo fmt --check`, clippy and `cargo test` for the crates changed since the merge base, plus `check-arch --changed`, and exits 1 on any red step. Run it before merging a branch and report its summary line. It does not build reverse dependents unless `--dependents` is given; pass it before merging a branch.
 - The pre-push hook (`scripts/hooks/pre-push`) runs `merge.mjs --fast` (fmt and arch). `bun install` installs it through the `prepare` script, which sets `core.hooksPath` only in a git checkout without a custom hooks setup. That setting lives in the repository config that linked worktrees share; use `bun install --ignore-scripts` where that matters.
@@ -95,7 +95,7 @@ reporting. Say which gates ran and which did not.
 - While iterating on TypeScript: `bun run typecheck`, `bun run lint`, `bun test packages/<pkg>`.
 - Order matters. The addon build, `bun run --cwd packages/native build:native`, comes before `bun run build`, `check:api` and `smoke:node`. The root `build:native` script is only the TypeScript build of that package and does not compile the addon. `bun run build:fixture` comes before the client and react tests. Native tests need `AGENTKIT_REQUIRE_NATIVE=1`, so a missing binding fails instead of skipping.
 - `bun run check:rust-api` needs `cargo +nightly public-api`. Review a baseline diff before running `update:rust-api` or `update:api`.
-- Tests marked `#[ignore = "live: ..."]` and the scripts in `scripts/live/` call real providers or a signed-in Claude CLI and spend tokens. Run them only when asked.
+- Tests marked `#[ignore = "live: ..."]` and the scripts in `scripts/live/` call real providers or a signed-in Claude CLI and spend tokens. Run them only when asked; `.claude/settings.json` asks before each one.
 - `rust/target` grows to about 40 GB. `rust/target/debug/incremental` is safe to delete.
 
 ## Changes
@@ -104,4 +104,6 @@ reporting. Say which gates ran and which did not.
 - Commit moves and renames separately from behaviour changes.
 - A change to a layer rule, a port's home or a wire guarantee needs an ADR with the next free number in `docs/adr/`.
 - `docs/architecture.md` describes the tree as it is. Update it in the same change when crates, layers or ports move.
-- Nothing tags, pushes or publishes by default. The scripts in `scripts/release/` run only on an explicit request.
+- Nothing tags, pushes or publishes by default. The scripts in `scripts/release/` run only on an explicit request, and the settings ask before a publish or a tag push.
+- Uncommitted work cannot be recovered and other agents may share the tree, so `.claude/settings.json` denies `git reset --hard`, `git clean`, `git restore`, `git checkout -- <path>`, `git stash drop`, a forced push and merging a pull request. Unstage with `git reset -- <path>`. The same file denies edits to itself, to `.claude/hooks/` and to `scripts/check.sh`; ask the owner to change those.
+- `REVIEW.md` says what a review finding is worth. Read it before reviewing a change.

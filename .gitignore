@@ -18,8 +18,12 @@ prompt.md
 # without a Rust build; the compiled platform binary never is.
 packages/native/generated/*.node
 
-# Claude session-local artifacts (worktrees, agent memory)
-.claude/
+# Claude session-local artifacts (worktrees, agent memory). The shared
+# project settings, hooks and skills are tracked.
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
+!.claude/skills/
 
 # Gate battery logs (scripts/gates.mjs)
 .gate-logs/
