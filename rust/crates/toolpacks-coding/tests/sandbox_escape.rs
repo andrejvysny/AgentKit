@@ -1,31 +1,30 @@
-//! Real `sandbox-exec` checks of the Seatbelt profile (macOS only): the
-//! LaunchServices / AppleEvents / launchd / DNS escape routes stay closed
-//! while ordinary build tooling keeps working. Skipped where `sandbox-exec`
-//! is missing.
+//! Real OS-sandbox checks of the escape routes: on macOS the Seatbelt
+//! profile closes LaunchServices / AppleEvents / launchd / DNS (skipped
+//! where `sandbox-exec` is missing); on Linux Landlock + seccomp close unix
+//! sockets to unconfined services (the session bus, the Docker socket),
+//! the network when it is off, and the host process. Ordinary build
+//! tooling keeps working on both.
 
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+
+mod sandbox_common;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
-use agentkit_toolpacks_coding::sandbox::{
-    SANDBOX_EXEC, SandboxPolicy, sandbox_profile, toolchain_paths,
-};
+use agentkit_toolpacks_coding::sandbox::{SandboxPolicy, toolchain_paths};
+use sandbox_common::Sandbox;
 
 struct Fixture {
     root: PathBuf,
     scratch: PathBuf,
-    profile: String,
+    sandbox: Sandbox,
 }
 
 impl Fixture {
     fn new(tag: &str, network: bool) -> Option<Self> {
-        if !Path::new(SANDBOX_EXEC).exists() {
-            eprintln!("skipped: {SANDBOX_EXEC} missing");
-            return None;
-        }
         let base = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("ak-sbx-{tag}-{}", std::process::id()));
@@ -34,7 +33,7 @@ impl Fixture {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&scratch).unwrap();
         let env: HashMap<String, String> = std::env::vars().collect();
-        let profile = sandbox_profile(&SandboxPolicy {
+        let policy = SandboxPolicy {
             root: root.to_string_lossy().into_owned(),
             scratch: scratch.to_string_lossy().into_owned(),
             network,
@@ -42,48 +41,27 @@ impl Fixture {
             readable: toolchain_paths(&env),
             read_only: vec![],
             allow_sensitive: false,
-        })
-        .unwrap();
+        };
+        let Some(sandbox) = Sandbox::build(&policy, env.get("HOME").map(String::as_str)) else {
+            let _ = std::fs::remove_dir_all(&base);
+            return None;
+        };
         Some(Self {
             root,
             scratch,
-            profile,
+            sandbox,
         })
     }
 
     /// Run `bash -c script` inside the sandbox; `None` when it did not
     /// finish within the deadline (and was killed).
     fn run(&self, script: &str, home: Option<&Path>) -> Option<(i32, String)> {
-        let mut command = Command::new(SANDBOX_EXEC);
-        command
-            .args(["-p", &self.profile, "/bin/bash", "-c", script])
-            .current_dir(&self.root)
-            .env("TMPDIR", &self.scratch)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let mut command = self.sandbox.command(script);
+        command.current_dir(&self.root).env("TMPDIR", &self.scratch);
         if let Some(home) = home {
             command.env("HOME", home);
         }
-        let mut child = command.spawn().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(12);
-        loop {
-            if child.try_wait().unwrap().is_some() {
-                let out = child.wait_with_output().unwrap();
-                let text = format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-                return Some((out.status.code().unwrap_or(-1), text));
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        sandbox_common::run(command, Duration::from_secs(12))
     }
 
     fn succeeds(&self, what: &str, script: &str) {
@@ -101,6 +79,7 @@ impl Drop for Fixture {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn launch_services_apple_events_and_launchd_are_unreachable() {
     let Some(fx) = Fixture::new("escape", false) else {
@@ -148,6 +127,7 @@ fn launch_services_apple_events_and_launchd_are_unreachable() {
         .output();
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn dns_lookups_fail_when_the_network_is_off() {
     let Some(fx) = Fixture::new("dns", false) else {
@@ -211,4 +191,99 @@ fn ordinary_tooling_still_works_with_the_network_allowed() {
     };
     fx.succeeds("git --version", "git --version");
     fx.succeeds("curl --version", "curl --version >/dev/null");
+}
+
+#[cfg(target_os = "linux")]
+fn python() -> bool {
+    Command::new("python3")
+        .args(["-c", "1"])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// A unix socket served by an unconfined process outside the workspace
+/// (standing in for the session bus or the Docker socket) is unreachable in
+/// both network modes: Landlock does not cover connecting to a pathname
+/// socket, so the seccomp filter refuses `AF_UNIX` sockets outright.
+#[cfg(target_os = "linux")]
+#[test]
+fn unix_sockets_to_unconfined_services_are_unreachable() {
+    if !python() {
+        eprintln!("skipped: no python3");
+        return;
+    }
+    for network in [false, true] {
+        let Some(fx) = Fixture::new(&format!("unix-{network}"), network) else {
+            return;
+        };
+        let socket = fx.scratch.parent().unwrap().join("service.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let script = format!(
+            "python3 -c 'import socket; s = socket.socket(socket.AF_UNIX); s.connect(\"{}\")'",
+            socket.display()
+        );
+        let control = Command::new("/bin/bash")
+            .args(["-c", &script])
+            .status()
+            .unwrap();
+        assert!(
+            control.success(),
+            "control: the socket is reachable unconfined"
+        );
+        let result = fx.run(&script, Some(&fx.scratch));
+        assert!(
+            !matches!(result, Some((0, _))),
+            "a unix socket outside the sandbox must be unreachable (network {network}): {result:?}"
+        );
+        drop(listener);
+        fx.succeeds(
+            "a socketpair",
+            "python3 -c 'import socket; a, b = socket.socketpair(); a.send(b\"x\"); assert b.recv(1) == b\"x\"'",
+        );
+    }
+}
+
+/// With the network off no IPv4/IPv6 socket opens (so no DNS, no exfil);
+/// with it on, one does.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_network_switch_decides_inet_sockets() {
+    if !python() {
+        eprintln!("skipped: no python3");
+        return;
+    }
+    let script =
+        "python3 -c 'import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close()'";
+    let Some(off) = Fixture::new("net-off", false) else {
+        return;
+    };
+    let result = off.run(script, Some(&off.scratch));
+    assert!(
+        !matches!(result, Some((0, _))),
+        "an IPv4 socket must fail with the network off: {result:?}"
+    );
+    let Some(on) = Fixture::new("net-on", true) else {
+        return;
+    };
+    on.succeeds("an IPv4 socket with the network on", script);
+}
+
+/// The sandbox cannot signal or read the host process that spawned it.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_host_process_is_out_of_reach() {
+    let Some(fx) = Fixture::new("host", false) else {
+        return;
+    };
+    let host = std::process::id();
+    for script in [
+        format!("kill -0 {host}"),
+        format!("cat /proc/{host}/environ >/dev/null"),
+    ] {
+        let result = fx.run(&script, Some(&fx.scratch));
+        assert!(
+            !matches!(result, Some((0, _))),
+            "`{script}` must fail in the sandbox: {result:?}"
+        );
+    }
 }

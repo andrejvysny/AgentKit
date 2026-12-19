@@ -249,6 +249,7 @@ impl StreamFrameAdapter for ScriptedAdapter {
                     capabilities: vec![],
                     mcp_servers: vec![],
                     observed_auth: None,
+                    observed_tools: None,
                 }])
             }
             "delta" => {

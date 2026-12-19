@@ -6,9 +6,10 @@
 use agentkit_egress::DenialReason;
 use agentkit_sandbox_proto::launcher::Request;
 use agentkit_workspaces::{
-    BackendDescriptor, BackendResource, Denial, DenialBatch, DispatchAck, FileChunk, Generation,
-    ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy, Observation, OperationId,
-    OperationRequest, ReadFile, SandboxBackend, SandboxError, StopProof, StorageUsage, WorkspaceId,
+    BackendDescriptor, BackendResource, Denial, DenialBatch, DispatchAck, FileChunk, FindFiles,
+    FoundFiles, Generation, ListEntries, Listing, MachineHandle, MachineSpec, NetworkPolicy,
+    Observation, OperationId, OperationRequest, ReadFile, SandboxBackend, SandboxBoundary,
+    SandboxError, SearchFiles, SearchOutput, StopProof, StorageUsage, WorkspaceId,
 };
 use async_trait::async_trait;
 
@@ -20,8 +21,10 @@ const KIND: &str = "container";
 /// The family it reports over the microVM launcher (ADR 0040).
 const MICROVM_KIND: &str = "microvm";
 
-/// What the backend reports: a microVM's disks are a hard quota; a
-/// container's volume is not, so the service checks usage.
+/// What the backend reports before its launcher described itself (or when
+/// it cannot): a microVM's disks are a hard quota; a container's volume is
+/// not, so the service checks usage. The boundary is assumed to be the
+/// weakest, unverified, so it is never overstated (ADR 0057 §5.1).
 pub(crate) fn descriptor(microvm_disk_bytes: Option<u64>) -> BackendDescriptor {
     BackendDescriptor {
         kind: if microvm_disk_bytes.is_some() {
@@ -32,13 +35,18 @@ pub(crate) fn descriptor(microvm_disk_bytes: Option<u64>) -> BackendDescriptor {
         .to_owned(),
         supports_status_after_host_loss: false,
         enforces_disk_quota: microvm_disk_bytes.is_some(),
+        boundary: SandboxBoundary::SharedKernel,
+        boundary_verified: false,
+        unmet: Vec::new(),
     }
 }
 
 #[async_trait]
 impl SandboxBackend for ContainerBackend {
     fn describe(&self) -> BackendDescriptor {
-        descriptor(self.inner.config.microvm_disk_bytes)
+        self.inner
+            .described()
+            .unwrap_or_else(|| descriptor(self.inner.config.microvm_disk_bytes))
     }
 
     async fn fence(&self, ws: &WorkspaceId, fence_epoch: u64) -> Result<(), SandboxError> {
@@ -109,6 +117,22 @@ impl SandboxBackend for ContainerBackend {
         self.inner.registry.machine(m)?.list(req).await
     }
 
+    async fn guest_protocol(&self, m: &MachineHandle) -> Result<u32, SandboxError> {
+        Ok(self.inner.registry.machine(m)?.protocol)
+    }
+
+    async fn find(&self, m: &MachineHandle, req: &FindFiles) -> Result<FoundFiles, SandboxError> {
+        self.inner.registry.machine(m)?.find(req).await
+    }
+
+    async fn search(
+        &self,
+        m: &MachineHandle,
+        req: &SearchFiles,
+    ) -> Result<SearchOutput, SandboxError> {
+        self.inner.registry.machine(m)?.search(req).await
+    }
+
     async fn stop_machine(
         &self,
         ws: &WorkspaceId,
@@ -134,8 +158,10 @@ impl SandboxBackend for ContainerBackend {
         machine.with_egress(|proxy| proxy.set_policy(targets))
     }
 
-    /// The proxy's denials after `cursor`, without `limit` refusals: a
-    /// full tunnel table is not a request for a new host. The cursor is
+    /// The proxy's denials after `cursor`, keeping only those a grant
+    /// could answer (see [`owner_request`]): a full tunnel table, an SNI
+    /// mismatch or a spent byte budget is not a request for a new host.
+    /// They stay in the proxy's own denial log. The cursor is
     /// the proxy's latest sequence, so a skipped refusal is never read
     /// again.
     async fn drain_denials(
@@ -149,14 +175,11 @@ impl SandboxBackend for ContainerBackend {
             .denials
             .into_iter()
             // Only a host that is not granted becomes an owner request. A
-            // limit hit or a TLS name that differs from a granted host is a
-            // refusal of something already decided, not a new host to ask about.
-            .filter(|record| {
-                !matches!(
-                    record.reason,
-                    DenialReason::Limit | DenialReason::SniMismatch
-                )
-            })
+            // limit hit, a TLS name that differs from a granted host or a
+            // spent byte budget is a refusal of something already decided,
+            // not a new host to ask about: a grant cannot fix it. The match
+            // is exhaustive so a new reason must be classified here.
+            .filter(|record| owner_request(record.reason))
             .map(|record| Denial {
                 host: record.host,
                 port: record.port,
@@ -211,9 +234,36 @@ impl SandboxBackend for ContainerBackend {
     }
 }
 
+/// Whether a proxy denial is a request for a host the owner could grant.
+/// Every other reason refuses something a grant cannot change, so it must
+/// never reach the owner card as a grant prompt.
+fn owner_request(reason: DenialReason) -> bool {
+    match reason {
+        DenialReason::NotGranted | DenialReason::BlockedAddress => true,
+        DenialReason::Limit
+        | DenialReason::SniMismatch
+        | DenialReason::HostBudget
+        | DenialReason::TotalBudget => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_ungranted_host_becomes_an_owner_request() {
+        assert!(owner_request(DenialReason::NotGranted));
+        assert!(owner_request(DenialReason::BlockedAddress));
+        for reason in [
+            DenialReason::Limit,
+            DenialReason::SniMismatch,
+            DenialReason::HostBudget,
+            DenialReason::TotalBudget,
+        ] {
+            assert!(!owner_request(reason), "{reason} must not prompt a grant");
+        }
+    }
 
     #[test]
     fn a_microvm_launcher_reports_its_kind_and_a_hard_quota() {

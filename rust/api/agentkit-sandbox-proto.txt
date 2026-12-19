@@ -36,6 +36,7 @@ pub const agentkit_sandbox_proto::frame::DATA_MAX_BYTES: usize
 pub const agentkit_sandbox_proto::frame::KIND_CONTROL: u8
 pub const agentkit_sandbox_proto::frame::KIND_DATA: u8
 pub const agentkit_sandbox_proto::frame::LENGTH_BYTES: usize
+pub const agentkit_sandbox_proto::frame::MIN_PROTOCOL_VERSION: u32
 pub const agentkit_sandbox_proto::frame::PROTOCOL_VERSION: u32
 pub fn agentkit_sandbox_proto::frame::encode_control<T: serde_core::ser::Serialize>(&T) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_sandbox_proto::frame::FrameError>
 pub fn agentkit_sandbox_proto::frame::encode_data(u64, u64, &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_sandbox_proto::frame::FrameError>
@@ -63,6 +64,7 @@ pub agentkit_sandbox_proto::guest::GuestErrorCode::NotARegularFile
 pub agentkit_sandbox_proto::guest::GuestErrorCode::NotFound
 pub agentkit_sandbox_proto::guest::GuestErrorCode::ProtocolMismatch
 pub agentkit_sandbox_proto::guest::GuestErrorCode::SizeMismatch
+pub agentkit_sandbox_proto::guest::GuestErrorCode::Stale
 pub agentkit_sandbox_proto::guest::GuestErrorCode::StaleEpoch
 pub agentkit_sandbox_proto::guest::GuestErrorCode::StaleEpoch::current: u64
 pub enum agentkit_sandbox_proto::guest::OperationState
@@ -93,6 +95,10 @@ pub agentkit_sandbox_proto::guest::Reply::Error(agentkit_sandbox_proto::guest::G
 pub agentkit_sandbox_proto::guest::Reply::Fenced
 pub agentkit_sandbox_proto::guest::Reply::Fenced::fence_epoch: u64
 pub agentkit_sandbox_proto::guest::Reply::FileData(agentkit_sandbox_proto::guest::FileData)
+pub agentkit_sandbox_proto::guest::Reply::Found
+pub agentkit_sandbox_proto::guest::Reply::Found::paths: alloc::vec::Vec<alloc::string::String>
+pub agentkit_sandbox_proto::guest::Reply::Found::status: agentkit_sandbox_proto::guest::SearchStatus
+pub agentkit_sandbox_proto::guest::Reply::Found::truncated: bool
 pub agentkit_sandbox_proto::guest::Reply::Hello
 pub agentkit_sandbox_proto::guest::Reply::Hello::channel_token: alloc::string::String
 pub agentkit_sandbox_proto::guest::Reply::Hello::generation: u64
@@ -101,6 +107,7 @@ pub agentkit_sandbox_proto::guest::Reply::Hello::protocol: u32
 pub agentkit_sandbox_proto::guest::Reply::OutputData(agentkit_sandbox_proto::guest::OutputData)
 pub agentkit_sandbox_proto::guest::Reply::Permit
 pub agentkit_sandbox_proto::guest::Reply::Permit::permit: u64
+pub agentkit_sandbox_proto::guest::Reply::Searched(agentkit_sandbox_proto::guest::SearchData)
 pub agentkit_sandbox_proto::guest::Reply::State
 pub agentkit_sandbox_proto::guest::Reply::State::state: agentkit_sandbox_proto::guest::OperationState
 pub agentkit_sandbox_proto::guest::Reply::Unknown
@@ -114,8 +121,10 @@ pub agentkit_sandbox_proto::guest::Request::Cancel::op: alloc::string::String
 pub agentkit_sandbox_proto::guest::Request::Exec(agentkit_sandbox_proto::guest::ExecRequest)
 pub agentkit_sandbox_proto::guest::Request::Fence
 pub agentkit_sandbox_proto::guest::Request::Fence::fence_epoch: u64
+pub agentkit_sandbox_proto::guest::Request::Find(agentkit_sandbox_proto::guest::FindRequest)
 pub agentkit_sandbox_proto::guest::Request::Hello
 pub agentkit_sandbox_proto::guest::Request::Hello::generation: u64
+pub agentkit_sandbox_proto::guest::Request::Hello::max_protocol: core::option::Option<u32>
 pub agentkit_sandbox_proto::guest::Request::Hello::protocol: u32
 pub agentkit_sandbox_proto::guest::Request::List(agentkit_sandbox_proto::guest::ListRequest)
 pub agentkit_sandbox_proto::guest::Request::Output
@@ -125,11 +134,22 @@ pub agentkit_sandbox_proto::guest::Request::Output::op: alloc::string::String
 pub agentkit_sandbox_proto::guest::Request::Permit
 pub agentkit_sandbox_proto::guest::Request::Permit::fence_epoch: u64
 pub agentkit_sandbox_proto::guest::Request::Read(agentkit_sandbox_proto::guest::ReadRequest)
+pub agentkit_sandbox_proto::guest::Request::Search(agentkit_sandbox_proto::guest::SearchRequest)
 pub agentkit_sandbox_proto::guest::Request::Shutdown
 pub agentkit_sandbox_proto::guest::Request::Status
 pub agentkit_sandbox_proto::guest::Request::Status::op: alloc::string::String
+pub agentkit_sandbox_proto::guest::Request::Unpack(agentkit_sandbox_proto::guest::UnpackRequest)
 pub agentkit_sandbox_proto::guest::Request::Usage
 pub agentkit_sandbox_proto::guest::Request::Write(agentkit_sandbox_proto::guest::WriteRequest)
+pub enum agentkit_sandbox_proto::guest::SearchMode
+pub agentkit_sandbox_proto::guest::SearchMode::Content
+pub agentkit_sandbox_proto::guest::SearchMode::Count
+pub agentkit_sandbox_proto::guest::SearchMode::FilesWithMatches
+pub enum agentkit_sandbox_proto::guest::SearchStatus
+pub agentkit_sandbox_proto::guest::SearchStatus::InvalidPattern
+pub agentkit_sandbox_proto::guest::SearchStatus::Matched
+pub agentkit_sandbox_proto::guest::SearchStatus::NoMatch
+pub agentkit_sandbox_proto::guest::SearchStatus::TimedOut
 pub struct agentkit_sandbox_proto::guest::Entry
 pub agentkit_sandbox_proto::guest::Entry::kind: agentkit_sandbox_proto::guest::EntryKind
 pub agentkit_sandbox_proto::guest::Entry::path: alloc::string::String
@@ -148,8 +168,14 @@ pub struct agentkit_sandbox_proto::guest::FileData
 pub agentkit_sandbox_proto::guest::FileData::binary: bool
 pub agentkit_sandbox_proto::guest::FileData::eof: bool
 pub agentkit_sandbox_proto::guest::FileData::len: u64
+pub agentkit_sandbox_proto::guest::FileData::mode: core::option::Option<u32>
 pub agentkit_sandbox_proto::guest::FileData::mtime_ms: i64
 pub agentkit_sandbox_proto::guest::FileData::size: u64
+pub struct agentkit_sandbox_proto::guest::FindRequest
+pub agentkit_sandbox_proto::guest::FindRequest::max_results: u32
+pub agentkit_sandbox_proto::guest::FindRequest::path: alloc::string::String
+pub agentkit_sandbox_proto::guest::FindRequest::pattern: alloc::string::String
+pub agentkit_sandbox_proto::guest::FindRequest::root: agentkit_sandbox_proto::guest::PathRoot
 pub struct agentkit_sandbox_proto::guest::GuestError
 pub agentkit_sandbox_proto::guest::GuestError::code: agentkit_sandbox_proto::guest::GuestErrorCode
 pub agentkit_sandbox_proto::guest::GuestError::message: alloc::string::String
@@ -174,8 +200,37 @@ pub agentkit_sandbox_proto::guest::ReadRequest::offset: u64
 pub agentkit_sandbox_proto::guest::ReadRequest::path: alloc::string::String
 pub agentkit_sandbox_proto::guest::ReadRequest::raw: bool
 pub agentkit_sandbox_proto::guest::ReadRequest::root: agentkit_sandbox_proto::guest::PathRoot
+pub struct agentkit_sandbox_proto::guest::SearchData
+pub agentkit_sandbox_proto::guest::SearchData::len: u64
+pub agentkit_sandbox_proto::guest::SearchData::status: agentkit_sandbox_proto::guest::SearchStatus
+pub agentkit_sandbox_proto::guest::SearchData::truncated: bool
+pub struct agentkit_sandbox_proto::guest::SearchRequest
+pub agentkit_sandbox_proto::guest::SearchRequest::after_context: u32
+pub agentkit_sandbox_proto::guest::SearchRequest::before_context: u32
+pub agentkit_sandbox_proto::guest::SearchRequest::case_insensitive: bool
+pub agentkit_sandbox_proto::guest::SearchRequest::file_type: core::option::Option<alloc::string::String>
+pub agentkit_sandbox_proto::guest::SearchRequest::glob: core::option::Option<alloc::string::String>
+pub agentkit_sandbox_proto::guest::SearchRequest::head_limit: core::option::Option<u64>
+pub agentkit_sandbox_proto::guest::SearchRequest::line_numbers: bool
+pub agentkit_sandbox_proto::guest::SearchRequest::max_bytes: u64
+pub agentkit_sandbox_proto::guest::SearchRequest::mode: agentkit_sandbox_proto::guest::SearchMode
+pub agentkit_sandbox_proto::guest::SearchRequest::multiline: bool
+pub agentkit_sandbox_proto::guest::SearchRequest::offset: u64
+pub agentkit_sandbox_proto::guest::SearchRequest::path: alloc::string::String
+pub agentkit_sandbox_proto::guest::SearchRequest::pattern: alloc::string::String
+pub agentkit_sandbox_proto::guest::SearchRequest::root: agentkit_sandbox_proto::guest::PathRoot
+pub struct agentkit_sandbox_proto::guest::UnpackRequest
+pub agentkit_sandbox_proto::guest::UnpackRequest::args_sha256: alloc::string::String
+pub agentkit_sandbox_proto::guest::UnpackRequest::fence_epoch: u64
+pub agentkit_sandbox_proto::guest::UnpackRequest::op: alloc::string::String
+pub agentkit_sandbox_proto::guest::UnpackRequest::path: alloc::string::String
+pub agentkit_sandbox_proto::guest::UnpackRequest::permit: u64
+pub agentkit_sandbox_proto::guest::UnpackRequest::root: agentkit_sandbox_proto::guest::PathRoot
+pub agentkit_sandbox_proto::guest::UnpackRequest::sha256: alloc::string::String
+pub agentkit_sandbox_proto::guest::UnpackRequest::size: u64
 pub struct agentkit_sandbox_proto::guest::WriteRequest
 pub agentkit_sandbox_proto::guest::WriteRequest::args_sha256: alloc::string::String
+pub agentkit_sandbox_proto::guest::WriteRequest::expected_sha256: core::option::Option<alloc::string::String>
 pub agentkit_sandbox_proto::guest::WriteRequest::fence_epoch: u64
 pub agentkit_sandbox_proto::guest::WriteRequest::mode: u32
 pub agentkit_sandbox_proto::guest::WriteRequest::op: alloc::string::String
@@ -184,10 +239,26 @@ pub agentkit_sandbox_proto::guest::WriteRequest::permit: u64
 pub agentkit_sandbox_proto::guest::WriteRequest::root: agentkit_sandbox_proto::guest::PathRoot
 pub agentkit_sandbox_proto::guest::WriteRequest::sha256: alloc::string::String
 pub agentkit_sandbox_proto::guest::WriteRequest::size: u64
+pub const agentkit_sandbox_proto::guest::EXIT_NO_SPACE: i32
+pub const agentkit_sandbox_proto::guest::EXIT_STALE: i32
+pub const agentkit_sandbox_proto::guest::EXIT_UNPACK_REFUSED: i32
+pub const agentkit_sandbox_proto::guest::EXIT_UNPACK_TOO_LARGE: i32
+pub const agentkit_sandbox_proto::guest::FIND_MAX_RESULTS: u32
 pub const agentkit_sandbox_proto::guest::PERMIT_TTL_MS: u64
+pub const agentkit_sandbox_proto::guest::SEARCH_CONTEXT_MAX: u32
+pub const agentkit_sandbox_proto::guest::SEARCH_ERROR_MAX_BYTES: u64
+pub const agentkit_sandbox_proto::guest::SEARCH_MAX_BYTES: u64
+pub const agentkit_sandbox_proto::guest::SEARCH_PATTERN_MAX_BYTES: usize
+pub const agentkit_sandbox_proto::guest::UNPACK_STREAM_MAX_BYTES: u64
 pub type agentkit_sandbox_proto::guest::ReplyEnvelope = agentkit_sandbox_proto::Envelope<agentkit_sandbox_proto::guest::Reply>
 pub type agentkit_sandbox_proto::guest::RequestEnvelope = agentkit_sandbox_proto::Envelope<agentkit_sandbox_proto::guest::Request>
 pub mod agentkit_sandbox_proto::launcher
+pub enum agentkit_sandbox_proto::launcher::Boundary
+pub agentkit_sandbox_proto::launcher::Boundary::MicroVm
+pub agentkit_sandbox_proto::launcher::Boundary::SharedKernel
+pub agentkit_sandbox_proto::launcher::Boundary::Unknown
+pub agentkit_sandbox_proto::launcher::Boundary::UserSpaceKernel
+pub agentkit_sandbox_proto::launcher::Boundary::VendorMicroVm
 pub enum agentkit_sandbox_proto::launcher::LauncherErrorCode
 pub agentkit_sandbox_proto::launcher::LauncherErrorCode::Busy
 pub agentkit_sandbox_proto::launcher::LauncherErrorCode::ImageMismatch
@@ -196,7 +267,19 @@ pub agentkit_sandbox_proto::launcher::LauncherErrorCode::NotFound
 pub agentkit_sandbox_proto::launcher::LauncherErrorCode::RuntimeFailed
 pub agentkit_sandbox_proto::launcher::LauncherErrorCode::StaleGeneration
 pub agentkit_sandbox_proto::launcher::LauncherErrorCode::StaleGeneration::current: u64
+pub enum agentkit_sandbox_proto::launcher::RecordedItem
+pub agentkit_sandbox_proto::launcher::RecordedItem::R1
+pub agentkit_sandbox_proto::launcher::RecordedItem::R2
+pub agentkit_sandbox_proto::launcher::RecordedItem::R3
+pub agentkit_sandbox_proto::launcher::RecordedItem::R4
+pub agentkit_sandbox_proto::launcher::RecordedItem::R5
+pub agentkit_sandbox_proto::launcher::RecordedItem::R6
+pub agentkit_sandbox_proto::launcher::RecordedItem::R7
+pub agentkit_sandbox_proto::launcher::RecordedItem::R8
+pub agentkit_sandbox_proto::launcher::RecordedItem::R9
+pub agentkit_sandbox_proto::launcher::RecordedItem::Unknown
 pub enum agentkit_sandbox_proto::launcher::Reply
+pub agentkit_sandbox_proto::launcher::Reply::Described(agentkit_sandbox_proto::launcher::Description)
 pub agentkit_sandbox_proto::launcher::Reply::Done
 pub agentkit_sandbox_proto::launcher::Reply::Ensured
 pub agentkit_sandbox_proto::launcher::Reply::Ensured::channel_token: alloc::string::String
@@ -216,6 +299,7 @@ pub agentkit_sandbox_proto::launcher::Reply::Usage
 pub agentkit_sandbox_proto::launcher::Reply::Usage::home_bytes: u64
 pub agentkit_sandbox_proto::launcher::Reply::Usage::workspace_bytes: u64
 pub enum agentkit_sandbox_proto::launcher::Request
+pub agentkit_sandbox_proto::launcher::Request::Describe
 pub agentkit_sandbox_proto::launcher::Request::Destroy
 pub agentkit_sandbox_proto::launcher::Request::Destroy::workspace_id: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Request::Ensure
@@ -239,6 +323,12 @@ pub agentkit_sandbox_proto::launcher::Request::Stop::if_epoch: core::option::Opt
 pub agentkit_sandbox_proto::launcher::Request::Stop::workspace_id: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Request::Usage
 pub agentkit_sandbox_proto::launcher::Request::Usage::workspace_id: alloc::string::String
+pub struct agentkit_sandbox_proto::launcher::Description
+pub agentkit_sandbox_proto::launcher::Description::boundary: agentkit_sandbox_proto::launcher::Boundary
+pub agentkit_sandbox_proto::launcher::Description::image_digest: alloc::string::String
+pub agentkit_sandbox_proto::launcher::Description::runtime: alloc::string::String
+pub agentkit_sandbox_proto::launcher::Description::runtime_version: alloc::string::String
+pub agentkit_sandbox_proto::launcher::Description::unmet: alloc::vec::Vec<agentkit_sandbox_proto::launcher::RecordedItem>
 pub struct agentkit_sandbox_proto::launcher::HeldWorkspace
 pub agentkit_sandbox_proto::launcher::HeldWorkspace::has_storage: bool
 pub agentkit_sandbox_proto::launcher::HeldWorkspace::running: core::option::Option<u64>
@@ -250,6 +340,8 @@ pub struct agentkit_sandbox_proto::launcher::Tier
 pub agentkit_sandbox_proto::launcher::Tier::cpus_milli: u32
 pub agentkit_sandbox_proto::launcher::Tier::memory_bytes: u64
 pub agentkit_sandbox_proto::launcher::Tier::pids: u32
+pub const agentkit_sandbox_proto::launcher::DESCRIBE_TEXT_MAX_BYTES: usize
+pub const agentkit_sandbox_proto::launcher::DESCRIBE_UNMET_MAX: usize
 pub const agentkit_sandbox_proto::launcher::INVENTORY_MAX: usize
 pub type agentkit_sandbox_proto::launcher::ReplyEnvelope = agentkit_sandbox_proto::Envelope<agentkit_sandbox_proto::launcher::Reply>
 pub type agentkit_sandbox_proto::launcher::RequestEnvelope = agentkit_sandbox_proto::Envelope<agentkit_sandbox_proto::launcher::Request>
@@ -272,6 +364,71 @@ impl agentkit_sandbox_proto::stream::DataReceiver
 pub fn agentkit_sandbox_proto::stream::DataReceiver::accept(&mut self, agentkit_sandbox_proto::frame::DataFrame) -> core::result::Result<core::option::Option<alloc::vec::Vec<u8>>, agentkit_sandbox_proto::stream::StreamError>
 pub fn agentkit_sandbox_proto::stream::DataReceiver::new(u64, u64) -> Self
 pub fn agentkit_sandbox_proto::stream::data_frames(u64, &[u8]) -> impl core::iter::traits::iterator::Iterator<Item = agentkit_sandbox_proto::frame::DataFrame> + '_
+pub mod agentkit_sandbox_proto::tar
+pub enum agentkit_sandbox_proto::tar::TarEntryKind
+pub agentkit_sandbox_proto::tar::TarEntryKind::Directory
+pub agentkit_sandbox_proto::tar::TarEntryKind::File
+pub agentkit_sandbox_proto::tar::TarEntryKind::File::executable: bool
+pub agentkit_sandbox_proto::tar::TarEntryKind::File::size: u64
+pub agentkit_sandbox_proto::tar::TarEntryKind::Symlink
+pub agentkit_sandbox_proto::tar::TarEntryKind::Symlink::target: alloc::string::String
+pub enum agentkit_sandbox_proto::tar::TarError
+pub agentkit_sandbox_proto::tar::TarError::BelowLink
+pub agentkit_sandbox_proto::tar::TarError::ContentTooLarge
+pub agentkit_sandbox_proto::tar::TarError::Duplicate
+pub agentkit_sandbox_proto::tar::TarError::FileTooLarge
+pub agentkit_sandbox_proto::tar::TarError::FileTooLarge::size: u64
+pub agentkit_sandbox_proto::tar::TarError::Header(&'static str)
+pub agentkit_sandbox_proto::tar::TarError::InvalidPath
+pub agentkit_sandbox_proto::tar::TarError::LinkTarget
+pub agentkit_sandbox_proto::tar::TarError::Pax(&'static str)
+pub agentkit_sandbox_proto::tar::TarError::TooManyEntries
+pub agentkit_sandbox_proto::tar::TarError::TrailingData
+pub agentkit_sandbox_proto::tar::TarError::Truncated
+pub agentkit_sandbox_proto::tar::TarError::UnsupportedType(u8)
+impl agentkit_sandbox_proto::tar::TarError
+pub fn agentkit_sandbox_proto::tar::TarError::is_too_large(&self) -> bool
+impl<E> core::convert::From<agentkit_sandbox_proto::tar::TarError> for agentkit_sandbox_proto::tar::TarFailure<E>
+pub fn agentkit_sandbox_proto::tar::TarFailure<E>::from(agentkit_sandbox_proto::tar::TarError) -> Self
+pub enum agentkit_sandbox_proto::tar::TarFailure<E>
+pub agentkit_sandbox_proto::tar::TarFailure::Archive(agentkit_sandbox_proto::tar::TarError)
+pub agentkit_sandbox_proto::tar::TarFailure::Visitor(E)
+impl<E> core::convert::From<agentkit_sandbox_proto::tar::TarError> for agentkit_sandbox_proto::tar::TarFailure<E>
+pub fn agentkit_sandbox_proto::tar::TarFailure<E>::from(agentkit_sandbox_proto::tar::TarError) -> Self
+pub struct agentkit_sandbox_proto::tar::TarBuilder
+impl agentkit_sandbox_proto::tar::TarBuilder
+pub fn agentkit_sandbox_proto::tar::TarBuilder::bytes(self, &[u8]) -> Self
+pub fn agentkit_sandbox_proto::tar::TarBuilder::dir(self, &str) -> Self
+pub fn agentkit_sandbox_proto::tar::TarBuilder::file(self, &str, bool, &[u8]) -> Self
+pub fn agentkit_sandbox_proto::tar::TarBuilder::finish(self) -> alloc::vec::Vec<u8>
+pub fn agentkit_sandbox_proto::tar::TarBuilder::header(u8, &str, &str, &str, u32, u64) -> [u8; 512]
+pub fn agentkit_sandbox_proto::tar::TarBuilder::new() -> Self
+pub fn agentkit_sandbox_proto::tar::TarBuilder::raw(self, u8, &str, &str, u32, &[u8]) -> Self
+pub fn agentkit_sandbox_proto::tar::TarBuilder::symlink(self, &str, &str) -> Self
+pub fn agentkit_sandbox_proto::tar::TarBuilder::unfinished(self) -> alloc::vec::Vec<u8>
+pub struct agentkit_sandbox_proto::tar::TarEntry
+pub agentkit_sandbox_proto::tar::TarEntry::kind: agentkit_sandbox_proto::tar::TarEntryKind
+pub agentkit_sandbox_proto::tar::TarEntry::path: alloc::string::String
+pub struct agentkit_sandbox_proto::tar::TarReader
+impl agentkit_sandbox_proto::tar::TarReader
+pub fn agentkit_sandbox_proto::tar::TarReader::finish(&self) -> core::result::Result<agentkit_sandbox_proto::tar::TarSummary, agentkit_sandbox_proto::tar::TarError>
+pub fn agentkit_sandbox_proto::tar::TarReader::new() -> Self
+pub fn agentkit_sandbox_proto::tar::TarReader::push<V: agentkit_sandbox_proto::tar::TarVisitor>(&mut self, &[u8], &mut V) -> core::result::Result<(), agentkit_sandbox_proto::tar::TarFailure<<V as agentkit_sandbox_proto::tar::TarVisitor>::Error>>
+impl core::default::Default for agentkit_sandbox_proto::tar::TarReader
+pub fn agentkit_sandbox_proto::tar::TarReader::default() -> Self
+pub struct agentkit_sandbox_proto::tar::TarSummary
+pub agentkit_sandbox_proto::tar::TarSummary::content_bytes: u64
+pub agentkit_sandbox_proto::tar::TarSummary::entries: usize
+pub const agentkit_sandbox_proto::tar::BLOCK_BYTES: usize
+pub const agentkit_sandbox_proto::tar::CONTENT_MAX_BYTES: u64
+pub const agentkit_sandbox_proto::tar::ENTRIES_MAX: usize
+pub const agentkit_sandbox_proto::tar::FILE_MAX_BYTES: u64
+pub const agentkit_sandbox_proto::tar::PAX_MAX_BYTES: u64
+pub trait agentkit_sandbox_proto::tar::TarVisitor
+pub type agentkit_sandbox_proto::tar::TarVisitor::Error
+pub fn agentkit_sandbox_proto::tar::TarVisitor::data(&mut self, &[u8]) -> core::result::Result<(), Self::Error>
+pub fn agentkit_sandbox_proto::tar::TarVisitor::end_file(&mut self) -> core::result::Result<(), Self::Error>
+pub fn agentkit_sandbox_proto::tar::TarVisitor::entry(&mut self, &agentkit_sandbox_proto::tar::TarEntry) -> core::result::Result<(), Self::Error>
 pub mod agentkit_sandbox_proto::validate
 pub const agentkit_sandbox_proto::validate::MACHINE_DIR_NAME_BYTES: usize
 pub const agentkit_sandbox_proto::validate::OPERATION_ID_MAX_BYTES: usize
@@ -337,6 +494,7 @@ pub fn agentkit_sandbox_proto::frame::FrameDecoder::push(&mut self, &[u8])
 pub const agentkit_sandbox_proto::CONTROL_MAX_BYTES: usize
 pub const agentkit_sandbox_proto::DATA_MAX_BYTES: usize
 pub const agentkit_sandbox_proto::MACHINE_DIR_NAME_BYTES: usize
+pub const agentkit_sandbox_proto::MIN_PROTOCOL_VERSION: u32
 pub const agentkit_sandbox_proto::PROTOCOL_VERSION: u32
 pub fn agentkit_sandbox_proto::data_frames(u64, &[u8]) -> impl core::iter::traits::iterator::Iterator<Item = agentkit_sandbox_proto::frame::DataFrame> + '_
 pub fn agentkit_sandbox_proto::encode_control<T: serde_core::ser::Serialize>(&T) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_sandbox_proto::frame::FrameError>

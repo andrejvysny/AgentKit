@@ -45,6 +45,7 @@ pub fn starter(data_dir: PathBuf, digest: &str) -> Starter {
             home_root: home,
             env_file,
             shell: PathBuf::from("/bin/bash"),
+            ripgrep: ripgrep(),
             shim_addr: SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)),
             mode: ProcessMode::Embedded,
         };
@@ -52,4 +53,15 @@ pub fn starter(data_dir: PathBuf, digest: &str) -> Starter {
             let _ = agentkit_sandboxd::run(config).await;
         })
     })
+}
+
+/// The host's ripgrep for the embedded supervisor: from `PATH`, else
+/// `/usr/bin/rg`.
+fn ripgrep() -> PathBuf {
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .map(|dir| dir.join("rg"))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| PathBuf::from("/usr/bin/rg"))
 }

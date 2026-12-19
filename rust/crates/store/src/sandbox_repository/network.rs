@@ -4,8 +4,8 @@ use super::codec::{GRANT_COLUMNS, REQUEST_COLUMNS, grant_from, int, request_from
 use super::{Work, workspaces};
 use crate::memory_codec::wire;
 use agentkit_workspaces::{
-    DenialRecord, GrantId, NetworkGrant, NetworkRequest, RepositoryError, RequestDecided,
-    RequestDecision, RequestId, RequestState, WorkspaceId,
+    DenialRecord, GrantId, GrantSource, HostPort, NetworkGrant, NetworkRequest, OwnerGrants,
+    RepositoryError, RequestDecided, RequestDecision, RequestId, RequestState, WorkspaceId,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -75,6 +75,66 @@ pub(super) fn revoke_grant(db: &Connection, id: &GrantId, now: i64) -> Work<Netw
     grant(db, id)?.ok_or_else(|| RepositoryError::GrantNotFound(id.clone()).into())
 }
 
+/// The input rules of `insert_owner_grants`, before any stored state.
+fn check_owner_batch(workspace_id: &WorkspaceId, grants: &[NetworkGrant]) -> Work<()> {
+    for (n, grant) in grants.iter().enumerate() {
+        if !grant.is_active() {
+            return Err(invalid("a revoked grant cannot be inserted").into());
+        }
+        if grant.source != GrantSource::Owner {
+            return Err(invalid("a batch holds owner grants only").into());
+        }
+        if &grant.workspace_id != workspace_id {
+            return Err(invalid("every grant must name the batch's workspace").into());
+        }
+        let earlier = &grants[..n];
+        if earlier.iter().any(|other| other.id == grant.id) {
+            return Err(invalid(format!("grant id {} repeats in the batch", grant.id)).into());
+        }
+        if earlier.iter().any(|other| other.target == grant.target) {
+            return Err(invalid(format!("target {} repeats in the batch", grant.target)).into());
+        }
+    }
+    Ok(())
+}
+
+/// Owner grants of several targets in the caller's one transaction: a
+/// refusal part way returns through the dropped transaction, so nothing
+/// the batch wrote persists.
+pub(super) fn insert_owner_grants(
+    db: &Connection,
+    workspace_id: &WorkspaceId,
+    grants: &[NetworkGrant],
+) -> Work<OwnerGrants> {
+    workspaces::require(db, workspace_id)?;
+    check_owner_batch(workspace_id, grants)?;
+    let mut outcome = OwnerGrants::default();
+    for grant in grants {
+        let granted = if let Some(existing) = active_for(db, grant)? {
+            existing
+        } else if let Some(rejected) =
+            request_in(db, workspace_id, &grant.target, RequestState::Rejected)?
+        {
+            outcome.skipped.push(rejected);
+            continue;
+        } else {
+            insert_grant(db, grant)?
+        };
+        if let Some(mut pending) =
+            request_in(db, workspace_id, &grant.target, RequestState::Pending)?
+        {
+            pending.state = RequestState::Approved;
+            db.execute(
+                "UPDATE sandbox_network_request SET state=? WHERE id=?",
+                params![wire(&pending.state), pending.id.as_str()],
+            )?;
+            outcome.settled.push(pending);
+        }
+        outcome.granted.push(granted);
+    }
+    Ok(outcome)
+}
+
 pub(super) fn active_grants(
     db: &Connection,
     workspace_id: &WorkspaceId,
@@ -91,6 +151,27 @@ pub(super) fn active_grants(
 fn request(db: &Connection, id: &RequestId) -> Work<Option<NetworkRequest>> {
     let sql = format!("SELECT {REQUEST_COLUMNS} FROM sandbox_network_request WHERE id=?");
     Ok(db.query_row(&sql, [id.as_str()], request_from).optional()?)
+}
+
+/// The request of a target in `state` (`Pending` or `Rejected`): at most
+/// one such request exists per target.
+fn request_in(
+    db: &Connection,
+    workspace_id: &WorkspaceId,
+    target: &HostPort,
+    state: RequestState,
+) -> Work<Option<NetworkRequest>> {
+    let sql = format!(
+        "SELECT {REQUEST_COLUMNS} FROM sandbox_network_request \
+         WHERE workspace_id=? AND host=? AND port=? AND state=?"
+    );
+    let args = params![
+        workspace_id.as_str(),
+        target.host(),
+        target.port(),
+        wire(&state)
+    ];
+    Ok(db.query_row(&sql, args, request_from).optional()?)
 }
 
 /// The pending or rejected request of a target: at most one exists.
@@ -201,15 +282,17 @@ pub(super) fn decide(
     Ok(RequestDecided { request, grant })
 }
 
-pub(super) fn pending_requests(
+/// The requests of a workspace in `state`, by `first_seen` then id.
+pub(super) fn requests(
     db: &Connection,
     workspace_id: &WorkspaceId,
+    state: RequestState,
 ) -> Work<Vec<NetworkRequest>> {
     let sql = format!(
         "SELECT {REQUEST_COLUMNS} FROM sandbox_network_request \
-         WHERE workspace_id=? AND state='pending' ORDER BY first_seen, id"
+         WHERE workspace_id=? AND state=? ORDER BY first_seen, id"
     );
     let mut statement = db.prepare(&sql)?;
-    let rows = statement.query_map([workspace_id.as_str()], request_from)?;
+    let rows = statement.query_map(params![workspace_id.as_str(), wire(&state)], request_from)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

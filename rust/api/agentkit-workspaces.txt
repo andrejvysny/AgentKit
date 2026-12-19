@@ -1,6 +1,12 @@
 pub mod agentkit_workspaces
 pub enum agentkit_workspaces::ByteSource
 pub agentkit_workspaces::ByteSource::Inline(alloc::vec::Vec<u8>)
+pub enum agentkit_workspaces::CloneState
+pub agentkit_workspaces::CloneState::Ended
+pub agentkit_workspaces::CloneState::Ready
+impl agentkit_workspaces::CloneState
+pub fn agentkit_workspaces::CloneState::as_str(self) -> &'static str
+pub fn agentkit_workspaces::CloneState::parse(&str) -> core::option::Option<Self>
 pub enum agentkit_workspaces::ComputerLifetime
 pub agentkit_workspaces::ComputerLifetime::Disposable
 pub agentkit_workspaces::ComputerLifetime::Personal
@@ -40,25 +46,62 @@ pub agentkit_workspaces::MemberRole::Reader
 pub enum agentkit_workspaces::NetworkDecision
 pub agentkit_workspaces::NetworkDecision::Approve
 pub agentkit_workspaces::NetworkDecision::Reject
+pub enum agentkit_workspaces::NetworkPreset
+pub agentkit_workspaces::NetworkPreset::Cargo
+pub agentkit_workspaces::NetworkPreset::Github
+pub agentkit_workspaces::NetworkPreset::Npm
+pub agentkit_workspaces::NetworkPreset::Pip
+impl agentkit_workspaces::NetworkPreset
+pub const agentkit_workspaces::NetworkPreset::ALL: [Self; 4]
+pub fn agentkit_workspaces::NetworkPreset::hosts(self) -> &'static [&'static str]
+pub fn agentkit_workspaces::NetworkPreset::name(self) -> &'static str
+pub fn agentkit_workspaces::NetworkPreset::targets(self) -> alloc::vec::Vec<agentkit_workspaces::HostPort>
+impl core::fmt::Display for agentkit_workspaces::NetworkPreset
+pub fn agentkit_workspaces::NetworkPreset::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::str::traits::FromStr for agentkit_workspaces::NetworkPreset
+pub type agentkit_workspaces::NetworkPreset::Err = agentkit_workspaces::NetworkPresetError
+pub fn agentkit_workspaces::NetworkPreset::from_str(&str) -> core::result::Result<Self, Self::Err>
+pub enum agentkit_workspaces::NetworkPresetError
+pub agentkit_workspaces::NetworkPresetError::Unknown(alloc::string::String)
 pub enum agentkit_workspaces::NetworkProfile
 pub agentkit_workspaces::NetworkProfile::Development
 pub agentkit_workspaces::NetworkProfile::Sensitive
 pub agentkit_workspaces::NetworkProfile::Standard
 impl agentkit_workspaces::NetworkProfile
 pub fn agentkit_workspaces::NetworkProfile::targets(self) -> alloc::vec::Vec<agentkit_workspaces::HostPort>
+pub enum agentkit_workspaces::ObjectFormat
+pub agentkit_workspaces::ObjectFormat::Sha1
+pub agentkit_workspaces::ObjectFormat::Sha256
+impl agentkit_workspaces::ObjectFormat
+pub fn agentkit_workspaces::ObjectFormat::as_str(self) -> &'static str
+pub fn agentkit_workspaces::ObjectFormat::hex_len(self) -> usize
+pub fn agentkit_workspaces::ObjectFormat::parse(&str) -> core::option::Option<Self>
+pub enum agentkit_workspaces::ObjectIdError
+pub agentkit_workspaces::ObjectIdError::Length
+pub agentkit_workspaces::ObjectIdError::Length::expected: usize
+pub agentkit_workspaces::ObjectIdError::Length::found: usize
+pub agentkit_workspaces::ObjectIdError::NotLowercaseHex
 pub enum agentkit_workspaces::OperationKind
 pub agentkit_workspaces::OperationKind::Exec
 pub agentkit_workspaces::OperationKind::Exec::command: alloc::string::String
 pub agentkit_workspaces::OperationKind::Exec::cwd: agentkit_workspaces::RelPath
 pub agentkit_workspaces::OperationKind::Exec::output_limit: agentkit_workspaces::OutputLimit
 pub agentkit_workspaces::OperationKind::Exec::timeout_ms: u64
+pub agentkit_workspaces::OperationKind::Unpack
+pub agentkit_workspaces::OperationKind::Unpack::path: agentkit_workspaces::RelPath
+pub agentkit_workspaces::OperationKind::Unpack::root: agentkit_workspaces::PathRoot
+pub agentkit_workspaces::OperationKind::Unpack::sha256: agentkit_workspaces::Sha256
+pub agentkit_workspaces::OperationKind::Unpack::size: u64
+pub agentkit_workspaces::OperationKind::Unpack::source: agentkit_workspaces::ArchiveSource
 pub agentkit_workspaces::OperationKind::WriteFile
 pub agentkit_workspaces::OperationKind::WriteFile::bytes: agentkit_workspaces::ByteSource
+pub agentkit_workspaces::OperationKind::WriteFile::expected_sha256: core::option::Option<agentkit_workspaces::Sha256>
 pub agentkit_workspaces::OperationKind::WriteFile::mode: agentkit_workspaces::FileMode
 pub agentkit_workspaces::OperationKind::WriteFile::path: agentkit_workspaces::RelPath
 pub agentkit_workspaces::OperationKind::WriteFile::root: agentkit_workspaces::PathRoot
 pub agentkit_workspaces::OperationKind::WriteFile::sha256: agentkit_workspaces::Sha256
 impl agentkit_workspaces::OperationKind
+pub fn agentkit_workspaces::OperationKind::guest_protocol(&self) -> u32
 pub fn agentkit_workspaces::OperationKind::tag(&self) -> agentkit_workspaces::OperationKindTag
 pub enum agentkit_workspaces::OperationKindTag
 pub agentkit_workspaces::OperationKindTag::Exec
@@ -95,20 +138,74 @@ pub fn agentkit_workspaces::OperationState::is_terminal(&self) -> bool
 pub enum agentkit_workspaces::OrphanReason
 pub agentkit_workspaces::OrphanReason::Deleted
 pub agentkit_workspaces::OrphanReason::NoRecord
+pub enum agentkit_workspaces::PatchChange
+pub agentkit_workspaces::PatchChange::Added
+pub agentkit_workspaces::PatchChange::Deleted
+pub agentkit_workspaces::PatchChange::Modified
+pub enum agentkit_workspaces::PatchContent
+pub agentkit_workspaces::PatchContent::Binary
+pub agentkit_workspaces::PatchContent::Binary::new_size: core::option::Option<u64>
+pub agentkit_workspaces::PatchContent::Binary::old_size: core::option::Option<u64>
+pub agentkit_workspaces::PatchContent::None
+pub agentkit_workspaces::PatchContent::Text
+pub agentkit_workspaces::PatchContent::Text::added: u64
+pub agentkit_workspaces::PatchContent::Text::removed: u64
+pub enum agentkit_workspaces::PatchFlag
+pub agentkit_workspaces::PatchFlag::AgentInstructions
+pub agentkit_workspaces::PatchFlag::Automation
+pub agentkit_workspaces::PatchFlag::BecomesExecutable
+pub agentkit_workspaces::PatchFlag::GitMetadata
+pub enum agentkit_workspaces::PatchRefusalReason
+pub agentkit_workspaces::PatchRefusalReason::GitDir
+pub agentkit_workspaces::PatchRefusalReason::Gitlink
+pub agentkit_workspaces::PatchRefusalReason::Grammar
+pub agentkit_workspaces::PatchRefusalReason::Mode
+pub agentkit_workspaces::PatchRefusalReason::PathCollision
+pub agentkit_workspaces::PatchRefusalReason::PathEscape
+pub agentkit_workspaces::PatchRefusalReason::Symlink
+pub agentkit_workspaces::PatchRefusalReason::TooLarge
+impl agentkit_workspaces::PatchRefusalReason
+pub fn agentkit_workspaces::PatchRefusalReason::as_str(self) -> &'static str
 pub enum agentkit_workspaces::PathRoot
 pub agentkit_workspaces::PathRoot::Home
 pub agentkit_workspaces::PathRoot::Workspace
 impl agentkit_workspaces::PathRoot
 pub fn agentkit_workspaces::PathRoot::guest_dir(self) -> &'static str
+pub enum agentkit_workspaces::RecordedItem
+pub agentkit_workspaces::RecordedItem::R1
+pub agentkit_workspaces::RecordedItem::R2
+pub agentkit_workspaces::RecordedItem::R3
+pub agentkit_workspaces::RecordedItem::R4
+pub agentkit_workspaces::RecordedItem::R5
+pub agentkit_workspaces::RecordedItem::R6
+pub agentkit_workspaces::RecordedItem::R7
+pub agentkit_workspaces::RecordedItem::R8
+pub agentkit_workspaces::RecordedItem::R9
 pub enum agentkit_workspaces::RelPathError
 pub agentkit_workspaces::RelPathError::Absolute
 pub agentkit_workspaces::RelPathError::EscapesRoot
 pub agentkit_workspaces::RelPathError::Nul
 pub agentkit_workspaces::RelPathError::SegmentTooLong(usize)
 pub agentkit_workspaces::RelPathError::TooLong(usize)
+pub enum agentkit_workspaces::RepoPathRefusal
+pub agentkit_workspaces::RepoPathRefusal::Absolute
+pub agentkit_workspaces::RepoPathRefusal::Backslash
+pub agentkit_workspaces::RepoPathRefusal::DotPart
+pub agentkit_workspaces::RepoPathRefusal::Empty
+pub agentkit_workspaces::RepoPathRefusal::GitDir
+pub agentkit_workspaces::RepoPathRefusal::Nul
+pub agentkit_workspaces::RepoPathRefusal::TooLong
+impl agentkit_workspaces::RepoPathRefusal
+pub fn agentkit_workspaces::RepoPathRefusal::is_git_dir(self) -> bool
 pub enum agentkit_workspaces::RepositoryError
 pub agentkit_workspaces::RepositoryError::Backend
 pub agentkit_workspaces::RepositoryError::Backend::reason: alloc::string::String
+pub agentkit_workspaces::RepositoryError::CloneConflict
+pub agentkit_workspaces::RepositoryError::CloneConflict::folder: agentkit_workspaces::RelPath
+pub agentkit_workspaces::RepositoryError::CloneConflict::workspace_id: agentkit_workspaces::WorkspaceId
+pub agentkit_workspaces::RepositoryError::CloneNotFound
+pub agentkit_workspaces::RepositoryError::CloneNotFound::folder: agentkit_workspaces::RelPath
+pub agentkit_workspaces::RepositoryError::CloneNotFound::workspace_id: agentkit_workspaces::WorkspaceId
 pub agentkit_workspaces::RepositoryError::GrantNotFound(agentkit_workspaces::GrantId)
 pub agentkit_workspaces::RepositoryError::InvalidInput
 pub agentkit_workspaces::RepositoryError::InvalidInput::reason: alloc::string::String
@@ -130,6 +227,9 @@ pub agentkit_workspaces::RepositoryError::RequestNotFound(agentkit_workspaces::R
 pub agentkit_workspaces::RepositoryError::RequestNotPending
 pub agentkit_workspaces::RepositoryError::RequestNotPending::request_id: agentkit_workspaces::RequestId
 pub agentkit_workspaces::RepositoryError::RequestNotPending::state: agentkit_workspaces::RequestState
+pub agentkit_workspaces::RepositoryError::StaleCloneBase
+pub agentkit_workspaces::RepositoryError::StaleCloneBase::folder: agentkit_workspaces::RelPath
+pub agentkit_workspaces::RepositoryError::StaleCloneBase::workspace_id: agentkit_workspaces::WorkspaceId
 pub agentkit_workspaces::RepositoryError::StaleGeneration
 pub agentkit_workspaces::RepositoryError::StaleGeneration::current: agentkit_workspaces::Generation
 pub agentkit_workspaces::RepositoryError::StaleGeneration::expected: agentkit_workspaces::Generation
@@ -146,17 +246,30 @@ pub enum agentkit_workspaces::RequestState
 pub agentkit_workspaces::RequestState::Approved
 pub agentkit_workspaces::RequestState::Pending
 pub agentkit_workspaces::RequestState::Rejected
+pub enum agentkit_workspaces::SandboxBoundary
+pub agentkit_workspaces::SandboxBoundary::MicroVm
+pub agentkit_workspaces::SandboxBoundary::SharedKernel
+pub agentkit_workspaces::SandboxBoundary::UserSpaceKernel
+pub agentkit_workspaces::SandboxBoundary::VendorMicroVm
 pub enum agentkit_workspaces::SandboxError
 pub agentkit_workspaces::SandboxError::Backend
 pub agentkit_workspaces::SandboxError::Backend::reason: alloc::string::String
 pub agentkit_workspaces::SandboxError::Busy
 pub agentkit_workspaces::SandboxError::Busy::holder: agentkit_workspaces::LeaseHolder
 pub agentkit_workspaces::SandboxError::Cancelled
+pub agentkit_workspaces::SandboxError::EditNotFound
+pub agentkit_workspaces::SandboxError::EditNotFound::path: alloc::string::String
+pub agentkit_workspaces::SandboxError::EditNotUnique
+pub agentkit_workspaces::SandboxError::EditNotUnique::count: u64
+pub agentkit_workspaces::SandboxError::EditNotUnique::path: alloc::string::String
 pub agentkit_workspaces::SandboxError::Fenced
 pub agentkit_workspaces::SandboxError::Fenced::reason: alloc::string::String
 pub agentkit_workspaces::SandboxError::FileTooLarge
 pub agentkit_workspaces::SandboxError::FileTooLarge::limit: u64
 pub agentkit_workspaces::SandboxError::FileTooLarge::size: u64
+pub agentkit_workspaces::SandboxError::ImageOutdated
+pub agentkit_workspaces::SandboxError::ImageOutdated::protocol: u32
+pub agentkit_workspaces::SandboxError::ImageOutdated::required: u32
 pub agentkit_workspaces::SandboxError::ImageUnavailable
 pub agentkit_workspaces::SandboxError::ImageUnavailable::image_digest: alloc::string::String
 pub agentkit_workspaces::SandboxError::NetworkDenied
@@ -167,6 +280,8 @@ pub agentkit_workspaces::SandboxError::NotARegularFile::path: alloc::string::Str
 pub agentkit_workspaces::SandboxError::NotAttached
 pub agentkit_workspaces::SandboxError::NotFound
 pub agentkit_workspaces::SandboxError::NotFound::what: alloc::string::String
+pub agentkit_workspaces::SandboxError::NotText
+pub agentkit_workspaces::SandboxError::NotText::path: alloc::string::String
 pub agentkit_workspaces::SandboxError::OperationConflict(agentkit_workspaces::OperationId)
 pub agentkit_workspaces::SandboxError::PathOutsideWorkspace
 pub agentkit_workspaces::SandboxError::PathOutsideWorkspace::path: alloc::string::String
@@ -174,6 +289,8 @@ pub agentkit_workspaces::SandboxError::QuotaExceeded
 pub agentkit_workspaces::SandboxError::QuotaExceeded::quota_bytes: u64
 pub agentkit_workspaces::SandboxError::QuotaExceeded::used_bytes: u64
 pub agentkit_workspaces::SandboxError::Repository(agentkit_workspaces::RepositoryError)
+pub agentkit_workspaces::SandboxError::SearchLimit
+pub agentkit_workspaces::SandboxError::SearchLimit::reason: alloc::string::String
 pub agentkit_workspaces::SandboxError::StaleEpoch
 pub agentkit_workspaces::SandboxError::StaleEpoch::current: u64
 pub agentkit_workspaces::SandboxError::StaleEpoch::requested: u64
@@ -184,6 +301,15 @@ pub agentkit_workspaces::SandboxError::Unavailable
 pub agentkit_workspaces::SandboxError::Unavailable::reason: alloc::string::String
 impl agentkit_workspaces::SandboxError
 pub fn agentkit_workspaces::SandboxError::code(&self) -> &'static str
+pub enum agentkit_workspaces::SearchMode
+pub agentkit_workspaces::SearchMode::Content
+pub agentkit_workspaces::SearchMode::Count
+pub agentkit_workspaces::SearchMode::FilesWithMatches
+pub enum agentkit_workspaces::SearchStatus
+pub agentkit_workspaces::SearchStatus::InvalidPattern
+pub agentkit_workspaces::SearchStatus::Matched
+pub agentkit_workspaces::SearchStatus::NoMatch
+pub agentkit_workspaces::SearchStatus::TimedOut
 pub enum agentkit_workspaces::ServiceConfigError
 pub agentkit_workspaces::ServiceConfigError::LeaseTtlTooShort
 pub agentkit_workspaces::ServiceConfigError::LeaseTtlTooShort::gap_ms: u64
@@ -210,6 +336,19 @@ pub enum agentkit_workspaces::StopProof
 pub agentkit_workspaces::StopProof::Stopped
 pub agentkit_workspaces::StopProof::Unproven
 pub agentkit_workspaces::StopProof::Unproven::reason: alloc::string::String
+pub enum agentkit_workspaces::TreeError
+pub agentkit_workspaces::TreeError::Conflict(alloc::string::String)
+pub agentkit_workspaces::TreeError::Format(alloc::string::String)
+pub agentkit_workspaces::TreeError::InvalidPath(alloc::string::String)
+pub enum agentkit_workspaces::TreeMode
+pub agentkit_workspaces::TreeMode::Executable
+pub agentkit_workspaces::TreeMode::Gitlink
+pub agentkit_workspaces::TreeMode::Regular
+pub agentkit_workspaces::TreeMode::Symlink
+impl agentkit_workspaces::TreeMode
+pub fn agentkit_workspaces::TreeMode::as_str(self) -> &'static str
+pub fn agentkit_workspaces::TreeMode::is_file(self) -> bool
+pub fn agentkit_workspaces::TreeMode::parse(&str) -> core::option::Option<Self>
 pub enum agentkit_workspaces::WorkspaceKind
 pub agentkit_workspaces::WorkspaceKind::AgentHome
 pub agentkit_workspaces::WorkspaceKind::ChatIsolated
@@ -231,10 +370,22 @@ pub fn agentkit_workspaces::AgentId::as_str(&self) -> &str
 pub fn agentkit_workspaces::AgentId::new(impl core::convert::Into<alloc::string::String>) -> Self
 impl core::fmt::Display for agentkit_workspaces::AgentId
 pub fn agentkit_workspaces::AgentId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct agentkit_workspaces::ArchiveSource(_)
+impl agentkit_workspaces::ArchiveSource
+pub fn agentkit_workspaces::ArchiveSource::new(alloc::rcs::arc::Arc<dyn agentkit_workspaces::ArchiveBytes>) -> Self
+pub fn agentkit_workspaces::ArchiveSource::open(&self) -> core::io::error::Result<alloc::boxed::Box<(dyn alloc::io::read::Read + core::marker::Send)>>
+impl core::cmp::Eq for agentkit_workspaces::ArchiveSource
+impl core::cmp::PartialEq for agentkit_workspaces::ArchiveSource
+pub fn agentkit_workspaces::ArchiveSource::eq(&self, &Self) -> bool
+impl core::fmt::Debug for agentkit_workspaces::ArchiveSource
+pub fn agentkit_workspaces::ArchiveSource::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct agentkit_workspaces::BackendDescriptor
+pub agentkit_workspaces::BackendDescriptor::boundary: agentkit_workspaces::SandboxBoundary
+pub agentkit_workspaces::BackendDescriptor::boundary_verified: bool
 pub agentkit_workspaces::BackendDescriptor::enforces_disk_quota: bool
 pub agentkit_workspaces::BackendDescriptor::kind: alloc::string::String
 pub agentkit_workspaces::BackendDescriptor::supports_status_after_host_loss: bool
+pub agentkit_workspaces::BackendDescriptor::unmet: alloc::vec::Vec<agentkit_workspaces::RecordedItem>
 pub struct agentkit_workspaces::BackendResource
 pub agentkit_workspaces::BackendResource::has_storage: bool
 pub agentkit_workspaces::BackendResource::running: core::option::Option<agentkit_workspaces::Generation>
@@ -244,6 +395,22 @@ pub agentkit_workspaces::Binding::folder: core::option::Option<agentkit_workspac
 pub agentkit_workspaces::Binding::key: agentkit_workspaces::WorkspaceKey
 pub agentkit_workspaces::Binding::kind: agentkit_workspaces::WorkspaceKind
 pub agentkit_workspaces::Binding::owner_scope: alloc::string::String
+pub struct agentkit_workspaces::CloneRecord
+pub agentkit_workspaces::CloneRecord::base_commit: agentkit_workspaces::ObjectId
+pub agentkit_workspaces::CloneRecord::base_tree: agentkit_workspaces::ObjectId
+pub agentkit_workspaces::CloneRecord::copy_in_operation: agentkit_workspaces::OperationId
+pub agentkit_workspaces::CloneRecord::copy_in_sha256: agentkit_workspaces::Sha256
+pub agentkit_workspaces::CloneRecord::created_at: i64
+pub agentkit_workspaces::CloneRecord::export_base_tree: agentkit_workspaces::ObjectId
+pub agentkit_workspaces::CloneRecord::folder: agentkit_workspaces::RelPath
+pub agentkit_workspaces::CloneRecord::guest_base_commit: agentkit_workspaces::ObjectId
+pub agentkit_workspaces::CloneRecord::host_base_commit: agentkit_workspaces::ObjectId
+pub agentkit_workspaces::CloneRecord::object_format: agentkit_workspaces::ObjectFormat
+pub agentkit_workspaces::CloneRecord::state: agentkit_workspaces::CloneState
+pub agentkit_workspaces::CloneRecord::updated_at: i64
+pub agentkit_workspaces::CloneRecord::workspace_id: agentkit_workspaces::WorkspaceId
+impl agentkit_workspaces::CloneRecord
+pub fn agentkit_workspaces::CloneRecord::same_clone(&self, &agentkit_workspaces::CloneRecord) -> bool
 pub struct agentkit_workspaces::ComputerBinding
 impl agentkit_workspaces::ComputerBinding
 pub fn agentkit_workspaces::ComputerBinding::binding(&self) -> &agentkit_workspaces::Binding
@@ -266,6 +433,19 @@ pub agentkit_workspaces::DenialRecord::workspace_id: agentkit_workspaces::Worksp
 pub struct agentkit_workspaces::DispatchAck
 pub agentkit_workspaces::DispatchAck::existing: bool
 pub agentkit_workspaces::DispatchAck::state: agentkit_workspaces::OperationState
+pub struct agentkit_workspaces::EditApplied
+pub agentkit_workspaces::EditApplied::read_sha256: agentkit_workspaces::Sha256
+pub agentkit_workspaces::EditApplied::replacements: u64
+pub agentkit_workspaces::EditApplied::sha256: agentkit_workspaces::Sha256
+pub agentkit_workspaces::EditApplied::size: u64
+pub struct agentkit_workspaces::EditOutcome
+pub agentkit_workspaces::EditOutcome::applied: core::option::Option<agentkit_workspaces::EditApplied>
+pub agentkit_workspaces::EditOutcome::outcome: agentkit_workspaces::OperationOutcome
+pub struct agentkit_workspaces::EditRequest
+pub agentkit_workspaces::EditRequest::file: agentkit_workspaces::FileRef
+pub agentkit_workspaces::EditRequest::new_string: alloc::string::String
+pub agentkit_workspaces::EditRequest::old_string: alloc::string::String
+pub agentkit_workspaces::EditRequest::replace_all: bool
 pub struct agentkit_workspaces::ExecRequest
 pub agentkit_workspaces::ExecRequest::command: alloc::string::String
 pub agentkit_workspaces::ExecRequest::directory: core::option::Option<agentkit_workspaces::RelPath>
@@ -282,6 +462,7 @@ pub struct agentkit_workspaces::FileChunk
 pub agentkit_workspaces::FileChunk::binary: bool
 pub agentkit_workspaces::FileChunk::bytes: alloc::vec::Vec<u8>
 pub agentkit_workspaces::FileChunk::eof: bool
+pub agentkit_workspaces::FileChunk::mode: core::option::Option<u32>
 pub agentkit_workspaces::FileChunk::mtime_ms: i64
 pub agentkit_workspaces::FileChunk::size: u64
 pub struct agentkit_workspaces::FileMode(_)
@@ -301,6 +482,15 @@ pub agentkit_workspaces::FileRef::path: agentkit_workspaces::RelPath
 pub agentkit_workspaces::FileRef::root: agentkit_workspaces::PathRoot
 impl agentkit_workspaces::FileRef
 pub fn agentkit_workspaces::FileRef::workspace(agentkit_workspaces::RelPath) -> Self
+pub struct agentkit_workspaces::FindFiles
+pub agentkit_workspaces::FindFiles::max_results: u32
+pub agentkit_workspaces::FindFiles::path: agentkit_workspaces::RelPath
+pub agentkit_workspaces::FindFiles::pattern: alloc::string::String
+pub agentkit_workspaces::FindFiles::root: agentkit_workspaces::PathRoot
+pub struct agentkit_workspaces::FoundFiles
+pub agentkit_workspaces::FoundFiles::paths: alloc::vec::Vec<agentkit_workspaces::RelPath>
+pub agentkit_workspaces::FoundFiles::status: agentkit_workspaces::SearchStatus
+pub agentkit_workspaces::FoundFiles::truncated: bool
 pub struct agentkit_workspaces::Generation(pub u64)
 impl agentkit_workspaces::Generation
 pub const agentkit_workspaces::Generation::FIRST: agentkit_workspaces::Generation
@@ -396,6 +586,20 @@ pub agentkit_workspaces::NewWorkspace::key: agentkit_workspaces::WorkspaceKey
 pub agentkit_workspaces::NewWorkspace::kind: agentkit_workspaces::WorkspaceKind
 pub agentkit_workspaces::NewWorkspace::now: i64
 pub agentkit_workspaces::NewWorkspace::owner_scope: alloc::string::String
+pub struct agentkit_workspaces::ObjectId(_)
+impl agentkit_workspaces::ObjectId
+pub fn agentkit_workspaces::ObjectId::as_str(&self) -> &str
+pub fn agentkit_workspaces::ObjectId::format(&self) -> agentkit_workspaces::ObjectFormat
+pub fn agentkit_workspaces::ObjectId::is_zero(&self) -> bool
+pub fn agentkit_workspaces::ObjectId::parse(agentkit_workspaces::ObjectFormat, &str) -> core::result::Result<Self, agentkit_workspaces::ObjectIdError>
+pub fn agentkit_workspaces::ObjectId::parse_any(&str) -> core::result::Result<Self, agentkit_workspaces::ObjectIdError>
+impl core::convert::From<agentkit_workspaces::ObjectId> for alloc::string::String
+pub fn alloc::string::String::from(agentkit_workspaces::ObjectId) -> Self
+impl core::convert::TryFrom<alloc::string::String> for agentkit_workspaces::ObjectId
+pub type agentkit_workspaces::ObjectId::Error = agentkit_workspaces::ObjectIdError
+pub fn agentkit_workspaces::ObjectId::try_from(alloc::string::String) -> core::result::Result<Self, Self::Error>
+impl core::fmt::Display for agentkit_workspaces::ObjectId
+pub fn agentkit_workspaces::ObjectId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct agentkit_workspaces::Observation
 pub agentkit_workspaces::Observation::eof: bool
 pub agentkit_workspaces::Observation::next_seq: u64
@@ -473,6 +677,32 @@ pub agentkit_workspaces::OutputLimit::max_lines: core::option::Option<u64>
 impl agentkit_workspaces::OutputLimit
 pub const agentkit_workspaces::OutputLimit::LOG: agentkit_workspaces::OutputLimit
 pub const agentkit_workspaces::OutputLimit::MODEL: agentkit_workspaces::OutputLimit
+pub struct agentkit_workspaces::OwnerGrants
+pub agentkit_workspaces::OwnerGrants::granted: alloc::vec::Vec<agentkit_workspaces::NetworkGrant>
+pub agentkit_workspaces::OwnerGrants::settled: alloc::vec::Vec<agentkit_workspaces::NetworkRequest>
+pub agentkit_workspaces::OwnerGrants::skipped: alloc::vec::Vec<agentkit_workspaces::NetworkRequest>
+pub struct agentkit_workspaces::PatchBase
+impl agentkit_workspaces::PatchBase
+pub fn agentkit_workspaces::PatchBase::format(&self) -> agentkit_workspaces::ObjectFormat
+pub fn agentkit_workspaces::PatchBase::new(agentkit_workspaces::ObjectFormat, &[agentkit_workspaces::TreeEntry]) -> Self
+pub struct agentkit_workspaces::PatchFile
+pub agentkit_workspaces::PatchFile::change: agentkit_workspaces::PatchChange
+pub agentkit_workspaces::PatchFile::content: agentkit_workspaces::PatchContent
+pub agentkit_workspaces::PatchFile::flags: alloc::vec::Vec<agentkit_workspaces::PatchFlag>
+pub agentkit_workspaces::PatchFile::new_mode: core::option::Option<agentkit_workspaces::TreeMode>
+pub agentkit_workspaces::PatchFile::old_mode: core::option::Option<agentkit_workspaces::TreeMode>
+pub agentkit_workspaces::PatchFile::path: alloc::string::String
+pub struct agentkit_workspaces::PatchRefusal
+pub agentkit_workspaces::PatchRefusal::detail: alloc::string::String
+pub agentkit_workspaces::PatchRefusal::path: core::option::Option<alloc::string::String>
+pub agentkit_workspaces::PatchRefusal::reason: agentkit_workspaces::PatchRefusalReason
+impl agentkit_workspaces::PatchRefusal
+pub fn agentkit_workspaces::PatchRefusal::code(&self) -> &'static str
+#[non_exhaustive] pub struct agentkit_workspaces::PresetGrant
+pub agentkit_workspaces::PresetGrant::grants: alloc::vec::Vec<agentkit_workspaces::NetworkGrant>
+pub agentkit_workspaces::PresetGrant::preset: agentkit_workspaces::NetworkPreset
+pub agentkit_workspaces::PresetGrant::settled: alloc::vec::Vec<agentkit_workspaces::NetworkRequest>
+pub agentkit_workspaces::PresetGrant::skipped: alloc::vec::Vec<agentkit_workspaces::NetworkRequest>
 pub struct agentkit_workspaces::QuiesceReport
 pub agentkit_workspaces::QuiesceReport::fenced: alloc::vec::Vec<agentkit_workspaces::WorkspaceId>
 pub agentkit_workspaces::QuiesceReport::stopped: alloc::vec::Vec<agentkit_workspaces::WorkspaceId>
@@ -528,6 +758,25 @@ pub fn agentkit_workspaces::ResourceLimits::default() -> Self
 pub struct agentkit_workspaces::RunningOperation
 pub agentkit_workspaces::RunningOperation::holder: core::option::Option<agentkit_workspaces::LeaseHolder>
 pub agentkit_workspaces::RunningOperation::operation: agentkit_workspaces::Operation
+pub struct agentkit_workspaces::SearchFiles
+pub agentkit_workspaces::SearchFiles::after_context: u32
+pub agentkit_workspaces::SearchFiles::before_context: u32
+pub agentkit_workspaces::SearchFiles::case_insensitive: bool
+pub agentkit_workspaces::SearchFiles::file_type: core::option::Option<alloc::string::String>
+pub agentkit_workspaces::SearchFiles::glob: core::option::Option<alloc::string::String>
+pub agentkit_workspaces::SearchFiles::head_limit: core::option::Option<u64>
+pub agentkit_workspaces::SearchFiles::line_numbers: bool
+pub agentkit_workspaces::SearchFiles::max_bytes: u64
+pub agentkit_workspaces::SearchFiles::mode: agentkit_workspaces::SearchMode
+pub agentkit_workspaces::SearchFiles::multiline: bool
+pub agentkit_workspaces::SearchFiles::offset: u64
+pub agentkit_workspaces::SearchFiles::path: agentkit_workspaces::RelPath
+pub agentkit_workspaces::SearchFiles::pattern: alloc::string::String
+pub agentkit_workspaces::SearchFiles::root: agentkit_workspaces::PathRoot
+pub struct agentkit_workspaces::SearchOutput
+pub agentkit_workspaces::SearchOutput::output: alloc::vec::Vec<u8>
+pub agentkit_workspaces::SearchOutput::status: agentkit_workspaces::SearchStatus
+pub agentkit_workspaces::SearchOutput::truncated: bool
 pub struct agentkit_workspaces::ServiceConfig
 pub agentkit_workspaces::ServiceConfig::call_timeout_ms: u64
 pub agentkit_workspaces::ServiceConfig::cancel_grace_ms: u64
@@ -568,6 +817,17 @@ pub fn agentkit_workspaces::StorageUsage::is_exhausted(&self) -> bool
 pub struct agentkit_workspaces::TokioPause
 impl agentkit_workspaces::Pause for agentkit_workspaces::TokioPause
 pub fn agentkit_workspaces::TokioPause::pause<'life0, 'async_trait>(&'life0 self, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub struct agentkit_workspaces::TreeEntry
+pub agentkit_workspaces::TreeEntry::mode: agentkit_workspaces::TreeMode
+pub agentkit_workspaces::TreeEntry::oid: agentkit_workspaces::ObjectId
+pub agentkit_workspaces::TreeEntry::path: alloc::string::String
+pub struct agentkit_workspaces::UnpackRequest
+pub agentkit_workspaces::UnpackRequest::directory: agentkit_workspaces::RelPath
+pub agentkit_workspaces::UnpackRequest::sha256: agentkit_workspaces::Sha256
+pub agentkit_workspaces::UnpackRequest::size: u64
+pub agentkit_workspaces::UnpackRequest::source: agentkit_workspaces::ArchiveSource
+pub struct agentkit_workspaces::ValidatedPatch
+pub agentkit_workspaces::ValidatedPatch::files: alloc::vec::Vec<agentkit_workspaces::PatchFile>
 pub struct agentkit_workspaces::Workspace
 pub agentkit_workspaces::Workspace::created_at: i64
 pub agentkit_workspaces::Workspace::generation: agentkit_workspaces::Generation
@@ -601,17 +861,28 @@ pub async fn agentkit_workspaces::WorkspaceService::check_member(&self, &agentki
 pub async fn agentkit_workspaces::WorkspaceService::lookup(&self, &agentkit_workspaces::Binding) -> core::result::Result<core::option::Option<agentkit_workspaces::Workspace>, agentkit_workspaces::SandboxError>
 pub async fn agentkit_workspaces::WorkspaceService::resolve(&self, &agentkit_workspaces::Binding) -> core::result::Result<agentkit_workspaces::Workspace, agentkit_workspaces::SandboxError>
 impl agentkit_workspaces::WorkspaceService
+pub async fn agentkit_workspaces::WorkspaceService::advance_clone(&self, &agentkit_workspaces::Binding, &agentkit_workspaces::AgentId, &str, &agentkit_workspaces::ObjectId, &agentkit_workspaces::ObjectId, &agentkit_workspaces::ObjectId) -> core::result::Result<agentkit_workspaces::CloneRecord, agentkit_workspaces::SandboxError>
+pub async fn agentkit_workspaces::WorkspaceService::clone_record(&self, &agentkit_workspaces::Binding, &agentkit_workspaces::AgentId) -> core::result::Result<core::option::Option<agentkit_workspaces::CloneRecord>, agentkit_workspaces::SandboxError>
+pub async fn agentkit_workspaces::WorkspaceService::end_clone(&self, &agentkit_workspaces::Binding, &agentkit_workspaces::AgentId, &str) -> core::result::Result<agentkit_workspaces::CloneRecord, agentkit_workspaces::SandboxError>
+pub async fn agentkit_workspaces::WorkspaceService::record_clone(&self, &agentkit_workspaces::Binding, &agentkit_workspaces::AgentId, &str, &agentkit_workspaces::CloneRecord) -> core::result::Result<bool, agentkit_workspaces::SandboxError>
+impl agentkit_workspaces::WorkspaceService
 pub fn agentkit_workspaces::WorkspaceService::config(&self) -> &agentkit_workspaces::ServiceConfig
+pub fn agentkit_workspaces::WorkspaceService::descriptor(&self) -> agentkit_workspaces::BackendDescriptor
 pub fn agentkit_workspaces::WorkspaceService::new(alloc::rcs::arc::Arc<dyn agentkit_workspaces::WorkspaceRepository>, alloc::rcs::arc::Arc<dyn agentkit_workspaces::SandboxBackend>, alloc::rcs::arc::Arc<dyn agentkit_kernel::runtime::Runtime>, agentkit_workspaces::ServiceConfig) -> core::result::Result<Self, agentkit_workspaces::ServiceConfigError>
 pub fn agentkit_workspaces::WorkspaceService::with_pause(self, alloc::rcs::arc::Arc<dyn agentkit_workspaces::Pause>) -> Self
 impl agentkit_workspaces::WorkspaceService
 pub async fn agentkit_workspaces::WorkspaceService::copy_in(&self, &agentkit_workspaces::OpContext, &agentkit_workspaces::Binding, &str, alloc::vec::Vec<u8>) -> core::result::Result<agentkit_workspaces::OperationOutcome, agentkit_workspaces::SandboxError>
+pub async fn agentkit_workspaces::WorkspaceService::edit_file(&self, &agentkit_workspaces::OpContext, &agentkit_workspaces::Binding, agentkit_workspaces::EditRequest) -> core::result::Result<agentkit_workspaces::EditOutcome, agentkit_workspaces::SandboxError>
 pub async fn agentkit_workspaces::WorkspaceService::exec(&self, &agentkit_workspaces::OpContext, &agentkit_workspaces::Binding, agentkit_workspaces::ExecRequest) -> core::result::Result<agentkit_workspaces::OperationOutcome, agentkit_workspaces::SandboxError>
+pub async fn agentkit_workspaces::WorkspaceService::unpack(&self, &agentkit_workspaces::OpContext, &agentkit_workspaces::Binding, agentkit_workspaces::UnpackRequest) -> core::result::Result<agentkit_workspaces::OperationOutcome, agentkit_workspaces::SandboxError>
 pub async fn agentkit_workspaces::WorkspaceService::write_file(&self, &agentkit_workspaces::OpContext, &agentkit_workspaces::Binding, agentkit_workspaces::WriteRequest) -> core::result::Result<agentkit_workspaces::OperationOutcome, agentkit_workspaces::SandboxError>
 impl agentkit_workspaces::WorkspaceService
 pub async fn agentkit_workspaces::WorkspaceService::decide_request(&self, &agentkit_workspaces::WorkspaceId, &agentkit_workspaces::RequestId, agentkit_workspaces::NetworkDecision) -> core::result::Result<agentkit_workspaces::RequestDecided, agentkit_workspaces::SandboxError>
 pub async fn agentkit_workspaces::WorkspaceService::grant(&self, &agentkit_workspaces::WorkspaceId, &agentkit_workspaces::HostPort, agentkit_workspaces::GrantSource) -> core::result::Result<agentkit_workspaces::NetworkGrant, agentkit_workspaces::SandboxError>
+pub async fn agentkit_workspaces::WorkspaceService::grant_preset(&self, &agentkit_workspaces::WorkspaceId, agentkit_workspaces::NetworkPreset) -> core::result::Result<agentkit_workspaces::PresetGrant, agentkit_workspaces::SandboxError>
+pub fn agentkit_workspaces::WorkspaceService::network_presets(&self) -> &'static [agentkit_workspaces::NetworkPreset]
 pub async fn agentkit_workspaces::WorkspaceService::pending_requests(&self, &agentkit_workspaces::WorkspaceId) -> core::result::Result<alloc::vec::Vec<agentkit_workspaces::NetworkRequest>, agentkit_workspaces::SandboxError>
+pub async fn agentkit_workspaces::WorkspaceService::rejected_requests(&self, &agentkit_workspaces::WorkspaceId) -> core::result::Result<alloc::vec::Vec<agentkit_workspaces::NetworkRequest>, agentkit_workspaces::SandboxError>
 pub async fn agentkit_workspaces::WorkspaceService::revoke(&self, &agentkit_workspaces::GrantId) -> core::result::Result<agentkit_workspaces::NetworkGrant, agentkit_workspaces::SandboxError>
 impl agentkit_workspaces::WorkspaceService
 pub async fn agentkit_workspaces::WorkspaceService::delete(&self, &agentkit_workspaces::WorkspaceId) -> core::result::Result<(), agentkit_workspaces::SandboxError>
@@ -621,6 +892,10 @@ pub async fn agentkit_workspaces::WorkspaceService::stop(&self, &agentkit_worksp
 impl agentkit_workspaces::WorkspaceService
 pub async fn agentkit_workspaces::WorkspaceService::evict_idle(&self, i64) -> core::result::Result<alloc::vec::Vec<agentkit_workspaces::WorkspaceId>, agentkit_workspaces::SandboxError>
 pub async fn agentkit_workspaces::WorkspaceService::recover_all(&self) -> core::result::Result<agentkit_workspaces::RecoveryReport, agentkit_workspaces::SandboxError>
+impl agentkit_workspaces::WorkspaceService
+pub async fn agentkit_workspaces::WorkspaceService::find(&self, &agentkit_workspaces::Binding, &agentkit_workspaces::AgentId, agentkit_workspaces::FindFiles) -> core::result::Result<agentkit_workspaces::FoundFiles, agentkit_workspaces::SandboxError>
+pub async fn agentkit_workspaces::WorkspaceService::read_text(&self, &agentkit_workspaces::Binding, &agentkit_workspaces::AgentId, &agentkit_workspaces::FileRef, u64, u64) -> core::result::Result<agentkit_workspaces::FileChunk, agentkit_workspaces::SandboxError>
+pub async fn agentkit_workspaces::WorkspaceService::search(&self, &agentkit_workspaces::Binding, &agentkit_workspaces::AgentId, agentkit_workspaces::SearchFiles) -> core::result::Result<agentkit_workspaces::SearchOutput, agentkit_workspaces::SandboxError>
 impl agentkit_workspaces::WorkspaceService
 pub async fn agentkit_workspaces::WorkspaceService::list(&self, &agentkit_workspaces::Binding, &agentkit_workspaces::AgentId, &agentkit_workspaces::FileRef, u8) -> core::result::Result<agentkit_workspaces::Listing, agentkit_workspaces::SandboxError>
 pub async fn agentkit_workspaces::WorkspaceService::read_file(&self, &agentkit_workspaces::Binding, &agentkit_workspaces::AgentId, &agentkit_workspaces::FileRef, u64, u64) -> core::result::Result<agentkit_workspaces::FileChunk, agentkit_workspaces::SandboxError>
@@ -652,18 +927,36 @@ pub const agentkit_workspaces::DEFAULT_GRANTS: [(&str, u16); 0]
 pub const agentkit_workspaces::DENIALS_PER_OPERATION_MAX: usize
 pub const agentkit_workspaces::EXEC_TIMEOUT_DEFAULT_MS: u64
 pub const agentkit_workspaces::EXEC_TIMEOUT_MAX_MS: u64
+pub const agentkit_workspaces::EXIT_NO_SPACE: i32
+pub const agentkit_workspaces::EXIT_STALE: i32
+pub const agentkit_workspaces::EXIT_UNPACK_REFUSED: i32
+pub const agentkit_workspaces::EXIT_UNPACK_TOO_LARGE: i32
 pub const agentkit_workspaces::EXPORT_FILE_MAX_BYTES: u64
+pub const agentkit_workspaces::FIND_MAX_RESULTS: u32
 pub const agentkit_workspaces::HOST_MAX_BYTES: usize
 pub const agentkit_workspaces::LEASE_WAIT_MS: u64
 pub const agentkit_workspaces::LIST_DEPTH_MAX: u8
 pub const agentkit_workspaces::LIST_DEPTH_MIN: u8
 pub const agentkit_workspaces::LIST_MAX_ENTRIES: u32
 pub const agentkit_workspaces::OBSERVE_CHUNK_MAX_BYTES: u64
+pub const agentkit_workspaces::PATCH_BINARY_MAX_BYTES: u64
+pub const agentkit_workspaces::PATCH_MAX_BYTES: u64
+pub const agentkit_workspaces::PATCH_MAX_FILES: usize
 pub const agentkit_workspaces::PENDING_REQUESTS_MAX: usize
+pub const agentkit_workspaces::PRESET_PORT: u16
 pub const agentkit_workspaces::READ_FILE_MAX_BYTES: u64
+pub const agentkit_workspaces::READ_TEXT_CHUNK_MAX_BYTES: u64
 pub const agentkit_workspaces::REL_PATH_MAX_BYTES: usize
 pub const agentkit_workspaces::REL_PATH_SEGMENT_MAX_BYTES: usize
+pub const agentkit_workspaces::REPO_PATH_MAX_BYTES: usize
+pub const agentkit_workspaces::REPO_PATH_PART_MAX_BYTES: usize
+pub const agentkit_workspaces::SEARCH_CONTEXT_MAX: u32
+pub const agentkit_workspaces::SEARCH_MAX_BYTES: u64
+pub const agentkit_workspaces::SEARCH_PATTERN_MAX_BYTES: usize
+pub const agentkit_workspaces::UNPACK_STREAM_MAX_BYTES: u64
 pub const agentkit_workspaces::WRITE_FILE_MAX_BYTES: u64
+pub trait agentkit_workspaces::ArchiveBytes: core::marker::Send + core::marker::Sync
+pub fn agentkit_workspaces::ArchiveBytes::open(&self) -> core::io::error::Result<alloc::boxed::Box<(dyn alloc::io::read::Read + core::marker::Send)>>
 pub trait agentkit_workspaces::Pause: core::marker::Send + core::marker::Sync
 pub fn agentkit_workspaces::Pause::pause<'life0, 'async_trait>(&'life0 self, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 impl agentkit_workspaces::Pause for agentkit_workspaces::TokioPause
@@ -677,24 +970,32 @@ pub fn agentkit_workspaces::SandboxBackend::dispatch<'life0, 'life1, 'life2, 'as
 pub fn agentkit_workspaces::SandboxBackend::drain_denials<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::DenialBatch, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::ensure_machine<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineSpec) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::MachineHandle, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::fence<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_workspaces::SandboxBackend::find<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::FindFiles) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::FoundFiles, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_workspaces::SandboxBackend::guest_protocol<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<u32, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::inventory<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_workspaces::BackendResource>, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::list<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::ListEntries) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Listing, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::observe<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::OperationId, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Observation, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::read_file<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::ReadFile) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::FileChunk, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::reset_home<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_workspaces::SandboxBackend::search<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::MachineHandle, &'life2 agentkit_workspaces::SearchFiles) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::SearchOutput, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::stop_machine<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId, agentkit_workspaces::Generation) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::StopProof, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::SandboxBackend::storage_usage<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::StorageUsage, agentkit_workspaces::SandboxError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub trait agentkit_workspaces::WorkspaceRepository: core::marker::Send + core::marker::Sync
 pub fn agentkit_workspaces::WorkspaceRepository::acquire_lease<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId, &'life2 agentkit_workspaces::LeaseHolder, &'life3 str, i64, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::LeaseAcquire, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::add_member<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::Member) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Member, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::advance_and_unfence<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, agentkit_workspaces::Generation, agentkit_workspaces::Generation, &'life2 str, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Workspace, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_workspaces::WorkspaceRepository::advance_clone<'life0, 'life1, 'life2, 'life3, 'life4, 'life5, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, &'life2 agentkit_workspaces::RelPath, &'life3 agentkit_workspaces::ObjectId, &'life4 agentkit_workspaces::ObjectId, &'life5 agentkit_workspaces::ObjectId, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::CloneRecord, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait, 'life4: 'async_trait, 'life5: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::advance_generation<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, agentkit_workspaces::Generation, &'life2 str, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Workspace, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::break_lease<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<bool, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_workspaces::WorkspaceRepository::clone_record<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId, &'life2 agentkit_workspaces::RelPath) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<agentkit_workspaces::CloneRecord>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::create_or_get_workspace<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::NewWorkspace) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::WorkspaceUpsert, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::decide_request<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::RequestId, &'life2 agentkit_workspaces::RequestDecision) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::RequestDecided, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_workspaces::WorkspaceRepository::end_clone<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, &'life2 agentkit_workspaces::RelPath, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::CloneRecord, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::fence<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, &'life2 str, agentkit_workspaces::Generation, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Workspace, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_workspaces::WorkspaceRepository::insert_clone<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, &'life2 agentkit_workspaces::CloneRecord, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<bool, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::insert_grant<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::NetworkGrant) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::NetworkGrant, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::insert_operation<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, &'life2 agentkit_workspaces::Operation, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<bool, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_workspaces::WorkspaceRepository::insert_owner_grants<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId, &'life2 [agentkit_workspaces::NetworkGrant]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::OwnerGrants, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::last_fencing<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<u64, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::lease<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<agentkit_workspaces::LeaseInfo>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::list_active_grants<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_workspaces::NetworkGrant>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
@@ -703,6 +1004,7 @@ pub fn agentkit_workspaces::WorkspaceRepository::list_members<'life0, 'life1, 'a
 pub fn agentkit_workspaces::WorkspaceRepository::list_open_operations<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_workspaces::Operation>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::list_operations<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId, usize) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_workspaces::Operation>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::list_pending_requests<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_workspaces::NetworkRequest>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_workspaces::WorkspaceRepository::list_rejected_requests<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_workspaces::NetworkRequest>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::list_workspaces<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_workspaces::Workspace>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::mark_deleted<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Workspace, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::mark_ready<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Workspace, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
@@ -719,4 +1021,9 @@ pub fn agentkit_workspaces::WorkspaceRepository::unfence<'life0, 'life1, 'async_
 pub fn agentkit_workspaces::WorkspaceRepository::update_operation<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::LeaseToken, &'life2 agentkit_workspaces::OperationId, &'life3 agentkit_workspaces::OperationUpdate, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_workspaces::Operation, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::workspace<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<agentkit_workspaces::Workspace>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_workspaces::WorkspaceRepository::workspace_by_key<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_workspaces::WorkspaceKey) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<agentkit_workspaces::Workspace>, agentkit_workspaces::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_workspaces::blob_id(agentkit_workspaces::ObjectFormat, &[u8]) -> agentkit_workspaces::ObjectId
+pub fn agentkit_workspaces::check_repo_path(&str) -> core::result::Result<(), agentkit_workspaces::RepoPathRefusal>
 pub fn agentkit_workspaces::default_grants(&agentkit_workspaces::WorkspaceId, &dyn agentkit_kernel::runtime::Runtime, i64) -> alloc::vec::Vec<agentkit_workspaces::NetworkGrant>
+pub fn agentkit_workspaces::escape_path(&str) -> alloc::string::String
+pub fn agentkit_workspaces::expected_tree_id(agentkit_workspaces::ObjectFormat, &[agentkit_workspaces::TreeEntry]) -> core::result::Result<agentkit_workspaces::ObjectId, agentkit_workspaces::TreeError>
+pub fn agentkit_workspaces::validate_patch(&[u8], &agentkit_workspaces::PatchBase) -> core::result::Result<agentkit_workspaces::ValidatedPatch, agentkit_workspaces::PatchRefusal>

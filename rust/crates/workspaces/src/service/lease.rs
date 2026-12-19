@@ -45,6 +45,12 @@ impl WorkspaceService {
         )
     }
 
+    /// The holder of a host-driven write on behalf of `agent` in run
+    /// `run_id` (a clone record).
+    pub(super) fn run_holder(&self, agent: &AgentId, run_id: &str) -> LeaseHolder {
+        self.holder(agent.clone(), run_id.to_owned(), agent.to_string())
+    }
+
     /// The holder of an owner or maintenance action (stop, recover, evict).
     pub(super) fn service_holder(&self, purpose: &str) -> LeaseHolder {
         let agent = AgentId::new("agentkit:sandbox");

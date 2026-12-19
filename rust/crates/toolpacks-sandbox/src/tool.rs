@@ -15,7 +15,7 @@ use crate::envelope::Refusal;
 use crate::mode::{SandboxMode, effective_mode};
 use crate::pack::Shared;
 use crate::ports::SandboxBinding;
-use crate::{export_tool, read_tools, run_tool};
+use crate::{edit_tool, export_tool, read_tools, run_tool, search_tools};
 
 /// The tools of one staging (one run attempt) and what they were staged
 /// with.
@@ -129,6 +129,9 @@ impl Tool for SandboxTool {
             ToolKind::ReadFile => read_tools::read_file(staged, &context, &input).await,
             ToolKind::ListFiles => read_tools::list_files(staged, &context, &input).await,
             ToolKind::GetStatus => read_tools::status(staged, &context).await,
+            ToolKind::EditFile => edit_tool::edit(staged, &context, &input).await,
+            ToolKind::Glob => search_tools::glob(staged, &context, &input).await,
+            ToolKind::Grep => search_tools::grep(staged, &context, &input).await,
         })
     }
 }

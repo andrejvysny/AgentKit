@@ -21,16 +21,20 @@ impl ChatProvider for Provider {
             name: name.into(),
             arguments_json: args.into(),
         };
-        let event = if self.turns.fetch_add(1, Ordering::SeqCst) == 0 {
+        // Invalid JSON refuses its entire batch. Isolate that call so the
+        // other records still exercise their own outcome classifications.
+        let turn = self.turns.fetch_add(1, Ordering::SeqCst);
+        let event = if turn < 3 {
             ProviderEvent::Completed {
                 content: String::new(),
-                tool_calls: vec![
-                    call("c1", "echo", r#"{"text":"secret-argument"}"#),
-                    call("c2", "missing", "{}"),
-                    call("c3", "echo", "{not json"),
-                    call("c4", "echo", "{}"),
-                    call("c5", "boom", "{}"),
-                ],
+                tool_calls: match turn {
+                    0 => vec![
+                        call("c1", "echo", r#"{"text":"secret-argument"}"#),
+                        call("c2", "missing", "{}"),
+                    ],
+                    1 => vec![call("c3", "echo", "{not json")],
+                    _ => vec![call("c4", "echo", "{}"), call("c5", "boom", "{}")],
+                },
                 finish_reason: "tool_calls".into(),
             }
         } else {

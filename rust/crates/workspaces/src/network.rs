@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{GrantId, OperationId, RequestId, WorkspaceId};
 
+mod preset;
+
+pub use preset::{NetworkPreset, NetworkPresetError, PRESET_PORT, PresetGrant};
+
 /// Longest accepted host name (DNS limit).
 pub const HOST_MAX_BYTES: usize = 253;
 const LABEL_MAX_BYTES: usize = 63;
@@ -327,6 +331,20 @@ pub struct RequestDecided {
     /// The active grant for the target after an approval. An existing active
     /// grant is returned instead of a duplicate.
     pub grant: Option<NetworkGrant>,
+}
+
+/// Result of [`crate::WorkspaceRepository::insert_owner_grants`], each list
+/// in the order of the input grants.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnerGrants {
+    /// The active grant of every target that is granted after the call: an
+    /// existing active grant, or the input grant when it was inserted.
+    pub granted: Vec<NetworkGrant>,
+    /// The standing `Rejected` request of every target that was skipped
+    /// because the owner rejected it and it has no active grant.
+    pub skipped: Vec<NetworkRequest>,
+    /// The pending requests of granted targets, now `Approved`.
+    pub settled: Vec<NetworkRequest>,
 }
 
 /// One refused connection attempt as a backend saw it (NET-5). The host is

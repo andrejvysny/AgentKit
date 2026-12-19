@@ -1,231 +1,136 @@
-//! Workspace byte accounting. A reservation is durable before forwarding,
-//! so a crash can spend capacity early but can never refund forwarded bytes.
+//! Upload budgets of one proxy (plan item 0.5): the bytes the guest may
+//! send upstream within a window, in total across every tunnel and per
+//! destination host. They bound exfiltration through hosts that are
+//! granted; the per-tunnel bound of [`crate::EgressConfig`] does not, since
+//! a guest can open tunnel after tunnel.
+//!
+//! Only upload (guest to upstream) is counted: that is the direction data
+//! leaves by. Downloads are bounded per tunnel and by the machine's disk.
+//!
+//! The window is fixed and aligned to the injected clock's epoch
+//! milliseconds (`now / window`), so a guest can send up to twice a budget
+//! across a window boundary. A clock that goes backwards never resets the
+//! counts; only a later window does. The counts live in the proxy's memory
+//! and start from zero when the proxy (the machine) restarts.
+//!
+//! Bytes are reserved before they are written, under one lock for both
+//! budgets, so neither is ever exceeded. Hosts are keyed by their
+//! normalised name (or IP literal text) without the port.
 
-use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::HashMap;
+use std::time::Duration;
 
-use crate::error::EgressError;
+use crate::denials::DenialReason;
 
-pub(crate) struct Budget {
-    limit: u64,
-    used: AtomicU64,
-    failed: AtomicBool,
-    ledger: Option<Ledger>,
+/// Which budget ran out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spent {
+    /// The destination host's budget.
+    Host,
+    /// The proxy's total budget.
+    Total,
 }
 
-struct Ledger {
-    path: PathBuf,
-    serial: Mutex<()>,
-    _lock: File,
+impl Spent {
+    pub(crate) fn reason(self) -> DenialReason {
+        match self {
+            Self::Host => DenialReason::HostBudget,
+            Self::Total => DenialReason::TotalBudget,
+        }
+    }
 }
 
-impl Budget {
-    pub(crate) fn new(limit: u64, path: Option<&Path>) -> Result<Self, EgressError> {
-        let (used, ledger) = match path {
-            Some(path) => {
-                let mut lock_name: OsString = path.as_os_str().to_owned();
-                lock_name.push(".lock");
-                let lock_path = PathBuf::from(lock_name);
-                check_private_parent(path.parent().unwrap_or_else(|| Path::new(".")))
-                    .map_err(EgressError::BudgetLedger)?;
-                check_private_file_if_exists(&lock_path).map_err(EgressError::BudgetLedger)?;
-                let lock = OpenOptions::new()
-                    .create(true)
-                    .truncate(false)
-                    .read(true)
-                    .write(true)
-                    .mode(0o600)
-                    .open(lock_path)
-                    .map_err(EgressError::BudgetLedger)?;
-                check_owned_private_file(&lock).map_err(EgressError::BudgetLedger)?;
-                let acquired = agentkit_sys::try_lock_exclusive(&lock)
-                    .map_err(|error| EgressError::BudgetLedger(io::Error::other(error)))?;
-                if !acquired {
-                    return Err(EgressError::BudgetLedger(io::Error::new(
-                        io::ErrorKind::WouldBlock,
-                        "another proxy owns this workspace budget",
-                    )));
-                }
-                let used = read_or_create(path).map_err(EgressError::BudgetLedger)?;
-                (
-                    used,
-                    Some(Ledger {
-                        path: path.to_owned(),
-                        serial: Mutex::new(()),
-                        _lock: lock,
-                    }),
-                )
-            }
-            None => (0, None),
+/// Upload bytes used in the current window.
+#[derive(Debug)]
+pub(crate) struct Ledger {
+    window_ms: i64,
+    total_limit: u64,
+    host_limit: u64,
+    /// Index of the current window (`now / window_ms`); `None` before the
+    /// first use.
+    window: Option<i64>,
+    total_used: u64,
+    /// Only hosts that carried bytes this window; cleared with the window.
+    host_used: HashMap<String, u64>,
+}
+
+impl Ledger {
+    pub(crate) fn new(window: Duration, total_limit: u64, host_limit: u64) -> Self {
+        let window_ms = i64::try_from(window.as_millis()).unwrap_or(i64::MAX).max(1);
+        Self {
+            window_ms,
+            total_limit,
+            host_limit,
+            window: None,
+            total_used: 0,
+            host_used: HashMap::new(),
+        }
+    }
+
+    /// Start a new window if `now_ms` lies past the current one.
+    fn roll(&mut self, now_ms: i64) {
+        let index = now_ms.div_euclid(self.window_ms);
+        if self.window.is_none_or(|current| index > current) {
+            self.window = Some(index);
+            self.total_used = 0;
+            self.host_used.clear();
+        }
+    }
+
+    fn left(&self, host: &str) -> (u64, u64) {
+        let host_used = self.host_used.get(host).copied().unwrap_or(0);
+        (
+            self.host_limit.saturating_sub(host_used),
+            self.total_limit.saturating_sub(self.total_used),
+        )
+    }
+
+    /// The budget that is already spent for `host`, if any: a new tunnel
+    /// to it is refused. Adds no entry for `host`.
+    pub(crate) fn exhausted(&mut self, host: &str, now_ms: i64) -> Option<Spent> {
+        self.roll(now_ms);
+        match self.left(host) {
+            (_, 0) => Some(Spent::Total),
+            (0, _) => Some(Spent::Host),
+            _ => None,
+        }
+    }
+
+    /// Reserve up to `want` upload bytes to `host`. Answers how many were
+    /// reserved and, when fewer than `want`, which budget stopped them.
+    pub(crate) fn take(&mut self, host: &str, want: u64, now_ms: i64) -> (u64, Option<Spent>) {
+        self.roll(now_ms);
+        let (host_left, total_left) = self.left(host);
+        let granted = want.min(host_left).min(total_left);
+        if granted > 0 {
+            self.total_used += granted;
+            *self.host_used.entry(host.to_owned()).or_insert(0) += granted;
+        }
+        if granted == want {
+            return (granted, None);
+        }
+        // The smaller allowance is the one that stopped the bytes.
+        let spent = if host_left < total_left {
+            Spent::Host
+        } else {
+            Spent::Total
         };
-        Ok(Self {
-            limit,
-            used: AtomicU64::new(used.min(limit)),
-            failed: AtomicBool::new(used > limit),
-            ledger,
-        })
+        (granted, Some(spent))
     }
 
-    /// Reserve up to `want`; disk errors fail closed. Reservations are made
-    /// before writing to the destination and are deliberately never refunded.
-    pub(crate) fn take(&self, want: usize) -> usize {
-        if self.failed.load(Ordering::Acquire) {
-            return 0;
+    /// Reserve all of `want` bytes to `host` or none of them.
+    pub(crate) fn take_all(&mut self, host: &str, want: u64, now_ms: i64) -> Result<(), Spent> {
+        self.roll(now_ms);
+        let (host_left, total_left) = self.left(host);
+        if want > total_left {
+            return Err(Spent::Total);
         }
-        let want = u64::try_from(want).unwrap_or(u64::MAX);
-        let Some(ledger) = &self.ledger else {
-            return self.take_memory(want);
-        };
-        let _serial = ledger.serial.lock().unwrap_or_else(|p| p.into_inner());
-        let used = self.used.load(Ordering::Acquire);
-        let granted = want.min(self.limit.saturating_sub(used));
-        if granted == 0 {
-            return 0;
+        if want > host_left {
+            return Err(Spent::Host);
         }
-        if write_used(&ledger.path, used + granted).is_err() {
-            self.failed.store(true, Ordering::Release);
-            return 0;
-        }
-        self.used.store(used + granted, Ordering::Release);
-        usize::try_from(granted).unwrap_or(usize::MAX)
+        self.take(host, want, now_ms).1.map_or(Ok(()), Err)
     }
-
-    fn take_memory(&self, want: u64) -> usize {
-        let mut granted = 0;
-        let _ = self
-            .used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                granted = want.min(self.limit.saturating_sub(used));
-                Some(used + granted)
-            });
-        usize::try_from(granted).unwrap_or(usize::MAX)
-    }
-
-    pub(crate) fn spent(&self) -> bool {
-        self.failed.load(Ordering::Acquire) || self.used.load(Ordering::Acquire) >= self.limit
-    }
-}
-
-fn read_or_create(path: &Path) -> io::Result<u64> {
-    check_private_file_if_exists(path)?;
-    match File::open(path) {
-        Ok(mut file) => {
-            let mut bytes = [0; 8];
-            file.read_exact(&mut bytes)?;
-            let mut extra = [0; 1];
-            if file.read(&mut extra)? != 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "invalid budget ledger",
-                ));
-            }
-            Ok(u64::from_le_bytes(bytes))
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            write_used(path, 0)?;
-            Ok(0)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-/// Replace the eight-byte count atomically and sync both file and directory.
-/// A failed rename does not permit any bytes to be forwarded.
-fn write_used(path: &Path, used: u64) -> io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".next");
-    let temporary = PathBuf::from(temporary);
-    match fs::remove_file(&temporary) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    file.write_all(&used.to_le_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&temporary, path)?;
-    File::open(parent)?.sync_all()
-}
-
-fn check_private_parent(path: &Path) -> io::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    let owner = agentkit_sys::effective_uid().map_err(io::Error::other)?;
-    if !metadata.is_dir()
-        || metadata.file_type().is_symlink()
-        || metadata.uid() != owner
-        || metadata.mode() & 0o077 != 0
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "network budget directory must be owned and mode 0700",
-        ));
-    }
-    Ok(())
-}
-
-fn check_private_file_if_exists(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => {
-            let owner = agentkit_sys::effective_uid().map_err(io::Error::other)?;
-            if !metadata.is_file()
-                || metadata.file_type().is_symlink()
-                || metadata.uid() != owner
-                || metadata.mode() & 0o077 != 0
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "network budget ledger must be a private owned file",
-                ));
-            }
-            Ok(())
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-fn check_owned_private_file(file: &File) -> io::Result<()> {
-    let metadata = file.metadata()?;
-    let owner = agentkit_sys::effective_uid().map_err(io::Error::other)?;
-    if !metadata.is_file() || metadata.uid() != owner || metadata.mode() & 0o077 != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "network budget lock must be a private owned file",
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ledger_survives_reopen_and_excludes_a_second_proxy() {
-        let directory = tempfile::tempdir().expect("directory");
-        let path = directory.path().join("budget");
-        let first = Budget::new(10, Some(&path)).expect("first owner");
-        assert_eq!(first.take(7), 7);
-        assert!(Budget::new(10, Some(&path)).is_err(), "double open allowed");
-        drop(first);
-
-        let restarted = Budget::new(10, Some(&path)).expect("restart");
-        assert_eq!(restarted.take(7), 3);
-        assert!(restarted.spent());
-        drop(restarted);
-
-        let exhausted = Budget::new(10, Some(&path)).expect("second restart");
-        assert_eq!(exhausted.take(1), 0);
-    }
-}
+mod tests;

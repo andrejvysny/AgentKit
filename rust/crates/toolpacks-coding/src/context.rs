@@ -1,7 +1,7 @@
 //! Per-pack environment and the tool wrapper. Mirrors
 //! `packages/toolpacks-coding/src/context.ts`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use agentkit_core::{
@@ -18,6 +18,65 @@ use crate::errors::CodingError;
 use crate::limits::CodingLimits;
 use crate::paths::canonical_root;
 use crate::types::{Clock, SandboxMode};
+
+const MAX_SOURCE_SNAPSHOTS: usize = 64;
+const MAX_SOURCE_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Clone, Debug)]
+pub(crate) struct SourceSnapshot {
+    pub requested_path: String,
+    pub canonical_path: String,
+    pub sha256: String,
+    pub text: String,
+}
+
+#[derive(Default)]
+struct SourceSnapshotCache {
+    entries: VecDeque<(String, SourceSnapshot, usize)>,
+    total_bytes: usize,
+}
+
+impl SourceSnapshotCache {
+    fn remove_chat(&mut self, chat_id: &str, keep: &std::collections::HashSet<(String, String)>) {
+        self.entries.retain(|(owner, snapshot, bytes)| {
+            let remove = owner == chat_id
+                && !keep.contains(&(snapshot.canonical_path.clone(), snapshot.sha256.clone()));
+            if remove {
+                self.total_bytes = self.total_bytes.saturating_sub(*bytes);
+            }
+            !remove
+        });
+    }
+
+    fn insert(&mut self, chat_id: &str, snapshot: SourceSnapshot) {
+        let bytes = snapshot.text.len();
+        if bytes > MAX_SOURCE_SNAPSHOT_BYTES {
+            return;
+        }
+        self.entries.retain(|(owner, prior, size)| {
+            let duplicate = owner == chat_id
+                && prior.requested_path == snapshot.requested_path
+                && prior.canonical_path == snapshot.canonical_path
+                && prior.sha256 == snapshot.sha256;
+            if duplicate {
+                self.total_bytes = self.total_bytes.saturating_sub(*size);
+            }
+            !duplicate
+        });
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        self.entries
+            .push_front((chat_id.to_owned(), snapshot, bytes));
+        while self.entries.len() > MAX_SOURCE_SNAPSHOTS
+            || self.total_bytes > MAX_SOURCE_SNAPSHOT_BYTES
+        {
+            if let Some((_, _, size)) = self.entries.pop_back() {
+                self.total_bytes = self.total_bytes.saturating_sub(size);
+            } else {
+                break;
+            }
+        }
+    }
+}
 
 /// What every tool body needs; built once per pack.
 pub struct PackEnv {
@@ -40,6 +99,7 @@ pub struct PackEnv {
     pub read_only_roots: Vec<String>,
     root: Mutex<Option<Result<String, CodingError>>>,
     scratch: Mutex<Option<Result<String, CodingError>>>,
+    source_snapshots: Mutex<SourceSnapshotCache>,
     closed: agentkit_core::CancellationToken,
 }
 
@@ -79,6 +139,7 @@ impl PackEnv {
             read_only_roots: Vec::new(),
             root: Mutex::new(None),
             scratch: Mutex::new(None),
+            source_snapshots: Mutex::new(SourceSnapshotCache::default()),
             closed: agentkit_core::CancellationToken::new(),
         }
     }
@@ -117,6 +178,7 @@ impl PackEnv {
 
     pub async fn dispose(&self) {
         self.close();
+        *self.source_snapshots.lock().await = SourceSnapshotCache::default();
         let dir = {
             let mut cached = self.scratch.lock().await;
 
@@ -137,6 +199,78 @@ impl PackEnv {
 
     pub(crate) async fn closed(&self) {
         self.closed.cancelled().await;
+    }
+
+    pub(crate) async fn cache_source_snapshot(
+        &self,
+        chat_id: Option<&str>,
+        snapshot: SourceSnapshot,
+    ) {
+        if let Some(chat_id) = chat_id {
+            self.source_snapshots.lock().await.insert(chat_id, snapshot);
+        }
+    }
+
+    /// Returns only bytes from a complete read that the host still exposes in
+    /// this chat's provider view. Stale or masked read records evict cached
+    /// bytes before lookup; cache data is never added to model metadata.
+    pub(crate) async fn visible_source_snapshot(
+        &self,
+        context: &ToolContext,
+        requested_path: &str,
+    ) -> Result<SourceSnapshot, CodingError> {
+        let Some(chat_id) = context.chat_id.as_deref() else {
+            return Err(CodingError::new(
+                "file_not_read",
+                "A source range requires a complete read in this chat.",
+            ));
+        };
+        let reads = context
+            .metadata
+            .get(agentkit_core::LIVE_READS_METADATA_KEY)
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                CodingError::new(
+                    "file_not_read",
+                    "A source range requires a complete read still visible in this chat.",
+                )
+            })?;
+        let keep = reads
+            .iter()
+            .filter_map(|read| {
+                Some((
+                    read.get("path")?.as_str()?.to_owned(),
+                    read.get("sha256")?.as_str()?.to_owned(),
+                ))
+            })
+            .collect::<std::collections::HashSet<_>>();
+        let mut cache = self.source_snapshots.lock().await;
+        cache.remove_chat(chat_id, &keep);
+        if let Some(index) = cache.entries.iter().position(|(owner, snapshot, _)| {
+            owner == chat_id
+                && snapshot.requested_path == requested_path
+                && keep.contains(&(snapshot.canonical_path.clone(), snapshot.sha256.clone()))
+                && reads.iter().any(|read| {
+                    read.get("path").and_then(Value::as_str) == Some(&snapshot.canonical_path)
+                        && read.get("sha256").and_then(Value::as_str) == Some(&snapshot.sha256)
+                        && read.get("offset").and_then(Value::as_i64) == Some(1)
+                        && read.get("lines").and_then(Value::as_u64)
+                            == Some(crate::truncate::split_lines(&snapshot.text).len() as u64)
+                })
+        }) {
+            if let Some(entry) = cache.entries.remove(index) {
+                let result = entry.1.clone();
+                cache.entries.push_front(entry);
+                return Ok(result);
+            }
+        }
+        // A partial, masked, clipped or otherwise stale result is not enough
+        // to retain source bytes for a later write proposal.
+        cache.remove_chat(chat_id, &std::collections::HashSet::new());
+        Err(CodingError::new(
+            "file_not_read",
+            "Read the complete source file in this chat before using a source range.",
+        ))
     }
 }
 
@@ -276,10 +410,13 @@ pub fn to_coding_error(message: impl Into<String>, cancelled: bool) -> CodingErr
 }
 
 type BoxBody = Arc<dyn Fn(ToolContext, Value) -> BoxFuture<'static, Outcome> + Send + Sync>;
+type BoxPreparer =
+    Arc<dyn Fn(ToolContext, Value) -> BoxFuture<'static, Result<Value, CodingError>> + Send + Sync>;
 
 struct WrappedTool {
     definition: ToolDefinition,
     body: BoxBody,
+    preparer: Option<BoxPreparer>,
     /// The tool's real execution environment (workspace root, sandbox and
     /// network policy, runner selection): the durable receipt binds to it
     /// so a recorded result replays only for the SAME environment. `None`
@@ -376,6 +513,23 @@ impl WrappedTool {
 impl Tool for WrappedTool {
     fn definition(&self) -> &ToolDefinition {
         &self.definition
+    }
+
+    fn prepares_arguments(&self) -> bool {
+        self.preparer.is_some()
+    }
+
+    async fn prepare_arguments(
+        &self,
+        context: ToolContext,
+        input: Value,
+    ) -> Result<Value, CoreError> {
+        match &self.preparer {
+            Some(prepare) => prepare(context, input)
+                .await
+                .map_err(|error| CoreError::new(&error.code, &error.message)),
+            None => Ok(input),
+        }
     }
 
     fn effect_context(&self) -> Option<Value> {
@@ -491,7 +645,31 @@ where
     F: Fn(ToolContext, Value) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<Outcome, CodingError>> + Send + 'static,
 {
-    build_tool(spec, None, run)
+    build_tool(spec, None, None, run)
+}
+
+/// Defines a tool with a pure, tool-owned argument preparation step. The
+/// preparer may only use already-visible context and must not perform I/O or
+/// other effects; effects belong in `run` after authorization.
+pub fn define_tool_with_preparer<P, PFut, F, Fut>(
+    spec: ToolSpec,
+    prepare: P,
+    run: F,
+) -> Arc<dyn Tool>
+where
+    P: Fn(ToolContext, Value) -> PFut + Send + Sync + 'static,
+    PFut: Future<Output = Result<Value, CodingError>> + Send + 'static,
+    F: Fn(ToolContext, Value) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<Outcome, CodingError>> + Send + 'static,
+{
+    build_tool(
+        spec,
+        None,
+        Some(Arc::new(move |context, input| {
+            Box::pin(prepare(context, input))
+        })),
+        run,
+    )
 }
 
 /// As `define_tool`, but the tool declares the real environment its effect
@@ -508,10 +686,15 @@ where
     F: Fn(ToolContext, Value) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<Outcome, CodingError>> + Send + 'static,
 {
-    build_tool(spec, Some(effect_context), run)
+    build_tool(spec, Some(effect_context), None, run)
 }
 
-fn build_tool<F, Fut>(spec: ToolSpec, effect_context: Option<Value>, run: F) -> Arc<dyn Tool>
+fn build_tool<F, Fut>(
+    spec: ToolSpec,
+    effect_context: Option<Value>,
+    preparer: Option<BoxPreparer>,
+    run: F,
+) -> Arc<dyn Tool>
 where
     F: Fn(ToolContext, Value) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<Outcome, CodingError>> + Send + 'static,
@@ -548,6 +731,7 @@ where
     Arc::new(WrappedTool {
         definition,
         body,
+        preparer,
         effect_context,
         constraints: spec.constraints,
         aliases,

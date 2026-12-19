@@ -309,7 +309,8 @@ carries the `AgentKitHostError.code` that caused it, or `internal_error`
 The `sandbox` tools (`agentkit-toolpacks-sandbox` over `agentkit-workspaces`,
 [ADR 0038](adr/0038-agent-sandbox-workspaces.md)) answer a user-level error as
 `ok: false`, `<code>: <message>` and `data.errorCode`. A refused
-`sandbox_run` or `sandbox_write_file` that never reached the backend carries
+`sandbox_run`, `sandbox_write_file` or `sandbox_edit_file` that never reached
+the backend carries
 the ledger's not-started shape instead: `errorCode: "command_not_started"`,
 `phase: "before_spawn"`, `started: false`, and the code below in `data.code`.
 A refusal by `SandboxPermissionGuard` is a guard-phase envelope with
@@ -319,8 +320,10 @@ ask (`export_approval_required`, `network_approval_required`) is not a result:
 the call parks for the owner, whose request carries the approval card. Each code has a
 row (class, default sentence, next step) in `core/src/failure_table_sandbox.rs`;
 the codes the pack shares with other tools (`invalid_arguments`, `read_only`,
-`file_too_large`, `tool_result_uncertain`) keep their existing rows. No event
-type is added.
+`file_too_large`, `tool_result_uncertain`, and for the
+[ADR 0055](adr/0055-native-coding-turns-in-the-sandbox.md) parity tools
+`edit_no_change`, `encoding_unsupported`, `invalid_glob` and `search_limit`)
+keep their existing rows. No event type is added.
 
 `tool_result_uncertain` ends a call in two ways: a body's own unknown outcome,
 and the ledger's barrier. A body's own unknown outcome (`sandbox_run` or
@@ -363,6 +366,7 @@ characters), or `Approve <tool>?`. It requests no mode.
 | `sandbox_operation_conflict` | service | The execution id is known with other arguments; never reported as not started. |
 | `sandbox_stale_generation` | service, backend | The call named a machine generation older than the current one. |
 | `sandbox_image_unavailable` | service, backend | The workspace's recorded image is no longer one the backend boots; nothing started. The owner updates the workspace's image (home reset, `/workspace` kept). |
+| `sandbox_image_outdated` | backend | The machine's guest speaks an older protocol than the request needs (find, search, a compare-and-swap write or an unpack need protocol 2); refused before anything is sent. The owner updates the workspace's image. |
 | `sandbox_not_found` | service, backend | A file, machine or record does not exist. |
 | `sandbox_cancelled` | service | The caller cancelled before dispatch; nothing started. |
 | `sandbox_backend_failed` | service, backend | Backend fault (including a call that did not answer within the call timeout). |
@@ -378,6 +382,20 @@ characters), or `Approve <tool>?`. It requests no mode.
 | `export_stale` | guard, `sandbox_export_file` | The file changed after it was shown for approval; nothing was exported. |
 | `export_refused` | host `SandboxExportSink` | The host refused the export (type, size, policy). |
 | `export_failed` | host `SandboxExportSink` | The host could not store the export. |
+| `edit_not_found` | service; `sandbox_edit_file` (not started) | The text to replace does not occur in the file; nothing was written. |
+| `edit_not_unique` | service; `sandbox_edit_file` (not started) | The text occurs more than once and `replace_all` is not set; the message gives the count. Nothing was written. |
+| `edit_stale` | `sandbox_edit_file` result | The compare-and-swap write found the file changed after the edit read it (receipt `failed`, exit 116); nothing was written. |
+| `search_limit` | service; `sandbox_glob`, `sandbox_grep` | A pattern or glob over 4,096 bytes (refused before the guest), or a search the guest ended at its 30 s deadline (`data.partial` holds what it found). Shares the coding pack's row. |
+| `encoding_unsupported` | service; `sandbox_edit_file` (not started) | The file is not UTF-8 text; it is not edited. Shares the coding pack's row. |
+| `edit_no_change` | `sandbox_edit_file` (not started) | `old_string` equals `new_string`. Shares the coding pack's row. |
+| `invalid_glob` | `sandbox_glob` | The guest's ripgrep refused the glob. A refused `sandbox_grep` pattern, glob or type is `invalid_arguments` with ripgrep's message. Shares the coding pack's row. |
+| `clone_too_large` | host copy-in (`git::GitFlow::clone_in`) | The repository at the base is over a copy-in limit: 50,000 paths, 1 GiB of files, 256 MiB for one file or 4,096 bytes for a path ([ADR 0055](adr/0055-native-coding-turns-in-the-sandbox.md) §4). Nothing entered the sandbox. |
+| `clone_refused` | host copy-in | A tracked entry the guest must not receive: a `.git` path in any spelling, a non-normal or escaping path, a mode outside `100644`/`100755`/`120000`/`160000`, or a link whose target is absolute or leaves the clone. Nothing entered the sandbox. |
+| `clone_tree_mismatch` | host copy-in | The guest's base commit does not hold the tree the host computed from its listing (gitlinks left out). The clone is not recorded. |
+| `clone_base_missing` | host copy-in, export, apply | The base commit is gone from the owner's repository (pruned, or the session's base pin deleted) or from the guest clone, or the folder holds no ready clone. |
+| `patch_refused` | host export, applier | The export patch broke a validator rule; `reason` is one of `git_dir`, `symlink`, `gitlink`, `path_escape`, `path_collision`, `mode`, `too_large`, `grammar`, with the offending path escaped. Nothing was proposed or applied. |
+| `patch_tree_mismatch` | applier, accept | `git apply --cached` on the host base did not give the guest's tree (computed in Rust, gitlinks left out), changed files the validated list does not name, or the proposal is no longer against the clone's export base. No ref was made; objects git wrote stay unreachable. |
+| `git_failed` | host copy-in, export, applier | A host or guest git step failed or answered outside its grammar, or a ref the host meant to create or move already points elsewhere. No ref was made. Host git timeouts are `git_timeout` and an unusable repository filter config is `git_config_unreadable` (the coding pack's rows); a proposal the host sink refuses is `export_refused` or `export_failed`. |
 
 ## `run.usage` — per-call delta semantics
 

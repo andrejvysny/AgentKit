@@ -5,8 +5,8 @@ use crate::{BridgeError, McpClientError, McpToolSet, model};
 use agentkit_core::Tool;
 pub use config::{Resilience, ServerConfig, TransportConfig};
 pub use ports::{
-    DefaultConnector, ManagerClock, McpConnection, McpConnector, McpSecretResolver, SystemClock,
-    ToolBinding,
+    ConfinedConnector, DefaultConnector, ManagerClock, McpConnection, McpConnector,
+    McpSecretResolver, SystemClock, ToolBinding,
 };
 use session::Session;
 use std::{

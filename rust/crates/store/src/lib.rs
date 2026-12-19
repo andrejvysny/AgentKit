@@ -1,5 +1,6 @@
 //! Durable storage. Every database mutation runs on one bounded, dedicated worker.
 mod actor;
+mod admission_receipts;
 mod advisor;
 mod agent_inputs;
 mod agents;

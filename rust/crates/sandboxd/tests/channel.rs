@@ -32,6 +32,7 @@ async fn hello_with_another_generation_is_refused_and_closed() {
         .request(Request::Hello {
             protocol: PROTOCOL_VERSION,
             generation: GENERATION + 1,
+            max_protocol: None,
         })
         .await;
     assert_eq!(error_code(&reply), GuestErrorCode::GenerationMismatch);
@@ -46,9 +47,9 @@ async fn hello_with_another_generation_is_refused_and_closed() {
 }
 
 #[tokio::test]
-async fn hello_with_v1_or_either_v2_protocol_is_refused() {
-    // v1 is the upstream protocol. v2 names two incompatible branches:
-    // upstream feature work and local dispatch fencing.
+async fn hello_with_older_protocols_is_refused() {
+    // Older protocol peers do not carry the dispatch fences required for
+    // mutations, even if they support the newer filesystem operations.
     for protocol in [1, 2] {
         let guest = Guest::new(ENV);
         let mut host = connect(&guest, ProcessMode::Embedded);
@@ -56,6 +57,7 @@ async fn hello_with_v1_or_either_v2_protocol_is_refused() {
             .request(Request::Hello {
                 protocol,
                 generation: GENERATION,
+                max_protocol: None,
             })
             .await;
         assert_eq!(
@@ -69,6 +71,20 @@ async fn hello_with_v1_or_either_v2_protocol_is_refused() {
                 if got == protocol && expected == PROTOCOL_VERSION
         ));
     }
+    let guest = Guest::new(ENV);
+    let mut host = connect(&guest, ProcessMode::Embedded);
+    let reply = host
+        .request(Request::Hello {
+            protocol: PROTOCOL_VERSION + 1,
+            generation: GENERATION,
+            max_protocol: None,
+        })
+        .await;
+    assert_eq!(error_code(&reply), GuestErrorCode::ProtocolMismatch);
+    assert!(matches!(
+        host.serving.await.unwrap(),
+        Err(HandshakeError::ProtocolMismatch { .. })
+    ));
 }
 
 #[tokio::test]
@@ -91,6 +107,7 @@ async fn a_second_hello_and_unknown_messages_are_invalid_requests() {
         .request(Request::Hello {
             protocol: PROTOCOL_VERSION,
             generation: GENERATION,
+            max_protocol: None,
         })
         .await;
     assert_eq!(error_code(&again), GuestErrorCode::InvalidRequest);
@@ -186,6 +203,7 @@ async fn run_keeps_dialing_until_the_host_listens() {
     let hello = Request::Hello {
         protocol: PROTOCOL_VERSION,
         generation: GENERATION,
+        max_protocol: None,
     };
     assert!(matches!(
         exchange(&mut stream, 1, hello).await,

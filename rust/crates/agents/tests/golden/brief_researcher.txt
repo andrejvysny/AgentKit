@@ -14,6 +14,7 @@ Stop when: every retry setting is located
 ## Expected output
 Format: findings
 End with a final message that lists each finding as a claim with its supporting evidence (file and location) and your confidence (high, medium or low). Call report_findings with the same findings before you finish.
+Apply the assignment's exclusions and reporting limits to every output, including findings, claims, evidence, open questions and the final reply. Leave excluded content out even when explaining a decision or citing a source.
 
 ## References
 - output out_0191b2c3d4e57f8a9b0c1d2e3f4a5b6c: build log

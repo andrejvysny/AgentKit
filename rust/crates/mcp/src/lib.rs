@@ -4,6 +4,7 @@ mod bridge;
 mod client;
 mod client_request;
 mod configuration;
+mod confinement;
 mod elicitation;
 mod guards;
 mod handler;
@@ -26,12 +27,13 @@ pub use client::{ClientOptions, McpClient, McpClientError};
 pub use configuration::{
     McpConfigError, McpConfigLease, McpConfigRuntime, McpConfigSecrets, McpConfigurationService,
 };
+pub use confinement::{ConfinedStdio, StdioConfinement};
 pub use elicitation::ElicitationHandler;
 pub use http_client::McpHttpExecutor;
 pub use manager::{
-    ConnectReport, ContributionReport, DefaultConnector, ManagerClock, McpClientManager,
-    McpConnection, McpConnector, McpSecretResolver, Resilience, ServerConfig, SystemClock,
-    ToolBinding, TransportConfig,
+    ConfinedConnector, ConnectReport, ContributionReport, DefaultConnector, ManagerClock,
+    McpClientManager, McpConnection, McpConnector, McpSecretResolver, Resilience, ServerConfig,
+    SystemClock, ToolBinding, TransportConfig,
 };
 pub use model_content::{ModelContentCapabilities, ModelContentProjection, project_model_content};
 pub use oauth::{ManagedOAuthOptions, ManagedOAuthProvider, OAuthBrowser, OAuthSecrets};

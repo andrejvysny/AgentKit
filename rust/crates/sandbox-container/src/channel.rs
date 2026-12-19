@@ -26,6 +26,17 @@ use agentkit_sandbox_proto::{
     DataFrame, DataReceiver, Envelope, Frame, FrameDecoder, data_frames, encode_control,
     encode_data, parse_control,
 };
+
+/// The data stream that follows a request.
+pub(crate) enum OutData {
+    /// Bytes held in memory, sent as frames.
+    Bytes(Vec<u8>),
+    /// Chunks of at most one data frame each, sent as they come; the
+    /// terminator follows when the sender is dropped. The stream's length
+    /// is the request's to check: one that ends short or long is refused by
+    /// the guest, never taken as complete.
+    Chunks(mpsc::Receiver<Vec<u8>>),
+}
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -169,7 +180,7 @@ impl Pending {
 
 struct Outgoing {
     control: Vec<u8>,
-    data: Option<(u64, Vec<u8>)>,
+    data: Option<(u64, OutData)>,
 }
 
 /// The host end of one guest channel. Dropping it closes the channel.
@@ -198,11 +209,13 @@ impl Channel {
     }
 
     /// Send `body` (and `data` as its stream) and wait for the reply, all
-    /// within `timeout`.
+    /// within `timeout`. The frames of one request are written back to
+    /// back: a streamed request holds the requests queued after it until
+    /// its stream ends.
     pub(crate) async fn request(
         &self,
         body: &Request,
-        data: Option<Vec<u8>>,
+        data: Option<OutData>,
         expect: Expect,
         timeout: Duration,
     ) -> Result<Response, ChannelError> {
@@ -331,11 +344,27 @@ async fn drain_queue(
 ) -> io::Result<()> {
     while let Some(message) = queue.recv().await {
         write.write_all(&message.control).await?;
-        if let Some((id, bytes)) = message.data {
-            for frame in data_frames(id, &bytes) {
-                let encoded =
-                    encode_data(frame.id, frame.seq, &frame.bytes).map_err(io::Error::other)?;
-                write.write_all(&encoded).await?;
+        match message.data {
+            None => {}
+            Some((id, OutData::Bytes(bytes))) => {
+                for frame in data_frames(id, &bytes) {
+                    let encoded =
+                        encode_data(frame.id, frame.seq, &frame.bytes).map_err(io::Error::other)?;
+                    write.write_all(&encoded).await?;
+                }
+            }
+            Some((id, OutData::Chunks(mut chunks))) => {
+                let mut seq = 0;
+                while let Some(chunk) = chunks.recv().await {
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                    let encoded = encode_data(id, seq, &chunk).map_err(io::Error::other)?;
+                    write.write_all(&encoded).await?;
+                    seq += 1;
+                }
+                let terminator = encode_data(id, seq, &[]).map_err(io::Error::other)?;
+                write.write_all(&terminator).await?;
             }
         }
         write.flush().await?;

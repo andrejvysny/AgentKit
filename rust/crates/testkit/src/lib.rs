@@ -50,7 +50,8 @@ pub use mem_repository::InMemoryMemoryRepository;
 pub use memory::{InMemoryRepositoryError, InMemorySessionSettle, InMemoryTaskRepository};
 pub use output_memory::{InMemoryOutputStore, ManualClock};
 pub use sandbox_backend::{
-    CONNECT_REFUSED_EXIT, DISK_FULL_EXIT, FakeSandboxBackend, Program, ProgramEnd, UNSCRIPTED_EXIT,
+    CONNECT_REFUSED_EXIT, DISK_FULL_EXIT, FakeSandboxBackend, MemoryArchive, Program, ProgramEnd,
+    UNSCRIPTED_EXIT,
 };
 pub use session_memory::{
     CONTEXT_SUMMARIES_NAMESPACE, InMemorySessionFixture, InMemorySessionRepository,

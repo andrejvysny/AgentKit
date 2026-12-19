@@ -14,6 +14,25 @@ use crate::{CoreError, ToolCall, ToolRegistry, envelope};
 use serde_json::Value;
 
 const CLOSEST: usize = 3;
+/// Names listed when `tool_call` has no `name` (F-24).
+const LISTED_NAMES: usize = 40;
+
+/// ` (available: a, b; and N more; use tool_search)` for the session's
+/// catalog, empty when the session has none.
+fn available_names(registry: &ToolRegistry) -> String {
+    let Some(catalog) = registry.catalog() else {
+        return String::new();
+    };
+    let names = catalog.names();
+    if names.is_empty() {
+        return String::new();
+    }
+    let listed = names[..names.len().min(LISTED_NAMES)].join(", ");
+    match names.len().saturating_sub(LISTED_NAMES) {
+        0 => format!(" (available: {listed})"),
+        more => format!(" (available: {listed}; and {more} more; use tool_search)"),
+    }
+}
 
 /// The inner call of a well-formed `tool_call` (same id, the inner name and
 /// arguments), as `prepare` builds it before normalisation. Hosts that
@@ -69,7 +88,7 @@ pub(crate) fn prepare(registry: &ToolRegistry, call: &ToolCall) -> Prepared {
         return refuse(invalid(
             registry,
             TOOL_CALL,
-            "name: a tool name is required",
+            &format!("name: a tool name is required{}", available_names(registry)),
         ));
     };
     let Some(arguments) = args["arguments"].as_object() else {

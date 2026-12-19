@@ -19,8 +19,11 @@ use std::io::{self, Read, Write};
 use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
-/// Protocol version both ends send in `hello`.
+/// The newest guest protocol version this crate speaks. Version 3 adds
+/// dispatch fencing; older peers cannot safely perform mutations.
 pub const PROTOCOL_VERSION: u32 = 3;
+/// Oldest supported protocol. Fencing requires protocol 3.
+pub const MIN_PROTOCOL_VERSION: u32 = 3;
 /// Kind byte of a control frame (JSON envelope).
 pub const KIND_CONTROL: u8 = 1;
 /// Kind byte of a data frame (raw bytes of one request's stream).

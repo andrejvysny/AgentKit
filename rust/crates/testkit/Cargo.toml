@@ -26,6 +26,8 @@ agentkit-native = { workspace = true }
 # The workspaces context owns the repository port this crate's twin and
 # suite cover (ADR 0038).
 agentkit-workspaces = { workspace = true }
+# The fake guest reads unpack archives with the guest's own tar rules.
+agentkit-sandbox-proto = { workspace = true }
 async-trait.workspace = true
 futures.workspace = true
 serde_json.workspace = true

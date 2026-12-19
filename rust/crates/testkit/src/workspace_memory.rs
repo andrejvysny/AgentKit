@@ -5,13 +5,15 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use agentkit_workspaces::{
-    AgentId, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo, LeaseToken,
-    Member, NetworkGrant, NetworkRequest, NewWorkspace, Operation, OperationId, OperationUpdate,
-    RepositoryError, RequestDecided, RequestDecision, RequestId, RequestState, Workspace,
-    WorkspaceId, WorkspaceKey, WorkspaceRepository, WorkspaceState, WorkspaceUpsert,
+    AgentId, CloneRecord, DenialRecord, Generation, GrantId, LeaseAcquire, LeaseHolder, LeaseInfo,
+    LeaseToken, Member, NetworkGrant, NetworkRequest, NewWorkspace, ObjectId, Operation,
+    OperationId, OperationUpdate, OwnerGrants, RelPath, RepositoryError, RequestDecided,
+    RequestDecision, RequestId, RequestState, Workspace, WorkspaceId, WorkspaceKey,
+    WorkspaceRepository, WorkspaceState, WorkspaceUpsert,
 };
 use async_trait::async_trait;
 
+mod clones;
 mod state;
 
 use state::{Outcome, State, conflict, expiry, invalid, lost};
@@ -415,6 +417,14 @@ impl WorkspaceRepository for InMemoryWorkspaceRepository {
         Ok(sorted(grants, |grant| (grant.granted_at, grant.id.clone())))
     }
 
+    async fn insert_owner_grants(
+        &self,
+        workspace_id: &WorkspaceId,
+        grants: &[NetworkGrant],
+    ) -> Outcome<OwnerGrants> {
+        self.lock().insert_owner_grants(workspace_id, grants)
+    }
+
     async fn record_denial(&self, denial: &DenialRecord) -> Outcome<NetworkRequest> {
         self.lock().record_denial(denial)
     }
@@ -431,17 +441,62 @@ impl WorkspaceRepository for InMemoryWorkspaceRepository {
         &self,
         workspace_id: &WorkspaceId,
     ) -> Outcome<Vec<NetworkRequest>> {
-        let state = self.lock();
-        let requests = state
-            .requests
-            .values()
-            .filter(|request| {
-                &request.workspace_id == workspace_id && request.state == RequestState::Pending
-            })
-            .cloned();
-        Ok(sorted(requests, |request| {
-            (request.first_seen, request.id.clone())
-        }))
+        Ok(self.lock().requests_in(workspace_id, RequestState::Pending))
+    }
+
+    async fn list_rejected_requests(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Outcome<Vec<NetworkRequest>> {
+        Ok(self
+            .lock()
+            .requests_in(workspace_id, RequestState::Rejected))
+    }
+
+    async fn insert_clone(
+        &self,
+        lease: &LeaseToken,
+        record: &CloneRecord,
+        now: i64,
+    ) -> Outcome<bool> {
+        self.lock().insert_clone(lease, record, now)
+    }
+
+    async fn clone_record(
+        &self,
+        workspace_id: &WorkspaceId,
+        folder: &RelPath,
+    ) -> Outcome<Option<CloneRecord>> {
+        let key = (workspace_id.clone(), folder.clone());
+        Ok(self.lock().clones.get(&key).cloned())
+    }
+
+    async fn advance_clone(
+        &self,
+        lease: &LeaseToken,
+        folder: &RelPath,
+        expected_export_base: &ObjectId,
+        host_base_commit: &ObjectId,
+        export_base_tree: &ObjectId,
+        now: i64,
+    ) -> Outcome<CloneRecord> {
+        self.lock().advance_clone(
+            lease,
+            folder,
+            expected_export_base,
+            host_base_commit,
+            export_base_tree,
+            now,
+        )
+    }
+
+    async fn end_clone(
+        &self,
+        lease: &LeaseToken,
+        folder: &RelPath,
+        now: i64,
+    ) -> Outcome<CloneRecord> {
+        self.lock().end_clone(lease, folder, now)
     }
 }
 

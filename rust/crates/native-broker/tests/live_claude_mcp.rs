@@ -15,6 +15,10 @@
 //! `qualify_the_chat_profiles` runs every check and, with
 //! `AGENTKIT_QUALIFICATION_LEDGER=/path/claude-qualification.json`, records
 //! `plainChat` and `ownedMcpChat` evidence for the located CLI version.
+//! `qualify_the_generation_profile` records `generation` (the tool-free
+//! one-shot profile OneMind's advisor consult runs on), and
+//! `qualify_the_vendor_advisor` records `advisorModel` (the CLI's own
+//! advisor, ADR 0049) the same way.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -24,9 +28,9 @@ use agentkit_claude::backend::default_backend;
 use agentkit_claude::discovery::{ClaudeSupportMatrix, QualificationRecord};
 use agentkit_claude::transport::OwnedProcessSupervisor;
 use agentkit_native::{
-    AuthExpectation, ContentPolicy, EXECUTION_TARGET_SCHEMA_VERSION, FrameLine, InterruptPolicy,
-    InterruptReceipt, NativeBackend, NativeEvent, NativeExecutionTarget, NativeProfile,
-    NativeTerminalOutcome, ProcessSupervisor, ResourceLimits, TurnInput, TurnResume,
+    AdvisorOutcome, AuthExpectation, ContentPolicy, EXECUTION_TARGET_SCHEMA_VERSION, FrameLine,
+    InterruptPolicy, InterruptReceipt, NativeBackend, NativeEvent, NativeExecutionTarget,
+    NativeProfile, NativeTerminalOutcome, ProcessSupervisor, ResourceLimits, TurnInput, TurnResume,
     VendorToolPhase,
 };
 use agentkit_native_broker::{
@@ -43,6 +47,11 @@ const SERVER_NAME: &str = "agentkit";
 /// Ledger profiles: the `camelCase` wire forms of the two Chat profiles.
 const PLAIN_CHAT_PROFILE: &str = "plainChat";
 const OWNED_MCP_CHAT_PROFILE: &str = "ownedMcpChat";
+/// Ledger profile for the one-shot, tool-free `Generation` profile.
+const GENERATION_PROFILE: &str = "generation";
+/// Ledger profile for the CLI's own advisor (ADR 0049) on an agentic turn.
+/// Consumers treat it as the live qualification of `advisor-model`.
+const ADVISOR_MODEL_PROFILE: &str = "advisorModel";
 const SECRET: &str = "7341";
 
 /// Scripted authority: `forbidden` is denied at authorize; `lookup_secret`
@@ -160,6 +169,7 @@ async fn run_turn(
         prompt,
         authorize_sleep,
         interrupt_after,
+        None,
     )
     .await
 }
@@ -171,6 +181,7 @@ async fn run_profile_turn(
     prompt: &str,
     authorize_sleep: Duration,
     interrupt_after: Option<Duration>,
+    advisor_model: Option<String>,
 ) -> Run {
     let run_root = tempfile::tempdir().unwrap();
     let (backend, locator) = default_backend(None, run_root.path());
@@ -190,7 +201,7 @@ async fn run_profile_turn(
         content: ContentPolicy::default(),
         feature_class: None,
         coding: None,
-        advisor_model: None,
+        advisor_model,
     };
     let authority = Arc::new(Authority {
         executed: Mutex::new(Vec::new()),
@@ -444,6 +455,7 @@ async fn check_plain_chat_answers_without_tools() {
         "Reply with the single word: pong",
         Duration::ZERO,
         None,
+        None,
     )
     .await;
     assert!(run.executed.is_empty(), "executed: {:?}", run.executed);
@@ -509,4 +521,142 @@ async fn qualify_the_chat_profiles() {
         qualification_ledger::append(Path::new(&ledger), record).expect("write the ledger");
     }
     println!("chat qualification recorded for {version} in {ledger}");
+}
+
+/// A one-shot `Generation` turn answers with text and nothing else: no tool
+/// observation, no violation, a completed outcome.
+async fn check_generation_answers_in_one_tool_free_turn() {
+    let run = run_profile_turn(
+        NativeProfile::Generation,
+        "Reply with the single word: pong",
+        Duration::ZERO,
+        None,
+        None,
+    )
+    .await;
+    assert!(run.executed.is_empty(), "executed: {:?}", run.executed);
+    assert!(
+        !run.events
+            .iter()
+            .any(|event| matches!(event, NativeEvent::ToolObservation { .. })),
+        "a Generation turn must not use tools: {:?}",
+        run.events
+    );
+    match &run.outcome {
+        NativeTerminalOutcome::Completed { text, .. } => {
+            assert!(text.to_lowercase().contains("pong"), "final answer: {text}");
+        }
+        other => panic!("expected Completed, got {other:?}"),
+    }
+    assert!(
+        run.violations.is_empty(),
+        "violations: {:?}",
+        run.violations
+    );
+}
+
+/// A PlainChat turn with the CLI's own advisor pinned consults it at least
+/// once and completes cleanly (the bar of `claude/tests/live_advisor.rs`).
+async fn check_plain_chat_consults_the_vendor_advisor(advisor: &str) {
+    let run = run_profile_turn(
+        NativeProfile::PlainChat,
+        "Before you answer, call the advisor tool exactly once. Then answer in one short line: what is the capital of France?",
+        Duration::ZERO,
+        None,
+        Some(advisor.to_owned()),
+    )
+    .await;
+    assert!(
+        run.violations.is_empty(),
+        "violations: {:?}",
+        run.violations
+    );
+    assert!(
+        matches!(run.outcome, NativeTerminalOutcome::Completed { .. }),
+        "{:?}",
+        run.outcome
+    );
+    assert!(
+        run.events.iter().any(|event| matches!(
+            event,
+            NativeEvent::AdvisorConsulted {
+                outcome: AdvisorOutcome::Advice | AdvisorOutcome::Redacted,
+                ..
+            }
+        )),
+        "the advisor was never consulted: {:?}",
+        run.events
+    );
+}
+
+/// Appends one record per profile for `version` when
+/// `AGENTKIT_QUALIFICATION_LEDGER` names a file.
+fn record_profiles(version: &str, profiles: &[&str], default_source: &str) {
+    let Ok(ledger) = std::env::var("AGENTKIT_QUALIFICATION_LEDGER") else {
+        println!("qualification passed for {version}; no ledger written");
+        return;
+    };
+    let source =
+        std::env::var("AGENTKIT_QUALIFICATION_SOURCE").unwrap_or_else(|_| default_source.into());
+    for profile in profiles {
+        let record = QualificationRecord {
+            version: version.to_owned(),
+            os: std::env::consts::OS.into(),
+            profile: (*profile).into(),
+            qualified_at: qualification_ledger::now_rfc3339(),
+            source: source.clone(),
+        };
+        qualification_ledger::append(Path::new(&ledger), record).expect("write the ledger");
+    }
+    println!("{profiles:?} recorded for {version} in {ledger}");
+}
+
+/// The Generation qualification run (the OneMind advisor consult's profile).
+/// With `AGENTKIT_QUALIFICATION_LEDGER` set it appends a `generation` record.
+#[tokio::test]
+#[ignore = "live: needs a signed-in claude CLI and AGENTKIT_LIVE_CLAUDE=1"]
+async fn qualify_the_generation_profile() {
+    if !live_enabled() {
+        return;
+    }
+    let version = located_version().await;
+    check_generation_answers_in_one_tool_free_turn().await;
+    assert_eq!(
+        located_version().await,
+        version,
+        "the CLI changed during the qualification run"
+    );
+    record_profiles(
+        &version,
+        &[GENERATION_PROFILE],
+        "qualification:agentkit-native-broker/live_claude_mcp#generation",
+    );
+}
+
+/// The vendor advisor qualification run (ADR 0049) with the driver's launch
+/// unchanged. `AGENTKIT_LIVE_ADVISOR_MODEL` picks the advisor (default
+/// `opus`). With `AGENTKIT_QUALIFICATION_LEDGER` set it appends an
+/// `advisorModel` record.
+#[tokio::test]
+#[ignore = "live: needs a signed-in claude CLI and AGENTKIT_LIVE_CLAUDE=1; spends advisor tokens"]
+async fn qualify_the_vendor_advisor() {
+    if !live_enabled() {
+        return;
+    }
+    let version = located_version().await;
+    let advisor = std::env::var("AGENTKIT_LIVE_ADVISOR_MODEL")
+        .ok()
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or_else(|| "opus".into());
+    check_plain_chat_consults_the_vendor_advisor(&advisor).await;
+    assert_eq!(
+        located_version().await,
+        version,
+        "the CLI changed during the qualification run"
+    );
+    record_profiles(
+        &version,
+        &[ADVISOR_MODEL_PROFILE],
+        "qualification:agentkit-native-broker/live_claude_mcp#advisor",
+    );
 }

@@ -27,6 +27,7 @@ pub mod plan_tool;
 pub mod process;
 pub mod process_tree;
 pub mod sandbox;
+pub mod sandbox_linux;
 pub mod search;
 pub mod search_tools;
 pub mod shape;
@@ -47,7 +48,8 @@ pub use command_policy::{
     coding_standing_approval_key, high_risk_refusal, is_shell_tool, shell_args_of,
 };
 pub use context::{
-    EnvInit, Outcome, PackEnv, ToolEffect, ToolSpec, define_tool, failure, to_coding_error,
+    EnvInit, Outcome, PackEnv, ToolEffect, ToolSpec, define_tool, define_tool_with_preparer,
+    failure, to_coding_error,
 };
 pub use coordination::{
     AcquireFileInput, AcquireWorkspaceInput, CoordinationWait, CoordinatorObserver,
@@ -87,6 +89,7 @@ pub use sandbox::{
     SANDBOX_EXEC, SandboxEnvironment, SandboxPolicy, sandbox_available, sandbox_profile,
     toolchain_paths,
 };
+pub use sandbox_linux::{SandboxEngine, sandbox_engine};
 pub use toolsets::coding_toolsets;
 pub use truncate::{
     TruncatedBy, Truncation, TruncationLimits, format_size, split_lines, truncate_head,

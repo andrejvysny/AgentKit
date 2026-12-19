@@ -43,7 +43,17 @@ impl Volume {
         self.files.get(path.as_str())
     }
 
-    fn is_dir(&self, path: &RelPath) -> bool {
+    /// Every file, in path order.
+    pub(super) fn files(&self) -> impl Iterator<Item = (&str, &File)> {
+        self.files.iter().map(|(path, file)| (path.as_str(), file))
+    }
+
+    /// True when `path` is a file or a directory.
+    pub(super) fn exists(&self, path: &RelPath) -> bool {
+        self.file(path).is_some() || self.is_dir(path)
+    }
+
+    pub(super) fn is_dir(&self, path: &RelPath) -> bool {
         path.is_root() || self.files.keys().any(|key| below(key, path.as_str()))
     }
 
@@ -123,6 +133,7 @@ impl Volume {
             binary,
             bytes,
             eof: end == size,
+            mode: Some(file.mode.bits()),
         })
     }
 

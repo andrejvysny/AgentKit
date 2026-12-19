@@ -1,19 +1,25 @@
 //! Byte pipe of an established tunnel, bounded in bytes and lifetime and
-//! closed when the grant goes away. Bytes are counted, never inspected or
-//! kept (NET-9); a plain HTTP request's tunnel also stops reading the
-//! client once the request's body has gone upstream.
+//! closed when the grant goes away. Client bytes are also charged to the
+//! proxy's upload budgets ([`crate::budget`]) before they are written.
+//! Bytes are counted, never inspected or kept (NET-9); a plain HTTP
+//! request's tunnel also stops reading the client once the request's body
+//! has gone upstream.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+use agentkit_kernel::Runtime;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::watch;
 
-use crate::budget::Budget;
-use crate::proxy::Policy;
+use crate::budget::{Ledger, Spent};
+use crate::proxy::{Policy, lock};
 use crate::stats::Counters;
 use crate::target::Target;
+use crate::workspace_budget::Budget;
 
 const CHUNK: usize = 16 * 1024;
 
@@ -30,6 +36,8 @@ pub(crate) enum End {
     Lifetime,
     /// The byte bound was reached.
     Bytes,
+    /// The client tried to send past an upload budget of the proxy.
+    Budget(Spent),
 }
 
 /// The bounds and signals of one tunnel.
@@ -47,6 +55,27 @@ pub(crate) struct Tunnel<'a> {
     /// a plain HTTP request. `None` for a CONNECT tunnel.
     pub(crate) up_limit: Option<u64>,
     pub(crate) counters: &'a Counters,
+    /// The proxy's upload budgets, charged for every client byte.
+    pub(crate) meter: Meter<'a>,
+}
+
+/// Charges client bytes to the proxy's upload budgets for one host.
+#[derive(Clone, Copy)]
+pub(crate) struct Meter<'a> {
+    pub(crate) ledger: &'a Mutex<Ledger>,
+    pub(crate) host: &'a str,
+    pub(crate) clock: &'a dyn Runtime,
+}
+
+impl Meter<'_> {
+    /// Reserve up to `want` bytes; answers how many and, when fewer, which
+    /// budget stopped them.
+    fn take(&self, want: usize) -> (usize, Option<Spent>) {
+        let want = u64::try_from(want).unwrap_or(u64::MAX);
+        let now = self.clock.now_ms();
+        let (granted, spent) = lock(self.ledger).take(self.host, want, now);
+        (usize::try_from(granted).unwrap_or(usize::MAX), spent)
+    }
 }
 
 /// Pipe both ways until both sides finish or a bound ends the tunnel.
@@ -73,6 +102,7 @@ pub(crate) async fn run(
             budget: &tunnel_budget,
             total: tunnel.budget,
             limit: tunnel.up_limit,
+            meter: Some(tunnel.meter),
         },
         &counters.bytes_up,
     );
@@ -84,6 +114,7 @@ pub(crate) async fn run(
             budget: &tunnel_budget,
             total: tunnel.budget,
             limit: None,
+            meter: None,
         },
         &counters.bytes_down,
     );
@@ -111,6 +142,7 @@ pub(crate) async fn run(
         match flow {
             Flow::Eof | Flow::Done => {}
             Flow::Spent => return End::Bytes,
+            Flow::OverBudget(spent) => return End::Budget(spent),
             Flow::Failed => return End::Failed,
         }
     }
@@ -159,16 +191,20 @@ enum Flow {
     Done,
     /// The tunnel's byte bound was reached.
     Spent,
+    /// An upload budget of the proxy stopped the client's bytes.
+    OverBudget(Spent),
     /// A read or write failed.
     Failed,
 }
 
-/// What one direction may carry: the tunnel's shared byte budget and, for
-/// the client side of a plain request, its own limit.
+/// What one direction may carry: the tunnel's shared byte budget, for
+/// the client side of a plain request its own limit, and for the client
+/// side the proxy's upload budgets.
 struct Bounds<'a> {
     budget: &'a TunnelBudget,
     total: &'a Budget,
     limit: Option<u64>,
+    meter: Option<Meter<'a>>,
 }
 
 async fn pump<R, W>(
@@ -221,12 +257,22 @@ where
         None => chunk,
     };
     let local_allowed = bounds.budget.take(chunk.len());
-    let allowed = bounds.total.take(local_allowed);
+    let mut allowed = bounds.total.take(local_allowed);
+    // Charged after the tunnel's own bound: bytes that bound refuses never
+    // count against the proxy. Bytes the meter refuses were reserved from
+    // the tunnel's budget, but the tunnel ends below.
+    let mut over = None;
+    if let Some(meter) = bounds.meter {
+        (allowed, over) = meter.take(allowed);
+    }
     if allowed > 0 {
         if to.write_all(&chunk[..allowed]).await.is_err() {
             return Some(Flow::Failed);
         }
         moved.fetch_add(allowed as u64, Ordering::Relaxed);
+    }
+    if let Some(spent) = over {
+        return Some(Flow::OverBudget(spent));
     }
     if bounds.budget.spent() || bounds.total.spent() {
         return Some(Flow::Spent);

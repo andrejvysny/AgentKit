@@ -258,6 +258,22 @@ impl CoreError {
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn definition(&self) -> &ToolDefinition;
+    /// True only when this tool owns a non-default argument preparer.
+    fn prepares_arguments(&self) -> bool {
+        false
+    }
+    /// Canonicalises tool-owned input before durable request events, approval
+    /// previews and dispatch. Implementations must not perform effects here;
+    /// this hook is only for materialising data already present in the
+    /// same-run visible context. Tools that do not need preparation keep the
+    /// supplied value unchanged.
+    async fn prepare_arguments(
+        &self,
+        _context: ToolContext,
+        input: Value,
+    ) -> Result<Value, CoreError> {
+        Ok(input)
+    }
     /// Effect-relevant context this tool executes inside (workspace root,
     /// sandbox/network policy, runner selection, …). Durable execution
     /// binds it into the execution-context fingerprint so a recorded

@@ -1,5 +1,5 @@
 use super::*;
-use agentkit_core::{DispatchFence, DispatchGuard, Tool, ToolLimits, ToolRegistry};
+use agentkit_core::{DispatchFence, DispatchGuard, Tool, ToolContext, ToolLimits, ToolRegistry};
 use agentkit_store::{ClaimInput, SqliteStore, SubmitTask};
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -30,6 +30,31 @@ impl Tool for Body {
             status: None,
             model_content: None,
         })
+    }
+}
+
+struct PreparingBody {
+    definition: ToolDefinition,
+}
+
+#[async_trait]
+impl Tool for PreparingBody {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+    fn prepares_arguments(&self) -> bool {
+        true
+    }
+    async fn prepare_arguments(
+        &self,
+        _context: ToolContext,
+        mut input: Value,
+    ) -> Result<Value, CoreError> {
+        input["prepared"] = json!(true);
+        Ok(input)
+    }
+    async fn execute(&self, _context: ToolContext, _input: Value) -> Result<ToolResult, CoreError> {
+        unreachable!("preparation wrapper tests do not execute the tool")
     }
 }
 
@@ -117,6 +142,28 @@ async fn claimed_context() -> (SqliteStore, ExecutionContext) {
         event_gate: Arc::new(Mutex::new(())),
     };
     (store, context)
+}
+
+#[tokio::test]
+async fn receipted_wrapper_preserves_argument_preparation() {
+    let (_store, context) = claimed_context().await;
+    let durable = durable(&context, None);
+    let mut registry = ToolRegistry::new();
+    registry
+        .register(Arc::new(PreparingBody {
+            definition: definition("write_file", "write"),
+        }))
+        .unwrap();
+    let wrapped = wrap_static_writes(&registry, durable.clone(), &contribution(&durable));
+    let tool = wrapped.get("write_file").unwrap();
+
+    assert!(tool.prepares_arguments());
+    assert_eq!(
+        tool.prepare_arguments(tool_context(&context, "call"), json!({"value": "raw"}))
+            .await
+            .unwrap(),
+        json!({"value": "raw", "prepared": true})
+    );
 }
 
 fn durable(
@@ -679,4 +726,64 @@ async fn an_unknown_outcome_stays_uncertain_and_blocks_the_identical_call() {
         .await
         .unwrap();
     assert_eq!(runs.load(Ordering::SeqCst), 2, "other arguments run");
+}
+
+#[tokio::test]
+async fn observed_staging_distinguishes_admission_replay_and_cancelled_dispatch() {
+    use crate::{
+        CallObserver, CallStage, GuardDisposition, StaticToolContributor, stage_tools_observed,
+    };
+    for observe in [false, true] {
+        let (store, context) = claimed_context().await;
+        let durable = durable(&context, None);
+        let runs = Arc::new(AtomicUsize::new(0));
+        let mut registry = ToolRegistry::new();
+        registry
+            .register(Arc::new(Body {
+                definition: definition("mutate", "write"),
+                runs: runs.clone(),
+            }))
+            .unwrap();
+        let (sink, mut queue) = CallObserver::channel();
+        let staged = stage_tools_observed(
+            &[Arc::new(StaticToolContributor::new(Arc::new(registry)))],
+            &[],
+            contribution(&durable),
+            observe.then(|| sink.clone()),
+        )
+        .await
+        .unwrap();
+        let tool = staged.registry.get("mutate").unwrap();
+        for _ in 0..2 {
+            let result = tool
+                .execute(tool_context(&context, "call-1"), json!({"key":1}))
+                .await
+                .unwrap();
+            assert!(result.ok);
+        }
+        let mut call = tool_context(&context, "call-2");
+        call.dispatch_guard = Some(Arc::new(CancelsOnCheck(context.cancellation.clone())));
+        let result = tool.execute(call, json!({"key":2})).await.unwrap_err();
+        assert_eq!(result.code, "cancelled");
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        let receipts = store.list_executions("run".into()).await.unwrap();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(
+            receipts[0].status,
+            agentkit_store::ExecutionReceiptStatus::Completed
+        );
+        if observe {
+            for pair in [
+                (GuardDisposition::Allow, CallStage::Dispatch),
+                (GuardDisposition::NotReached, CallStage::Replay),
+                (GuardDisposition::Allow, CallStage::Interrupted),
+            ] {
+                let event = queue.try_recv().unwrap();
+                assert_eq!((event.policy, event.stage), pair);
+            }
+        }
+        assert_eq!(sink.started(), if observe { 3 } else { 0 });
+        assert_eq!(sink.missed(), 0);
+        assert!(queue.try_recv().is_err());
+    }
 }

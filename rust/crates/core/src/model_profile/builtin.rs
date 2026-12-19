@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 pub const ANTHROPIC_PROFILE_ID: &str = "anthropic";
 pub const OPENAI_PROFILE_ID: &str = "openai";
 pub const GENERIC_PROFILE_ID: &str = "generic";
+pub(super) const QWEN4_ROUTER_ID: &str = "qwen4-35b-a3b-openrouter";
+pub(super) const QWEN4_PROFILE_ID: &str = "qwen4-35b-a3b";
 pub const QWEN_PROFILE_ID: &str = "qwen3.8-27b";
 
 const CODING: [&str; 8] = [
@@ -217,6 +219,43 @@ fn qwen() -> AiModelToolProfile {
     profile
 }
 
+/// Keep the generic visibility, estimated limits and indirect dispatch until
+/// the endpoint has been qualified. Literal markup must remain text.
+fn qwen4() -> AiModelToolProfile {
+    let mut profile = generic();
+    profile.id = QWEN4_PROFILE_ID.into();
+    profile.family = AiModelFamily::Qwen;
+    profile.sampling = qwen().sampling;
+    profile.reasoning = AiModelReasoning {
+        effort_channel: AiModelEffortChannel::TemplateOption,
+        effort_map: AiModelEffortMap {
+            off: setting(false, None),
+            minimal: setting(false, None),
+            low: setting(true, Some("low")),
+            medium: setting(true, Some("high")),
+            high: setting(true, Some("xhigh")),
+            extra: BTreeMap::new(),
+        },
+        send_back: true,
+        extra: BTreeMap::new(),
+    };
+    profile.body_extras.chat_template_kwargs = Optional::Present(BTreeMap::from([(
+        "preserve_thinking".into(),
+        serde_json::Value::Bool(true),
+    )]));
+    profile.message_rules.escape_tool_result_tags = true;
+    profile
+}
+
+/// OpenRouter accepts an effort field rather than template kwargs.
+fn qwen4_router() -> AiModelToolProfile {
+    let mut profile = qwen4();
+    profile.id = QWEN4_ROUTER_ID.into();
+    profile.reasoning.effort_channel = AiModelEffortChannel::EffortField;
+    profile.body_extras.chat_template_kwargs = Optional::Absent;
+    profile
+}
+
 /// The built-in profile with this id, or `None`.
 pub fn builtin_profile(id: &str) -> Option<AiModelToolProfile> {
     match id {
@@ -236,6 +275,8 @@ pub fn builtin_profile(id: &str) -> Option<AiModelToolProfile> {
         )),
         GENERIC_PROFILE_ID => Some(generic()),
         QWEN_PROFILE_ID => Some(qwen()),
+        QWEN4_PROFILE_ID => Some(qwen4()),
+        QWEN4_ROUTER_ID => Some(qwen4_router()),
         _ => None,
     }
 }

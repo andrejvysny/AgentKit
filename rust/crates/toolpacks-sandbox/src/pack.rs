@@ -1,5 +1,5 @@
 //! The pack as a host `ToolContributor` (namespace `sandbox`). It offers
-//! the six tools only to a run the host attached a sandbox to; whether a
+//! the nine tools only to a run the host attached a sandbox to; whether a
 //! call may proceed is the guard's decision, and every body checks the
 //! attachment again.
 
@@ -98,7 +98,7 @@ impl SandboxToolPack {
     }
 
     /// The `sandbox` toolset: card, guide (with the session-static
-    /// environment) and the six tools.
+    /// environment) and the nine tools.
     pub fn toolset(&self) -> Toolset {
         Toolset::new(
             SANDBOX_TOOLSET,

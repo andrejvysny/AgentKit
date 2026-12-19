@@ -30,7 +30,7 @@ async fn an_unattached_run_is_offered_nothing_and_no_card() {
     assert!(
         card(&attached)
             .await
-            .is_some_and(|index| index.contains("- sandbox (6): "))
+            .is_some_and(|index| index.contains("- sandbox (9): "))
     );
     assert_eq!(
         card(&detached).await,
@@ -64,7 +64,7 @@ async fn card(world: &World) -> Option<String> {
 }
 
 #[tokio::test]
-async fn an_attached_run_gets_six_deferred_strict_tools_without_a_workspace_argument() {
+async fn an_attached_run_gets_nine_deferred_strict_tools_without_a_workspace_argument() {
     let world = World::new(Some(chat_binding(SandboxMode::CHAT)));
     let tools = world.stage().await;
     let names: Vec<&str> = tools.keys().map(String::as_str).collect();
@@ -90,7 +90,7 @@ async fn an_attached_run_gets_six_deferred_strict_tools_without_a_workspace_argu
         assert!(!definition.examples.is_empty(), "{name}");
         let writes = matches!(
             name.as_str(),
-            "sandbox_run" | "sandbox_write_file" | "sandbox_export_file"
+            "sandbox_run" | "sandbox_write_file" | "sandbox_edit_file" | "sandbox_export_file"
         );
         assert_eq!(
             definition.effect,
@@ -98,7 +98,10 @@ async fn an_attached_run_gets_six_deferred_strict_tools_without_a_workspace_argu
             "{name}"
         );
         assert_eq!(tool.effect_context().is_some(), writes, "{name}");
-        let operates = matches!(name.as_str(), "sandbox_run" | "sandbox_write_file");
+        let operates = matches!(
+            name.as_str(),
+            "sandbox_run" | "sandbox_write_file" | "sandbox_edit_file"
+        );
         assert_eq!(tool.records_command_start(), operates, "{name}");
         assert_ne!(definition.capability, "process.exec");
     }
@@ -146,7 +149,7 @@ async fn the_toolset_guide_is_small_static_and_names_every_tool() {
     assert_eq!(set.id, SANDBOX_TOOLSET);
     assert_eq!(set.tools, SANDBOX_TOOL_NAMES.map(String::from).to_vec());
     let guide = set.guide.as_ref().expect("guide");
-    assert_eq!(guide.version, "1");
+    assert_eq!(guide.version, "2");
     assert!(
         guide.estimated_tokens() <= 600,
         "{} tokens",

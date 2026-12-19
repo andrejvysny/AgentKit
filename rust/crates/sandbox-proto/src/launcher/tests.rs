@@ -50,6 +50,7 @@ fn requests() -> Vec<Request> {
         Request::ResetHome { workspace_id: ws() },
         Request::Destroy { workspace_id: ws() },
         Request::Inventory,
+        Request::Describe,
     ]
 }
 
@@ -95,6 +96,13 @@ fn replies() -> Vec<Reply> {
             ],
         },
         Reply::Inventory { workspaces: vec![] },
+        Reply::Described(Description {
+            boundary: Boundary::UserSpaceKernel,
+            runtime: "runsc".into(),
+            runtime_version: "release-20251201.0".into(),
+            image_digest: "sha256:00".into(),
+            unmet: vec![RecordedItem::R2, RecordedItem::R3, RecordedItem::R5],
+        }),
         Reply::Done,
     ];
     for code in [
@@ -226,4 +234,29 @@ fn an_unconditional_stop_omits_the_epoch_condition() {
     let decoded: Request = serde_json::from_value(stop.clone()).unwrap();
     assert!(matches!(decoded, Request::Stop { if_epoch: None, .. }));
     assert_eq!(serde_json::to_value(decoded).unwrap(), stop);
+}
+
+#[test]
+fn describe_is_bare_and_its_answer_tolerates_newer_values() {
+    let describe = serde_json::to_value(RequestEnvelope::new(1, Request::Describe)).unwrap();
+    assert_eq!(describe, json!({"id": 1, "body": {"type": "describe"}}));
+    let answer = json!({"type": "described", "boundary": "quantum_enclave",
+        "runtime": "x", "runtime_version": "1", "image_digest": "sha256:00",
+        "unmet": ["r1", "r10"]});
+    let Reply::Described(description) = serde_json::from_value(answer).unwrap() else {
+        panic!("a description");
+    };
+    assert_eq!(description.boundary, Boundary::Unknown);
+    assert_eq!(
+        description.unmet,
+        vec![RecordedItem::R1, RecordedItem::Unknown]
+    );
+    for (boundary, wire) in [
+        (Boundary::SharedKernel, "shared_kernel"),
+        (Boundary::UserSpaceKernel, "user_space_kernel"),
+        (Boundary::VendorMicroVm, "vendor_microvm"),
+        (Boundary::MicroVm, "microvm"),
+    ] {
+        assert_eq!(serde_json::to_value(boundary).unwrap(), json!(wire));
+    }
 }

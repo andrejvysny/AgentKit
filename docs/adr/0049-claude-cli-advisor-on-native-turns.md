@@ -181,6 +181,32 @@ Owner decision after run 6: adopt the variable and qualify.
   - The advisor's tokens appear only in `usage.iterations` (`advisor_message`, with its `model`) and in `modelUsage`. The top-level counters exclude them, and `total_cost_usd` includes them.
   - Replay: `rust/crates/claude/tests/live_fixture_replay_2_1_340.rs`.
 
+## Amendment 3 (2026-12-16): ledger qualification for `advisor-model`
+
+The matrix marks `advisor-model` `Supported` on exactly 2.1.340, and every
+routine CLI update leaves the flag `Capable`. OneMind runs the advisor only
+when the flag is `Supported` (owner decision, 2026-12-08), so on 2.1.349 no
+Claude Code turn had an advisor.
+
+- `native-broker/tests/live_claude_mcp.rs` gains `qualify_the_vendor_advisor`.
+  It runs one `PlainChat` turn with `advisorModel` pinned, using the
+  driver's launch unchanged. It passes when the turn completes cleanly and
+  makes at least one consult (advice or redacted). With
+  `AGENTKIT_QUALIFICATION_LEDGER` set, it appends an `advisorModel` record.
+- A consumer may treat an `advisorModel` ledger record as the recorded live
+  qualification of a `Capable` `advisor-model` flag. Records follow the
+  ledger's rules: same operating system, same `major.minor`, and an exact
+  profile match; an `"all"` record never counts. The matrix itself is
+  unchanged, and 2.1.340 stays `Supported`.
+- The same file gains `qualify_the_generation_profile` (a `generation`
+  record): one tool-free `Generation` turn that answers with text and
+  nothing else. This is the profile OneMind's advisor consult runs on.
+- Run on 2.1.349 (macOS, Haiku executor, Opus advisor): both passed, and
+  the advisor usage reported `claude-opus-5-5`. Through OneMind with the
+  record bundled, the advisor was also consulted on an `ownedMcpChat` turn
+  (server) and on a `Coding` turn (desktop, with the permission host). These
+  are the first live runs on those profiles.
+
 ## Still unverified
 
 - Exact resume of a session whose history holds advisor blocks, after the

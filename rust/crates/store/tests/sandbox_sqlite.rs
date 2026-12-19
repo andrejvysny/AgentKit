@@ -14,8 +14,7 @@ use agentkit_workspaces::{
 use std::path::{Path, PathBuf};
 
 /// The version-25 admission ledger, dropped to rebuild an older file.
-const ADMISSION_DROP: &str =
-    "DROP TABLE native_connection_pauses; DROP TABLE native_admission_leases;";
+const ADMISSION_DROP: &str = "DROP TABLE sandbox_clone; DROP TABLE task_admission_receipts; DROP TABLE native_connection_pauses; DROP TABLE native_admission_leases;";
 
 const SANDBOX_TABLES: [&str; 6] = [
     "sandbox_network_request",

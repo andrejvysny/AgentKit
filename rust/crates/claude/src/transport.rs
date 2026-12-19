@@ -959,6 +959,9 @@ impl ProcessSupervisor for OwnedProcessSupervisor {
             });
         }
 
+        // Best effort: an unwritable cwd fails the CLI itself with a clearer
+        // error than this hygiene step could give.
+        let _ = crate::launch::ignore_plans_directory(&plan.cwd);
         let mut command = tokio::process::Command::new(executable);
         command
             .args(&plan.argv[1..])

@@ -250,6 +250,152 @@ fn catalog_tools(ran: &Ran) -> Vec<Arc<Echo>> {
     ]
 }
 
+#[tokio::test]
+async fn malformed_argument_refuses_every_sibling_before_any_tool_runs() {
+    let ran = Ran::default();
+    let (registry, _) = session(
+        vec![
+            tool("read_file", "Read a file.", &["file_path"], &ran),
+            tool(
+                "write_file",
+                "Write a file.",
+                &["file_path", "content"],
+                &ran,
+            ),
+        ],
+        &Classification::default(),
+        None,
+    );
+    let outcome = run(
+        registry,
+        vec![
+            ToolCall {
+                id: "broken-write".into(),
+                name: "write_file".into(),
+                arguments_json: r#"{"file_path":"docs/tool-format.md","content":"<tool_call>"#
+                    .into(),
+            },
+            call(
+                "inner-read",
+                "read_file",
+                json!({"file_path":"src/main.ts"}),
+            ),
+        ],
+    )
+    .await;
+
+    assert!(ran.lock().unwrap().is_empty());
+    let failed = outcome.of("run.tool.failed");
+    assert_eq!(failed.len(), 2);
+    assert_eq!(failed[0]["toolCallId"], "broken-write");
+    assert_eq!(failed[1]["toolCallId"], "inner-read");
+    assert!(
+        failed
+            .iter()
+            .all(|result| result["errorCode"] == "bad_args")
+    );
+}
+
+#[tokio::test]
+async fn malformed_last_sibling_prevents_earlier_read_and_write() {
+    let ran = Ran::default();
+    let (registry, _) = session(
+        vec![
+            tool("read_file", "Read a file.", &["file_path"], &ran),
+            tool(
+                "write_file",
+                "Write a file.",
+                &["file_path", "content"],
+                &ran,
+            ),
+        ],
+        &Classification::default(),
+        None,
+    );
+    let outcome = run(
+        registry,
+        vec![
+            call(
+                "inner-read",
+                "read_file",
+                json!({"file_path":"src/main.ts"}),
+            ),
+            call(
+                "good-write",
+                "write_file",
+                json!({"file_path":"docs/ok.md","content":"ok"}),
+            ),
+            ToolCall {
+                id: "broken-write".into(),
+                name: "write_file".into(),
+                arguments_json: r#"{"file_path":"docs/tool-format.md","content":"<tool_call>"#
+                    .into(),
+            },
+        ],
+    )
+    .await;
+
+    assert!(ran.lock().unwrap().is_empty());
+    let failed = outcome.of("run.tool.failed");
+    assert_eq!(failed.len(), 3);
+    assert_eq!(failed[0]["toolCallId"], "inner-read");
+    assert_eq!(failed[1]["toolCallId"], "good-write");
+    assert_eq!(failed[2]["toolCallId"], "broken-write");
+    assert!(
+        failed
+            .iter()
+            .all(|result| result["errorCode"] == "bad_args")
+    );
+}
+
+#[tokio::test]
+async fn valid_parallel_batch_still_runs() {
+    let ran = Ran::default();
+    let (registry, _) = session(
+        vec![tool("read_file", "Read a file.", &["file_path"], &ran)],
+        &Classification::default(),
+        None,
+    );
+    let outcome = run(
+        registry,
+        vec![
+            call("read-a", "read_file", json!({"file_path":"a.ts"})),
+            call("read-b", "read_file", json!({"file_path":"b.ts"})),
+        ],
+    )
+    .await;
+    assert_eq!(ran.lock().unwrap().len(), 2);
+    assert!(outcome.of("run.tool.failed").is_empty());
+}
+
+#[tokio::test]
+async fn non_object_json_arguments_refuse_the_whole_batch() {
+    let ran = Ran::default();
+    let (registry, _) = session(
+        vec![tool("read_file", "Read a file.", &["file_path"], &ran)],
+        &Classification::default(),
+        None,
+    );
+    let outcome = run(
+        registry,
+        vec![
+            ToolCall {
+                id: "null-args".into(),
+                name: "read_file".into(),
+                arguments_json: "null".into(),
+            },
+            call(
+                "valid-read",
+                "read_file",
+                json!({"file_path":"src/main.ts"}),
+            ),
+        ],
+    )
+    .await;
+    assert!(ran.lock().unwrap().is_empty());
+    assert_eq!(outcome.of("run.tool.failed").len(), 2);
+}
+
 #[test]
 fn a_manifest_within_the_budget_is_all_direct_and_omits_the_meta_tools() {
     let ran = Ran::default();
@@ -707,6 +853,47 @@ async fn tool_call_needs_a_name_and_an_arguments_object() {
             .all(|f| f["errorCode"] == "invalid_arguments")
     );
     assert!(ran.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_tool_call_without_a_name_lists_the_available_tool_names() {
+    let ran = Ran::default();
+    let (registry, _) = session(catalog_tools(&ran), &classification(&["read_file"]), None);
+    let outcome = run(
+        registry,
+        vec![call("c1", "tool_call", json!({"arguments": {}}))],
+    )
+    .await;
+    let message = outcome.of("run.tool.failed")[0]["errorMessage"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("name: a tool name is required (available: "));
+    for name in ["calendar_list_events", "page_search", "read_file"] {
+        assert!(message.contains(name), "{name} in {message}");
+    }
+    assert!(!message.contains("more; use tool_search"));
+}
+
+#[tokio::test]
+async fn a_long_name_list_is_capped_with_the_remaining_count() {
+    let ran = Ran::default();
+    let tools: Vec<_> = (0..45)
+        .map(|n| tool(&format!("tool_{n:02}"), "A tool.", &["x"], &ran))
+        .collect();
+    let (registry, _) = session(tools, &classification(&["tool_00"]), None);
+    let outcome = run(
+        registry,
+        vec![call("c1", "tool_call", json!({"arguments": {}}))],
+    )
+    .await;
+    let message = outcome.of("run.tool.failed")[0]["errorMessage"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("tool_39"), "{message}");
+    assert!(!message.contains("tool_40"), "{message}");
+    assert!(message.contains("and 5 more; use tool_search"), "{message}");
 }
 
 #[tokio::test]

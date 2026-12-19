@@ -12,7 +12,9 @@
 //! the per-workspace lease, the generation fence and stop proofs.
 
 mod backend;
+mod clone;
 mod error;
+mod git;
 mod ids;
 mod lease;
 mod lifetime;
@@ -20,13 +22,20 @@ mod limits;
 mod machine;
 mod network;
 mod operation;
+mod patch;
 mod path;
 mod repository;
+mod search;
 mod service;
 mod workspace;
 
 pub use backend::SandboxBackend;
+pub use clone::{CloneRecord, CloneState};
 pub use error::{RepositoryError, SandboxError};
+pub use git::{
+    ObjectFormat, ObjectId, ObjectIdError, REPO_PATH_MAX_BYTES, REPO_PATH_PART_MAX_BYTES,
+    RepoPathRefusal, TreeEntry, TreeError, TreeMode, blob_id, check_repo_path, expected_tree_id,
+};
 pub use ids::{
     AgentId, Generation, GrantId, OperationId, RequestId, Sha256, Sha256Error, WorkspaceId,
 };
@@ -40,24 +49,37 @@ pub use limits::{
 };
 pub use machine::{
     BackendDescriptor, BackendResource, DispatchAck, EntryKind, FileChunk, ListEntries, ListEntry,
-    Listing, MachineHandle, MachineSpec, Observation, ReadFile, StopProof, StorageUsage,
+    Listing, MachineHandle, MachineSpec, Observation, ReadFile, RecordedItem, SandboxBoundary,
+    StopProof, StorageUsage,
 };
 pub use network::{
     DEFAULT_GRANTS, Denial, DenialBatch, DenialRecord, GrantSource, HOST_MAX_BYTES, HostPort,
-    HostPortError, NetworkGrant, NetworkPolicy, NetworkProfile, NetworkRequest, RequestDecided,
-    RequestDecision, RequestState, default_grants,
+    HostPortError, NetworkGrant, NetworkPolicy, NetworkPreset, NetworkPresetError, NetworkProfile,
+    NetworkRequest, OwnerGrants, PRESET_PORT, PresetGrant, RequestDecided, RequestDecision,
+    RequestState, default_grants,
 };
 pub use operation::{
-    ByteSource, FileMode, FileModeError, Operation, OperationKind, OperationKindTag,
-    OperationPhase, OperationRequest, OperationState, OperationUpdate,
+    ArchiveBytes, ArchiveSource, ByteSource, EXIT_NO_SPACE, EXIT_STALE, EXIT_UNPACK_REFUSED,
+    EXIT_UNPACK_TOO_LARGE, FileMode, FileModeError, Operation, OperationKind, OperationKindTag,
+    OperationPhase, OperationRequest, OperationState, OperationUpdate, UNPACK_STREAM_MAX_BYTES,
+};
+pub use patch::{
+    PATCH_BINARY_MAX_BYTES, PATCH_MAX_BYTES, PATCH_MAX_FILES, PatchBase, PatchChange, PatchContent,
+    PatchFile, PatchFlag, PatchRefusal, PatchRefusalReason, ValidatedPatch, escape_path,
+    validate_patch,
 };
 pub use path::{PathRoot, REL_PATH_MAX_BYTES, REL_PATH_SEGMENT_MAX_BYTES, RelPath, RelPathError};
 pub use repository::WorkspaceRepository;
+pub use search::{
+    FIND_MAX_RESULTS, FindFiles, FoundFiles, SEARCH_CONTEXT_MAX, SEARCH_MAX_BYTES,
+    SEARCH_PATTERN_MAX_BYTES, SearchFiles, SearchMode, SearchOutput, SearchStatus,
+};
 pub use service::{
-    Binding, ExecRequest, ExportFile, FileRef, ImageChange, NetworkDecision, OpContext,
-    OperationOutcome, Orphan, OrphanReason, Pause, QuiesceReport, RecoveryReport, RunningOperation,
-    ServiceConfig, ServiceConfigError, Settlement, StopOutcome, TokioPause, WorkspaceService,
-    WorkspaceStatus, WriteRequest,
+    Binding, EditApplied, EditOutcome, EditRequest, ExecRequest, ExportFile, FileRef, ImageChange,
+    NetworkDecision, OpContext, OperationOutcome, Orphan, OrphanReason, Pause, QuiesceReport,
+    READ_TEXT_CHUNK_MAX_BYTES, RecoveryReport, RunningOperation, ServiceConfig, ServiceConfigError,
+    Settlement, StopOutcome, TokioPause, UnpackRequest, WorkspaceService, WorkspaceStatus,
+    WriteRequest,
 };
 pub use workspace::{
     Member, MemberRole, NewWorkspace, Workspace, WorkspaceKey, WorkspaceKind, WorkspaceState,

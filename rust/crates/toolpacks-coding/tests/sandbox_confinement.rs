@@ -1,26 +1,33 @@
-//! Real `sandbox-exec` checks that a sandboxed command stays inside its
+//! Real OS-sandbox checks that a sandboxed command stays inside its
 //! workspace folder: no reads of sibling folders or credentials, no writes
-//! outside the root and scratch, no escape through a symlink, and no reads
-//! of secret files (`.env`, keys) the file tools already refuse. System
-//! folders stay readable by design: commands need their binaries and
-//! libraries. Skipped where `sandbox-exec` is missing.
+//! outside the root and scratch, no escape through a symlink, and (macOS
+//! only) no reads of secret files (`.env`, keys) the file tools already
+//! refuse. System folders stay readable by design: commands need their
+//! binaries and libraries.
+//!
+//! macOS runs the Seatbelt profile through `sandbox-exec` (skipped where it
+//! is missing); Linux runs the Landlock + seccomp confinement built from the
+//! same policy (a host without Landlock fails unless
+//! `AGENTKIT_ALLOW_NO_LANDLOCK=1`). Landlock cannot deny names below a
+//! writable root, so the in-root secret checks are macOS-only; the Linux
+//! shell analyzer compensates (`shell_analysis` `needs_secret_denies`).
 
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+
+mod sandbox_common;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::time::Duration;
 
-use agentkit_toolpacks_coding::sandbox::{
-    SANDBOX_EXEC, SandboxPolicy, sandbox_profile, toolchain_paths,
-};
+use agentkit_toolpacks_coding::sandbox::{SandboxPolicy, toolchain_paths};
+use sandbox_common::Sandbox;
 
 struct Fixture {
     base: PathBuf,
     root: PathBuf,
     scratch: PathBuf,
-    profile: String,
+    sandbox: Sandbox,
 }
 
 impl Fixture {
@@ -28,14 +35,16 @@ impl Fixture {
         Self::build(tag, "root", false)
     }
 
-    /// The fixture lives under `/private/tmp`, a folder the profile denies
-    /// reads in, whatever `TMPDIR` says; `root_name` may nest folders.
+    /// The fixture lives under `/private/tmp` (macOS) or the temp folder
+    /// (Linux), a folder the sandbox denies reads in, whatever `TMPDIR`
+    /// says; `root_name` may nest folders.
     fn build(tag: &str, root_name: &str, allow_sensitive: bool) -> Option<Self> {
-        if !Path::new(SANDBOX_EXEC).exists() {
-            eprintln!("skipped: {SANDBOX_EXEC} missing");
-            return None;
-        }
-        let base = std::fs::canonicalize("/private/tmp")
+        let temp = if cfg!(target_os = "macos") {
+            PathBuf::from("/private/tmp")
+        } else {
+            std::env::temp_dir()
+        };
+        let base = std::fs::canonicalize(temp)
             .unwrap()
             .join(format!("ak-sbx-conf-{tag}-{}", std::process::id()));
         let root = base.join(root_name);
@@ -45,7 +54,7 @@ impl Fixture {
         std::fs::create_dir_all(base.join("outside")).unwrap();
         std::fs::write(base.join("outside/secret.txt"), "outside-secret").unwrap();
         let env: HashMap<String, String> = std::env::vars().collect();
-        let profile = sandbox_profile(&SandboxPolicy {
+        let policy = SandboxPolicy {
             root: root.to_string_lossy().into_owned(),
             scratch: scratch.to_string_lossy().into_owned(),
             network: false,
@@ -53,41 +62,27 @@ impl Fixture {
             readable: toolchain_paths(&env),
             read_only: vec![],
             allow_sensitive,
-        })
-        .unwrap();
+        };
+        let Some(sandbox) = Sandbox::build(&policy, env.get("HOME").map(String::as_str)) else {
+            let _ = std::fs::remove_dir_all(&base);
+            return None;
+        };
         Some(Self {
             base,
             root,
             scratch,
-            profile,
+            sandbox,
         })
     }
 
     fn run(&self, script: &str) -> (i32, String) {
-        let mut child = Command::new(SANDBOX_EXEC)
-            .args(["-p", &self.profile, "/bin/bash", "-c", script])
+        let mut command = self.sandbox.command(script);
+        command
             .current_dir(&self.root)
             .env("TMPDIR", &self.scratch)
-            .env("HOME", &self.scratch)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(12);
-        loop {
-            if child.try_wait().unwrap().is_some() {
-                let out = child.wait_with_output().unwrap();
-                let text = format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-                return (out.status.code().unwrap_or(-1), text);
-            }
-            assert!(Instant::now() < deadline, "sandboxed `{script}` hung");
-            std::thread::sleep(Duration::from_millis(50));
-        }
+            .env("HOME", &self.scratch);
+        sandbox_common::run(command, Duration::from_secs(12))
+            .unwrap_or_else(|| panic!("sandboxed `{script}` hung"))
     }
 
     fn denied(&self, what: &str, script: &str) {
@@ -137,10 +132,13 @@ fn writes_outside_the_root_and_scratch_are_refused() {
     };
     fx.denied("write to a sibling folder", "echo x > ../outside/new.txt");
     fx.denied("write to /tmp", "echo x > /tmp/ak-sbx-conf-escape");
+    #[cfg(target_os = "macos")]
     fx.denied(
         "write to /private/tmp",
         "echo x > /private/tmp/ak-sbx-conf-escape",
     );
+    #[cfg(target_os = "linux")]
+    fx.denied("write to /var/tmp", "echo x > /var/tmp/ak-sbx-conf-escape");
     std::os::unix::fs::symlink(fx.base.join("outside"), fx.root.join("out")).unwrap();
     fx.denied("write through a symlinked folder", "echo x > out/new.txt");
     assert!(!fx.base.join("outside/new.txt").exists());
@@ -157,10 +155,21 @@ fn system_folders_stay_readable_and_cd_is_harmless() {
         return;
     };
     fx.allowed("read /etc/hosts", "cat /etc/hosts >/dev/null");
+    // Landlock grants READ_DIR to a whole subtree, so listing `/` would
+    // list every folder below it, home included: Linux lists system
+    // folders, not `/` itself.
+    #[cfg(target_os = "macos")]
     fx.allowed("cd / then list", "cd / && ls >/dev/null");
+    #[cfg(target_os = "linux")]
+    fx.allowed(
+        "cd / then list a system folder",
+        "cd / && ls usr >/dev/null",
+    );
     fx.denied("cd / then write", "cd / && echo x > ak-sbx-conf-escape");
 }
 
+// Landlock cannot deny names below the writable root: macOS only.
+#[cfg(target_os = "macos")]
 #[test]
 fn secret_files_inside_the_root_are_unreadable() {
     let Some(fx) = Fixture::new("secret") else {
@@ -207,10 +216,15 @@ fn secret_names_above_the_root_do_not_deny_the_root() {
     std::fs::write(fx.root.join("main.rs"), "fn main() {}").unwrap();
     fx.allowed("an ordinary file", "cat main.rs");
     fx.allowed("a write", "echo x > out.txt && cat out.txt");
-    std::fs::write(fx.root.join(".env"), "TOKEN=1").unwrap();
-    fx.denied("cat .env", "cat .env");
+    #[cfg(target_os = "macos")]
+    {
+        std::fs::write(fx.root.join(".env"), "TOKEN=1").unwrap();
+        fx.denied("cat .env", "cat .env");
+    }
 }
 
+// Landlock cannot deny names below the writable root: macOS only.
+#[cfg(target_os = "macos")]
 #[test]
 fn files_inside_a_secret_folder_are_unreadable() {
     let Some(fx) = Fixture::new("nested") else {
@@ -252,15 +266,18 @@ fn read_only_roots_are_readable_and_runnable_but_never_writable() {
     std::fs::write(ro.join("SKILL.md"), "skill-body").unwrap();
     std::fs::write(ro.join("scripts/x.sh"), "echo ran-from-ro\n").unwrap();
     let env: HashMap<String, String> = std::env::vars().collect();
-    fx.profile = sandbox_profile(&SandboxPolicy {
-        root: fx.root.to_string_lossy().into_owned(),
-        scratch: fx.scratch.to_string_lossy().into_owned(),
-        network: false,
-        allow_git_writes: false,
-        readable: toolchain_paths(&env),
-        read_only: vec![ro.to_string_lossy().into_owned()],
-        allow_sensitive: false,
-    })
+    fx.sandbox = Sandbox::build(
+        &SandboxPolicy {
+            root: fx.root.to_string_lossy().into_owned(),
+            scratch: fx.scratch.to_string_lossy().into_owned(),
+            network: false,
+            allow_git_writes: false,
+            readable: toolchain_paths(&env),
+            read_only: vec![ro.to_string_lossy().into_owned()],
+            allow_sensitive: false,
+        },
+        env.get("HOME").map(String::as_str),
+    )
     .unwrap();
     let ro = ro.display();
     // Not granted: the sibling folder stays closed.
@@ -280,4 +297,123 @@ fn read_only_roots_are_readable_and_runnable_but_never_writable() {
         std::fs::read_to_string(format!("{ro}/SKILL.md")).unwrap(),
         "skill-body"
     );
+}
+
+/// Runs `script` with no sandbox, as a control: `None` when it fails there
+/// too (missing tool, not root), in which case a denial proves nothing.
+#[cfg(target_os = "linux")]
+fn unconfined(fx: &Fixture, script: &str, home: &std::path::Path) -> Option<String> {
+    let out = std::process::Command::new("/bin/bash")
+        .args(["-c", script])
+        .current_dir(&fx.root)
+        .env("HOME", home)
+        .output()
+        .unwrap();
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// A fake home outside the workspace: its keys and its toolchain's
+/// credentials stay unreadable, its toolchain binaries stay runnable.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_fake_home_outside_the_root_is_closed_except_its_toolchains() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(mut fx) = Fixture::new("fake-home") else {
+        return;
+    };
+    let home = fx.base.join("home");
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    std::fs::write(home.join(".ssh/id_ed25519"), "private-key").unwrap();
+    std::fs::write(home.join("notes.txt"), "private-notes").unwrap();
+    std::fs::create_dir_all(home.join(".cargo/bin")).unwrap();
+    std::fs::write(home.join(".cargo/credentials.toml"), "token").unwrap();
+    let tool = home.join(".cargo/bin/ak-tool");
+    std::fs::write(&tool, "#!/bin/sh\necho tool-ran\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home_s = home.to_string_lossy().into_owned();
+    let env = HashMap::from([
+        ("HOME".to_owned(), home_s.clone()),
+        (
+            "PATH".to_owned(),
+            format!("{home_s}/.cargo/bin:/usr/bin:/bin"),
+        ),
+    ]);
+    fx.sandbox = Sandbox::build(
+        &SandboxPolicy {
+            root: fx.root.to_string_lossy().into_owned(),
+            scratch: fx.scratch.to_string_lossy().into_owned(),
+            network: false,
+            allow_git_writes: false,
+            readable: toolchain_paths(&env),
+            read_only: vec![],
+            allow_sensitive: false,
+        },
+        Some(&home_s),
+    )
+    .unwrap();
+    for (what, script) in [
+        (
+            "a key in the fake home",
+            format!("cat '{home_s}/.ssh/id_ed25519'"),
+        ),
+        (
+            "a file in the fake home",
+            format!("cat '{home_s}/notes.txt'"),
+        ),
+        ("listing the fake home", format!("ls '{home_s}'")),
+        (
+            "the toolchain's credentials",
+            format!("cat '{home_s}/.cargo/credentials.toml'"),
+        ),
+        (
+            "writing into the toolchain",
+            format!("echo x > '{home_s}/.cargo/bin/planted'"),
+        ),
+    ] {
+        assert!(
+            unconfined(&fx, &script, &fx.scratch).is_some(),
+            "control: {what}"
+        );
+        let _ = std::fs::remove_file(home.join(".cargo/bin/planted"));
+        fx.denied(what, &script);
+    }
+    assert!(!home.join(".cargo/bin/planted").exists());
+    fx.allowed(
+        "running a toolchain binary",
+        &format!("test \"$('{}')\" = tool-ran", tool.display()),
+    );
+}
+
+/// The host process's environment (provider keys) and the machine's
+/// password hashes are out of reach; the system-wide `/proc` files stay
+/// readable.
+#[cfg(target_os = "linux")]
+#[test]
+fn host_secrets_outside_the_filesystem_tree_stay_closed() {
+    let Some(fx) = Fixture::new("host") else {
+        return;
+    };
+    let parent = std::process::id();
+    for (what, script) in [
+        (
+            "the parent's environment",
+            format!("cat /proc/{parent}/environ >/dev/null"),
+        ),
+        (
+            "the parent's command line",
+            format!("cat /proc/{parent}/cmdline >/dev/null"),
+        ),
+        ("signalling the parent", format!("kill -0 {parent}")),
+        ("/etc/shadow", "cat /etc/shadow >/dev/null".to_owned()),
+    ] {
+        if unconfined(&fx, &script, &fx.scratch).is_none() {
+            eprintln!("not checked ({what}): the control fails unconfined too");
+            continue;
+        }
+        fx.denied(what, &script);
+    }
+    fx.allowed("/proc/cpuinfo", "grep -q . /proc/cpuinfo");
+    fx.allowed("/etc/passwd", "grep -q root /etc/passwd");
 }

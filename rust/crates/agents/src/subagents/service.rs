@@ -1065,6 +1065,30 @@ impl SubagentService {
                 "outputGrants": context.grants,
             }
         });
+        // A child can run a different provider/model than its parent (role
+        // overrides and brief-selected models). Freeze only its transport
+        // profile, never its parent's tool visibility or grants.
+        let transport_profile = match (provider_id.as_deref(), child_model.as_deref()) {
+            (Some(provider), Some(model)) => {
+                agentkit_core::resolve_profile(&agentkit_core::ProfileQuery {
+                    provider,
+                    model,
+                    facts: Default::default(),
+                    user_profile: None,
+                })
+                .ok()
+                .filter(|profile| {
+                    matches!(
+                        profile.id.as_str(),
+                        "qwen4-35b-a3b" | "qwen4-35b-a3b-openrouter"
+                    )
+                })
+            }
+            _ => None,
+        };
+        let subagent_metadata = transport_profile.map_or(subagent_metadata.clone(), |profile| {
+            agentkit_sessions::with_transport_model_profile(&subagent_metadata, &profile)
+        });
         // A crash can land between creating the child session and
         // registering its row — the replay probe above then finds no row,
         // yet the chat exists with exactly this spawn's identity. Adopt it

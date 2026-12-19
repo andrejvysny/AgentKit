@@ -43,6 +43,7 @@ fn config(dir: &std::path::Path) -> Config {
         shell: PathBuf::from("/bin/bash"),
         shim_addr: "127.0.0.1:0".parse().unwrap(),
         mode: ProcessMode::Embedded,
+        ripgrep: PathBuf::from("/usr/bin/rg"),
     }
 }
 
@@ -77,6 +78,7 @@ async fn the_accepted_connection_runs_the_same_session_and_is_the_only_one() {
     let hello = Request::Hello {
         protocol: PROTOCOL_VERSION,
         generation: 7,
+        max_protocol: None,
     };
     assert_eq!(
         exchange(&mut host, 1, hello).await,

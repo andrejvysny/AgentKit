@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use agentkit_egress::EgressProxy;
 use agentkit_sandbox_proto::guest::{Reply, Request};
-use agentkit_sandbox_proto::{PROTOCOL_VERSION, machine_dir_name};
+use agentkit_sandbox_proto::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, machine_dir_name};
 use agentkit_workspaces::{MachineHandle, MachineSpec, SandboxError};
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
@@ -152,7 +152,7 @@ impl Inner {
             image_digest: spec.image_digest.clone(),
             token: ensured.token,
         };
-        let channel = handshake(listener, expected, deadline)
+        let (channel, protocol) = handshake(listener, expected, deadline)
             .await
             .map_err(|why| unavailable(spec, why))?;
         let serial = self.next_serial();
@@ -164,6 +164,7 @@ impl Inner {
         let machine = Machine::new(
             handle,
             channel,
+            protocol,
             egress,
             self.config.request_timeout,
             control_path,
@@ -236,12 +237,13 @@ fn bind_control(path: &Path) -> io::Result<UnixListener> {
 }
 
 /// Greet control connections until one is the guest; answers its channel
-/// and drops the listener (and every other candidate).
+/// and the protocol it speaks, and drops the listener (and every other
+/// candidate).
 async fn handshake(
     listener: UnixListener,
     expected: Expected,
     deadline: Instant,
-) -> Result<Channel, String> {
+) -> Result<(Channel, u32), String> {
     let mut candidates = JoinSet::new();
     let mut taken = 0;
     let mut last_refusal: Option<String> = None;
@@ -280,13 +282,21 @@ async fn handshake(
     }
 }
 
-/// `hello` with our protocol and generation; the peer must answer the
-/// same, the spec's image digest and the container's channel token. The
-/// refusal never carries the token.
-async fn greet(channel: Channel, expected: Expected, deadline: Instant) -> Result<Channel, String> {
+/// `hello` offering every protocol we speak (`MIN_PROTOCOL_VERSION` as
+/// the floor a guest of protocol 1 checks, `PROTOCOL_VERSION` as the
+/// ceiling a newer guest reads) and our generation; the peer must answer
+/// one version of that range, the same generation, the spec's image digest
+/// and the container's channel token. Answers the channel and the agreed
+/// version. The refusal never carries the token.
+async fn greet(
+    channel: Channel,
+    expected: Expected,
+    deadline: Instant,
+) -> Result<(Channel, u32), String> {
     let hello = Request::Hello {
-        protocol: PROTOCOL_VERSION,
+        protocol: MIN_PROTOCOL_VERSION,
         generation: expected.generation,
+        max_protocol: Some(PROTOCOL_VERSION),
     };
     let left = deadline.saturating_duration_since(Instant::now());
     let response = channel
@@ -300,7 +310,7 @@ async fn greet(channel: Channel, expected: Expected, deadline: Instant) -> Resul
             image_digest,
             channel_token,
         } => {
-            if protocol != PROTOCOL_VERSION {
+            if !(MIN_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&protocol) {
                 return Err(format!("the peer speaks protocol {protocol}"));
             }
             if generation != expected.generation {
@@ -312,7 +322,7 @@ async fn greet(channel: Channel, expected: Expected, deadline: Instant) -> Resul
             if !expected.token.matches(&channel_token) {
                 return Err("the peer answered another channel token".to_owned());
             }
-            Ok(channel)
+            Ok((channel, protocol))
         }
         Reply::Error(error) => Err(format!(
             "the peer refused hello: {}",

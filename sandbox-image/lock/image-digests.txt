@@ -1,6 +1,6 @@
 # Output of ./build.sh verify: two builds from manifest.env, the second cold
 # (fresh builder, --no-cache), produced these identical digests.
 # Columns: platform, image manifest digest, image config digest (= docker image id).
-index sha256:939b7856ca0fc7ece1a6c871fe067f4211c7b0adfcf1aecdf91ae11406146832
-linux/amd64 sha256:835c22abb08e4531aea37e27d5c5d22c32ed6bc3547f97a159955080ddf29be2 sha256:5c2030027f711b988e82304d5af5bc804a6f306545e2ea6f4ecf9c99dfc9baa5
-linux/arm64 sha256:4f84abe67093b837da572e50c9148bbb9f24fb69aed20ad6b75ef9ae4363b0e4 sha256:d1fc9b13345b4d1ba8ec3f93f09ae411dd64e074f96a0a71303ca656fe339a35
+index sha256:b01e3cee68274ca2a7f695fa01653a548a4f5867cba1ce961c2b209c0a3d21be
+linux/amd64 sha256:007265ff56ff264eb8142cff83f8268241fa782cbe372131264cec3d6ff3ff5d sha256:62fb09018eee54ea6a00e42e911862114fb292bf44b91b03c9895eeaf448889c
+linux/arm64 sha256:9ffc7bc041a013c35f18ff2b0c0cf593b761d5768ad67e94bb5be2b5e5b4ea40 sha256:45e6f1c7c97f8fc75c7b9845439d5574c6230b2c069f71fa6fdbc03f104ac2d5

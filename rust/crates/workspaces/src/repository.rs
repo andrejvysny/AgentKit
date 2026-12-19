@@ -31,15 +31,23 @@
 //! keeps its key for attribution, and the next use of the key creates a new
 //! record with a new id.
 //!
+//! Clone records (ADR 0055 §4) are fenced writes too: one record per
+//! (workspace, folder), its export base moved only by a compare-and-swap.
+//!
 //! Time is always an argument; the repository never reads a clock.
 
 use async_trait::async_trait;
 
+use crate::clone::CloneRecord;
 use crate::error::RepositoryError;
+use crate::git::ObjectId;
 use crate::ids::{AgentId, Generation, GrantId, OperationId, RequestId, WorkspaceId};
 use crate::lease::{LeaseAcquire, LeaseHolder, LeaseInfo, LeaseToken};
-use crate::network::{DenialRecord, NetworkGrant, NetworkRequest, RequestDecided, RequestDecision};
+use crate::network::{
+    DenialRecord, NetworkGrant, NetworkRequest, OwnerGrants, RequestDecided, RequestDecision,
+};
 use crate::operation::{Operation, OperationUpdate};
+use crate::path::RelPath;
 use crate::workspace::{Member, NewWorkspace, Workspace, WorkspaceKey, WorkspaceUpsert};
 
 /// Persistence for the workspaces context. See the module docs for the
@@ -321,6 +329,31 @@ pub trait WorkspaceRepository: Send + Sync {
         workspace_id: &WorkspaceId,
     ) -> Result<Vec<NetworkGrant>, RepositoryError>;
 
+    /// Owner grants of several targets of one workspace in one transaction
+    /// (a network preset). Checks, in this order, before anything is
+    /// written: an unknown workspace is
+    /// [`RepositoryError::WorkspaceNotFound`]; a grant that is revoked, not
+    /// of source `Owner`, names another workspace, or repeats an earlier
+    /// grant's id or target is [`RepositoryError::InvalidInput`]. Then,
+    /// per grant in order:
+    /// 1. an active grant for the target is reported as granted (a stored
+    ///    rejection does not matter: the target is already allowed);
+    /// 2. otherwise a `Rejected` request for the target is reported as
+    ///    skipped and nothing is granted for it: a bundle never overrides
+    ///    an explicit owner rejection (only `insert_grant` does);
+    /// 3. otherwise the grant is inserted, and an id already used by a
+    ///    stored grant is [`RepositoryError::InvalidInput`].
+    ///
+    /// The pending request of every granted target (exact host and port)
+    /// becomes `Approved` with the same transaction and is reported as
+    /// settled. Any refusal changes nothing: no grant is inserted and no
+    /// request is settled.
+    async fn insert_owner_grants(
+        &self,
+        workspace_id: &WorkspaceId,
+        grants: &[NetworkGrant],
+    ) -> Result<OwnerGrants, RepositoryError>;
+
     // ---- network requests (unfenced) ------------------------------------
 
     /// Upsert-increment by `(workspace, host, port)` among requests that
@@ -353,4 +386,64 @@ pub trait WorkspaceRepository: Send + Sync {
         &self,
         workspace_id: &WorkspaceId,
     ) -> Result<Vec<NetworkRequest>, RepositoryError>;
+
+    /// Rejected requests of a workspace, by `first_seen` then id: the
+    /// targets the owner refused, which a network preset leaves out.
+    async fn list_rejected_requests(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Vec<NetworkRequest>, RepositoryError>;
+
+    // ---- clone records (fenced writes) ----------------------------------
+
+    /// Fenced: write the clone record of `(record.workspace_id,
+    /// record.folder)`. Checks in order: the lease
+    /// ([`RepositoryError::LeaseLost`]); `record.workspace_id ==
+    /// lease.workspace_id` ([`RepositoryError::InvalidInput`]); a deleted
+    /// workspace ([`RepositoryError::WorkspaceStateConflict`]); an existing
+    /// record of the folder: the same clone ([`CloneRecord::same_clone`])
+    /// answers `Ok(false)` and changes nothing, another is
+    /// [`RepositoryError::CloneConflict`]. Answers `Ok(true)` when written,
+    /// with `created_at` and `updated_at` set to `now` (the record's own
+    /// times are ignored).
+    async fn insert_clone(
+        &self,
+        lease: &LeaseToken,
+        record: &CloneRecord,
+        now: i64,
+    ) -> Result<bool, RepositoryError>;
+
+    /// The clone record of a folder.
+    async fn clone_record(
+        &self,
+        workspace_id: &WorkspaceId,
+        folder: &RelPath,
+    ) -> Result<Option<CloneRecord>, RepositoryError>;
+
+    /// Fenced compare-and-swap after an accept: when the record of
+    /// `(lease.workspace_id, folder)` is `Ready` and its export base tree
+    /// is `expected_export_base`, store `host_base_commit` and
+    /// `export_base_tree` and set `updated_at = now`. No record is
+    /// [`RepositoryError::CloneNotFound`]; an ended one or another export
+    /// base is [`RepositoryError::StaleCloneBase`]. Returns the stored
+    /// record.
+    async fn advance_clone(
+        &self,
+        lease: &LeaseToken,
+        folder: &RelPath,
+        expected_export_base: &ObjectId,
+        host_base_commit: &ObjectId,
+        export_base_tree: &ObjectId,
+        now: i64,
+    ) -> Result<CloneRecord, RepositoryError>;
+
+    /// Fenced: `Ready -> Ended` for the record of `(lease.workspace_id,
+    /// folder)`; idempotent on `Ended`. No record is
+    /// [`RepositoryError::CloneNotFound`].
+    async fn end_clone(
+        &self,
+        lease: &LeaseToken,
+        folder: &RelPath,
+        now: i64,
+    ) -> Result<CloneRecord, RepositoryError>;
 }

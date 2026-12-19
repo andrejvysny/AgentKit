@@ -23,6 +23,9 @@ pub const SESSION_PREFIX_METADATA_KEY: &str = "agentkit.session.prefix";
 /// Chat metadata key holding the model tool profile frozen with the session
 /// (native tool use T2.1, ADR 0030).
 pub const MODEL_PROFILE_METADATA_KEY: &str = "agentkit.session.modelProfile";
+/// A validated profile used only for provider request settings. Unlike
+/// `MODEL_PROFILE_METADATA_KEY`, this key never controls tool classification.
+pub const TRANSPORT_MODEL_PROFILE_METADATA_KEY: &str = "agentkit.session.transportModelProfile";
 
 /// Chat-metadata namespace the host owns: descriptors, grants, subagent
 /// identity. A caller-facing surface (HTTP, the napi port, the public session
@@ -281,6 +284,49 @@ pub fn with_model_profile(
         serde_json::to_value(profile).expect("model profile serializes"),
     );
     Value::Object(next)
+}
+
+/// Read a profile frozen for transport settings only. Validate it through the
+/// same schema as a full model profile, while keeping it out of classification.
+pub fn read_transport_model_profile(
+    metadata: &Value,
+) -> Option<agentkit_contracts::AiModelToolProfile> {
+    let raw = metadata.get(TRANSPORT_MODEL_PROFILE_METADATA_KEY)?;
+    let wrapper = serde_json::json!({ (MODEL_PROFILE_METADATA_KEY): raw });
+    read_model_profile(&wrapper)
+}
+
+/// Add a transport-only profile to metadata without changing session tool
+/// classification or any other frozen session setting.
+pub fn with_transport_model_profile(
+    metadata: &Value,
+    profile: &agentkit_contracts::AiModelToolProfile,
+) -> Value {
+    let mut next = metadata.as_object().cloned().unwrap_or_default();
+    next.insert(
+        TRANSPORT_MODEL_PROFILE_METADATA_KEY.into(),
+        serde_json::to_value(profile).expect("model profile serializes"),
+    );
+    Value::Object(next)
+}
+
+#[cfg(test)]
+mod transport_profile_tests {
+    use super::*;
+
+    #[test]
+    fn transport_profile_is_validated_without_becoming_session_classification() {
+        let profile = agentkit_core::builtin_profile("qwen4-35b-a3b").unwrap();
+        let metadata = with_transport_model_profile(&Value::Null, &profile);
+        assert_eq!(
+            read_transport_model_profile(&metadata).map(|profile| profile.id),
+            Some("qwen4-35b-a3b".to_owned())
+        );
+        assert!(read_model_profile(&metadata).is_none());
+        let mut malformed = metadata;
+        malformed[TRANSPORT_MODEL_PROFILE_METADATA_KEY]["id"] = Value::Number(7.into());
+        assert!(read_transport_model_profile(&malformed).is_none());
+    }
 }
 
 const MAX_HISTORY: usize = 8;

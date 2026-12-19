@@ -27,6 +27,9 @@ pub struct EgressStats {
     pub closed_lifetime: u64,
     /// Tunnels closed at their byte bound.
     pub closed_bytes: u64,
+    /// Tunnels closed when the client tried to send past an upload budget
+    /// (each also recorded as a denial).
+    pub closed_budget: u64,
     /// Bytes forwarded from the guest to upstream.
     pub bytes_up: u64,
     /// Bytes forwarded from upstream to the guest.
@@ -46,6 +49,7 @@ pub(crate) struct Counters {
     pub(crate) closed_revoked: AtomicU64,
     pub(crate) closed_lifetime: AtomicU64,
     pub(crate) closed_bytes: AtomicU64,
+    pub(crate) closed_budget: AtomicU64,
     pub(crate) bytes_up: AtomicU64,
     pub(crate) bytes_down: AtomicU64,
     pub(crate) accept_errors: AtomicU64,
@@ -70,6 +74,7 @@ impl Counters {
             closed_revoked: read(&self.closed_revoked),
             closed_lifetime: read(&self.closed_lifetime),
             closed_bytes: read(&self.closed_bytes),
+            closed_budget: read(&self.closed_budget),
             bytes_up: read(&self.bytes_up),
             bytes_down: read(&self.bytes_down),
             accept_errors: read(&self.accept_errors),

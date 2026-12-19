@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod case_support;
+pub mod admission_receipts;
 pub mod embedder;
 pub mod mcp_repository;
 pub mod memory_repository;

@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{Bounds, Flow, TunnelBudget, pump};
-use crate::budget::Budget;
+use crate::workspace_budget::Budget;
 
 #[test]
 fn budget_never_grants_past_its_limit() {
@@ -24,6 +24,7 @@ async fn pump_forwards_early_bytes_then_stops_at_the_bound() {
         budget: &budget,
         total: &total,
         limit: None,
+        meter: None,
     };
     let flow = pump(source, &mut out, b"ab".to_vec(), bounds, &moved).await;
     assert_eq!(flow, Flow::Spent);
@@ -42,6 +43,7 @@ async fn pump_reports_eof_within_the_bound() {
         budget: &budget,
         total: &total,
         limit: None,
+        meter: None,
     };
     let flow = pump(source, &mut out, Vec::new(), bounds, &moved).await;
     assert_eq!(flow, Flow::Eof);
@@ -57,6 +59,7 @@ async fn limited(source: &[u8], early: &[u8], limit: u64) -> (Flow, Vec<u8>, u64
         budget: &budget,
         total: &total,
         limit: Some(limit),
+        meter: None,
     };
     let flow = pump(source, &mut out, early.to_vec(), bounds, &moved).await;
     (flow, out, moved.load(Ordering::Relaxed))

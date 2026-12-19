@@ -763,7 +763,7 @@ async fn every_static_tool_is_linted() {
         names, expected,
         "a tool was added or removed without the lint"
     );
-    assert_eq!(tools.len(), 38);
+    assert_eq!(tools.len(), 41);
 }
 
 #[tokio::test]
@@ -1145,13 +1145,16 @@ fn description_gaps(def: &ToolDefinition, tool_names: &BTreeSet<String>) -> Vec<
 
 /// Tools whose descriptions already carry all three marked parts. They may
 /// not regress; the rest are the input list for T4.3.
-const STRUCTURE_COMPLIANT: [&str; 25] = [
+const STRUCTURE_COMPLIANT: [&str; 28] = [
     "sandbox_run",
     "sandbox_read_file",
     "sandbox_write_file",
     "sandbox_list_files",
     "sandbox_export_file",
     "sandbox_get_status",
+    "sandbox_edit_file",
+    "sandbox_glob",
+    "sandbox_grep",
     "memory_search",
     "memory_get",
     "memory_propose",

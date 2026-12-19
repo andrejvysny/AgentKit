@@ -70,6 +70,8 @@ impl Drop for CloseOnDrop<'_> {
 pub(crate) struct Machine {
     pub(crate) handle: MachineHandle,
     pub(crate) channel: Channel,
+    /// The guest protocol agreed at `hello`.
+    pub(crate) protocol: u32,
     pub(crate) request_timeout: Duration,
     /// The last epoch acknowledged by the guest.
     pub(crate) fence_epoch: AtomicU64,
@@ -83,6 +85,7 @@ impl Machine {
     pub(crate) fn new(
         handle: MachineHandle,
         channel: Channel,
+        protocol: u32,
         egress: EgressProxy,
         request_timeout: Duration,
         control_path: PathBuf,
@@ -91,6 +94,7 @@ impl Machine {
         Self {
             handle,
             channel,
+            protocol,
             request_timeout,
             fence_epoch: AtomicU64::new(0),
             egress: Mutex::new(Some(egress)),

@@ -20,8 +20,10 @@
 //! Time comes from the kernel `Runtime` (clock and ids); waiting goes
 //! through [`Pause`]. Nothing is global.
 
+mod clones;
 mod config;
 mod denials;
+mod edit;
 mod gate;
 mod image;
 mod lease;
@@ -38,6 +40,7 @@ mod recovery;
 mod replay;
 mod resolve;
 mod run;
+mod search;
 mod stage;
 mod types;
 mod watch;
@@ -51,15 +54,18 @@ use tokio_util::sync::CancellationToken;
 use crate::backend::SandboxBackend;
 use crate::error::SandboxError;
 use crate::ids::WorkspaceId;
+use crate::machine::BackendDescriptor;
 use crate::repository::WorkspaceRepository;
 use crate::workspace::Workspace;
 
 pub use config::{ServiceConfig, ServiceConfigError};
 pub use pause::{Pause, TokioPause};
+pub use search::READ_TEXT_CHUNK_MAX_BYTES;
 pub use types::{
-    Binding, ExecRequest, ExportFile, FileRef, ImageChange, NetworkDecision, OpContext,
-    OperationOutcome, Orphan, OrphanReason, QuiesceReport, RecoveryReport, RunningOperation,
-    Settlement, StopOutcome, WorkspaceStatus, WriteRequest,
+    Binding, EditApplied, EditOutcome, EditRequest, ExecRequest, ExportFile, FileRef, ImageChange,
+    NetworkDecision, OpContext, OperationOutcome, Orphan, OrphanReason, QuiesceReport,
+    RecoveryReport, RunningOperation, Settlement, StopOutcome, UnpackRequest, WorkspaceStatus,
+    WriteRequest,
 };
 
 use gate::Gate;
@@ -119,6 +125,13 @@ impl WorkspaceService {
     /// The settings.
     pub fn config(&self) -> &ServiceConfig {
         &self.config
+    }
+
+    /// What the backend says it is: its family, isolation boundary and the
+    /// checklist items it does not meet (ADR 0057 §5.4). Read from the
+    /// backend on each call; it changes nothing.
+    pub fn descriptor(&self) -> BackendDescriptor {
+        self.backend.describe()
     }
 
     fn now(&self) -> i64 {

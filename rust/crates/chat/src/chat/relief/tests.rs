@@ -332,7 +332,7 @@ mod committed {
             ..ChatRequest::default()
         };
         let mut first = request(&messages);
-        relief.apply(&mut first).await;
+        relief.apply(&mut first, false).await;
         let written = context.store.list_context_masks("chat").await.unwrap();
         assert_eq!(written.len(), 1);
         let count = written[0]["masks"].as_array().unwrap().len();
@@ -344,7 +344,7 @@ mod committed {
             ..State::default()
         };
         let mut next = request(&messages);
-        let events = relief.apply(&mut next).await;
+        let events = relief.apply(&mut next, false).await;
         assert_eq!(
             context
                 .store

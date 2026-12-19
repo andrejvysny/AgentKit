@@ -11,6 +11,7 @@ fn run(command: &str) -> super::ShellAnalysis {
             root: Path::new("/w/root"),
             cwd: Path::new("/w/root"),
             env: &env,
+            secret_denies: true,
         },
     )
 }
@@ -186,6 +187,7 @@ fn working_directory_must_stay_inside_the_root() {
         root: Path::new("/w/root"),
         cwd: Path::new(cwd),
         env: &env,
+        secret_denies: true,
     };
     assert!(analyze("ls", &ctx("/w/root/src")).verdict == ShellVerdict::ProvenReadOnly);
     assert!(analyze("ls", &ctx("/w")).verdict == ShellVerdict::NotProven);
@@ -194,6 +196,7 @@ fn working_directory_must_stay_inside_the_root() {
         root: Path::new("w/root"),
         cwd: Path::new("w/root"),
         env: &env,
+        secret_denies: true,
     };
     assert!(analyze("ls", &relative_root).verdict == ShellVerdict::NotProven);
 }
@@ -215,6 +218,7 @@ fn a_symlink_cannot_lead_out_of_the_root() {
         root: &root,
         cwd: &root,
         env: &env,
+        secret_denies: true,
     };
     let verdict = |command: &str| analyze(command, &ctx).verdict == ShellVerdict::ProvenReadOnly;
     assert!(!verdict("cat link/secret"));
@@ -224,4 +228,52 @@ fn a_symlink_cannot_lead_out_of_the_root() {
     assert!(verdict("cat inside/x"));
     assert!(verdict("cat sub/x"));
     std::fs::remove_dir_all(&base).unwrap();
+}
+
+/// Without a sandbox that denies sensitive names inside the root (the
+/// Linux sandbox), a command that walks a folder could read or list a
+/// `.env`, so it is not proven; a command whose every path is checked here
+/// still is.
+#[test]
+fn folder_walkers_need_a_sandbox_that_denies_secrets() {
+    let env = HashMap::new();
+    let ctx = |secret_denies| AnalysisContext {
+        root: Path::new("/w/root"),
+        cwd: Path::new("/w/root"),
+        env: &env,
+        secret_denies,
+    };
+    let proven = |command: &str, secret_denies: bool| {
+        analyze(command, &ctx(secret_denies)).verdict == ShellVerdict::ProvenReadOnly
+    };
+    for walker in [
+        "rg --no-ignore needle",
+        "find . -name x",
+        "tree",
+        "du -sh",
+        "ls -R",
+        "ls -laR src",
+        "ls --recursive",
+        "cat a && find .",
+    ] {
+        assert!(proven(walker, true), "{walker} is proven under Seatbelt");
+        assert!(!proven(walker, false), "{walker} must not be proven");
+        assert!(
+            analyze(walker, &ctx(false))
+                .reason
+                .is_some_and(|reason| reason.starts_with("needs_secret_denies:")),
+            "{walker}"
+        );
+    }
+    for explicit in [
+        "cat README.md",
+        "cd src && cat a.rs",
+        "grep -n x README.md 2>/dev/null",
+        "ls",
+        "ls -la src",
+        "wc -l a.rs b.rs",
+        "head -n 5 a.rs",
+    ] {
+        assert!(proven(explicit, false), "{explicit} stays proven");
+    }
 }

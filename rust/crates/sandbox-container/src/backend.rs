@@ -13,6 +13,7 @@ use agentkit_workspaces::{
 };
 
 use crate::config::{ContainerBackendConfig, ContainerConfigError};
+use crate::describe::Described;
 use crate::guest::lease_allows_dispatch;
 use crate::launcher::{LauncherClient, LauncherFailure};
 use crate::machine::{Machine, Now};
@@ -61,6 +62,8 @@ pub(crate) struct Inner {
     pub(crate) registry: Registry,
     /// The clock of `ports.runtime`, for lease and exec deadlines.
     pub(crate) now: Now,
+    /// What the launcher said its machines are, once probed.
+    pub(crate) described: Described,
     serial: AtomicU64,
 }
 
@@ -80,6 +83,7 @@ impl ContainerBackend {
             launcher,
             registry: Registry::default(),
             now,
+            described: Described::default(),
             serial: AtomicU64::new(1),
         };
         Ok(Self {

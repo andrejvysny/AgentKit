@@ -37,6 +37,11 @@ pub(crate) struct AnalysisContext<'a> {
     /// The environment the command will receive (after sanitizing). A
     /// variable that changes what bash runs blocks every proof.
     pub env: &'a HashMap<String, String>,
+    /// The sandbox in force denies sensitive names (`.env`, keys) inside
+    /// the root (Seatbelt). Without that, a command that walks a folder
+    /// (`rg`, `find`, `ls -R`, `tree`, `du`, `git`) could read or list them,
+    /// so it is not proven; commands whose every path is checked here are.
+    pub secret_denies: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +102,7 @@ pub(crate) fn analyze(command: &str, ctx: &AnalysisContext<'_>) -> ShellAnalysis
         Ok(program) => program,
         Err(reason) => return ShellAnalysis::not_proven(reason),
     };
-    match extract::run(&program, &jail, cwd) {
+    match extract::run(&program, &jail, cwd, ctx.secret_denies) {
         Ok((reads, commands)) => ShellAnalysis {
             verdict: ShellVerdict::ProvenReadOnly,
             reads,

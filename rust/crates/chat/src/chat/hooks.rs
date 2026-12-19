@@ -306,12 +306,23 @@ impl ChatProvider for PreparedProvider {
                 // admitted request is the transmitted request (P1-F).
                 provider.inner.apply_request_defaults(&mut input);
                 let relieved = match &provider.relief {
-                    Some(relief) => relief.apply(&mut input).await,
+                    Some(relief) => {
+                        let pressure = provider.budget.as_ref().is_some_and(|budget| {
+                            budget.relief_pressure(
+                                &input,
+                                provider.inner.allows_implicit_output_limit(),
+                                provider.inner.tool_lane(),
+                                provider.inner.id(),
+                                provider
+                                    .calibration
+                                    .as_ref()
+                                    .and_then(|tracker| tracker.latest_prompt()),
+                            )
+                        });
+                        relief.apply(&mut input, pressure).await
+                    }
                     None => vec![],
                 };
-                if let Some(tracker) = &provider.calibration {
-                    tracker.note_estimate(super::context_budget::ContextBudget::estimate(&input));
-                }
                 let warnings = futures::stream::iter(warnings.into_iter().chain(relieved).map(Ok));
                 let admission = match admit(&provider, &mut input, &cancellation).await {
                     Ok(admission) => admission,
@@ -332,6 +343,10 @@ impl ChatProvider for PreparedProvider {
                 let dispatch = futures::stream::once(async move {
                     if let Some(guard) = &input.request_guard {
                         guard.check().await?;
+                    }
+                    if let Some(tracker) = &provider.calibration {
+                        tracker
+                            .note_estimate(super::context_budget::ContextBudget::estimate(&input));
                     }
                     Ok(provider.inner.stream_chat(input, cancellation))
                 })
@@ -356,6 +371,12 @@ async fn admit(
                 input,
                 provider.context.runtime.id(),
                 provider.inner.allows_implicit_output_limit(),
+                provider.inner.tool_lane(),
+                provider.inner.id(),
+                provider
+                    .calibration
+                    .as_ref()
+                    .and_then(|tracker| tracker.latest_prompt()),
             )
         })
         .transpose()?;

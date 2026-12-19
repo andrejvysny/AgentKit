@@ -19,7 +19,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agentkit_sandbox_proto::guest::{GuestErrorCode, PathRoot, Reply, Request, RequestEnvelope};
-use agentkit_sandbox_proto::{DataFrame, Envelope, Frame, PROTOCOL_VERSION, parse_control};
+use agentkit_sandbox_proto::{
+    DataFrame, Envelope, Frame, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, parse_control,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixStream;
 use tokio::sync::{Notify, mpsc};
@@ -33,7 +35,7 @@ use crate::reaper::Reaper;
 use crate::shim::{SHIM_MAX_CONNECTIONS, Upstream, bind, run_shim};
 #[cfg(target_os = "linux")]
 use crate::transport::{accept_once, listen};
-use crate::{envfile, exec, files, listing, output, usage, write};
+use crate::{envfile, exec, files, listing, output, search, unpack, usage, write};
 
 /// How long the supervisor retries its dial of the control socket.
 const DIAL_WINDOW: Duration = Duration::from_secs(30);
@@ -259,8 +261,8 @@ async fn handshake<R: AsyncRead + Unpin>(
     reader: &mut FrameReader<R>,
     out: &Replier,
 ) -> Result<(), HandshakeError> {
-    let (id, protocol, generation) = read_hello(reader).await?;
-    if protocol != PROTOCOL_VERSION {
+    let (id, protocol, max_protocol, generation) = read_hello(reader).await?;
+    let Some(agreed) = agree(protocol, max_protocol) else {
         let message = "unsupported protocol version";
         out.error(id, GuestErrorCode::ProtocolMismatch, message)
             .await;
@@ -268,7 +270,7 @@ async fn handshake<R: AsyncRead + Unpin>(
             got: protocol,
             expected: PROTOCOL_VERSION,
         });
-    }
+    };
     if generation != config.generation {
         out.error(id, GuestErrorCode::GenerationMismatch, "another generation")
             .await;
@@ -278,7 +280,7 @@ async fn handshake<R: AsyncRead + Unpin>(
         });
     }
     let reply = Reply::Hello {
-        protocol: PROTOCOL_VERSION,
+        protocol: agreed,
         generation,
         image_digest: config.image_digest.clone(),
         channel_token: config.channel_token.clone(),
@@ -287,11 +289,22 @@ async fn handshake<R: AsyncRead + Unpin>(
     Ok(())
 }
 
-/// The first frame, which must be `hello`: its id, protocol and
+/// The version both ends speak: the highest of the host's offer
+/// `protocol..=max_protocol` (only `protocol` without a ceiling) that this
+/// guest speaks, or `None`. A host of protocol 1 offers exactly 1 and
+/// gets 1, so it reads the answer as it always did.
+pub(crate) fn agree(protocol: u32, max_protocol: Option<u32>) -> Option<u32> {
+    let ceiling = max_protocol.unwrap_or(protocol);
+    let low = protocol.max(MIN_PROTOCOL_VERSION);
+    let high = ceiling.min(PROTOCOL_VERSION);
+    (protocol <= ceiling && low <= high).then_some(high)
+}
+
+/// The first frame, which must be `hello`: its id, protocol range and
 /// generation.
 async fn read_hello<R: AsyncRead + Unpin>(
     reader: &mut FrameReader<R>,
-) -> Result<(u64, u32, u64), HandshakeError> {
+) -> Result<(u64, u32, Option<u32>, u64), HandshakeError> {
     let frame = tokio::time::timeout(HANDSHAKE_WINDOW, reader.next())
         .await
         .map_err(|_| HandshakeError::Timeout)?
@@ -308,8 +321,9 @@ async fn read_hello<R: AsyncRead + Unpin>(
                 Request::Hello {
                     protocol,
                     generation,
+                    max_protocol,
                 },
-        }) => Ok((id, protocol, generation)),
+        }) => Ok((id, protocol, max_protocol, generation)),
         _ => Err(HandshakeError::NotHello),
     }
 }
@@ -375,6 +389,12 @@ async fn on_control(server: &Arc<Server>, routes: &mut Routes, json: &str) -> Fl
             };
             tokio::spawn(write::handle_write(server, id, req, frames));
         }
+        Request::Unpack(req) => {
+            let Some(frames) = routes.open(id) else {
+                return Flow::Violation;
+            };
+            tokio::spawn(unpack::handle_unpack(server, id, req, frames));
+        }
         other => {
             tokio::spawn(handle(server, id, other));
         }
@@ -383,8 +403,8 @@ async fn on_control(server: &Arc<Server>, routes: &mut Routes, json: &str) -> Fl
 }
 
 /// A control frame that is JSON but not a request: answered
-/// `invalid_request` when it carries an id (a `write`'s stream is then
-/// read and dropped); without an id the channel closes.
+/// `invalid_request` when it carries an id (the stream of a `write` or an
+/// `unpack` is then read and dropped); without an id the channel closes.
 async fn malformed(server: &Server, routes: &mut Routes, json: &str) -> Flow {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
         return Flow::Violation;
@@ -392,11 +412,13 @@ async fn malformed(server: &Server, routes: &mut Routes, json: &str) -> Flow {
     let Some(id) = value.get("id").and_then(serde_json::Value::as_u64) else {
         return Flow::Violation;
     };
-    let is_write = value
-        .pointer("/body/type")
-        .and_then(serde_json::Value::as_str)
-        == Some("write");
-    if is_write && !routes.discard(id) {
+    let streamed = matches!(
+        value
+            .pointer("/body/type")
+            .and_then(serde_json::Value::as_str),
+        Some("write" | "unpack")
+    );
+    if streamed && !routes.discard(id) {
         return Flow::Violation;
     }
     server
@@ -427,6 +449,8 @@ async fn handle(server: Arc<Server>, id: u64, request: Request) {
         Request::Read(req) => files::handle_read(server, id, req).await,
         Request::List(req) => listing::handle_list(server, id, req).await,
         Request::Usage => usage::handle_usage(server, id).await,
+        Request::Find(req) => search::handle_find(server, id, req).await,
+        Request::Search(req) => search::handle_search(server, id, req).await,
         Request::Hello { .. } => {
             server
                 .out
@@ -434,7 +458,11 @@ async fn handle(server: Arc<Server>, id: u64, request: Request) {
                 .await;
         }
         // Routed by `on_control`.
-        Request::Fence { .. } | Request::Permit { .. } | Request::Write(_) | Request::Shutdown => {}
+        Request::Fence { .. }
+        | Request::Permit { .. }
+        | Request::Write(_)
+        | Request::Unpack(_)
+        | Request::Shutdown => {}
     }
 }
 

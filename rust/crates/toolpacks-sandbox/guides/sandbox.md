@@ -1,5 +1,5 @@
 ---
-version: 1
+version: 2
 ---
 # sandbox
 
@@ -7,8 +7,9 @@ Your own Linux computer: Debian, user agent, no root and no apt. Python 3 and No
 
 Which tool when
 - Run scripts, install packages, process data: {{tool:sandbox_run}}. One step per call.
-- Look at files: {{tool:sandbox_list_files}}, then {{tool:sandbox_read_file}}.
-- Create or replace a file: {{tool:sandbox_write_file}}.
+- Look at files: {{tool:sandbox_list_files}}, then {{tool:sandbox_read_file}} (by bytes, or numbered lines with start_line).
+- Find files by name: {{tool:sandbox_glob}}. Search contents: {{tool:sandbox_grep}}.
+- Create or replace a file: {{tool:sandbox_write_file}}. Change part of a file: {{tool:sandbox_edit_file}}.
 - Give a result to the user: {{tool:sandbox_export_file}}. Anything the user should get must be exported; they cannot see the sandbox.
 - Unsure what state it is in: {{tool:sandbox_get_status}}.
 
