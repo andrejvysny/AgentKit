@@ -419,8 +419,8 @@ pub(crate) async fn attach(
     }
     let (sources, omitted_sources) = sources(payload);
     let notes = match &options.turn_context {
-        Some(hook) => super::recommendation(hook.as_ref(), chat_id, registry, &user.content)
-            .await
+        Some(hook) => super::recommendation(hook.as_ref(), context, chat_id, registry, &user)
+            .await?
             .into_iter()
             .collect(),
         None => vec![],

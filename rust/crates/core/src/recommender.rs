@@ -51,8 +51,12 @@ impl ToolsetDoc {
     }
 }
 
-/// Docs for every toolset of a session view, including dynamic ones that
-/// only appear through definitions. The meta toolset is left out.
+/// Docs for the callable toolsets of a session view, including dynamic ones
+/// that only appear through definitions. `definitions` are the tools the
+/// session can call: its tools array and its available deferred catalog
+/// entries. A declared toolset none of whose tools is among them cannot be
+/// loaded (`toolset_load` needs catalog members), so it gets no doc and is
+/// never recommended. The meta toolset is left out.
 pub fn docs_from_view(view: &ToolsetView, definitions: &[ToolDefinition]) -> Vec<ToolsetDoc> {
     let mut by_id: BTreeMap<String, ToolsetDoc> = BTreeMap::new();
     for toolset in view.toolsets().filter(|set| set.id != META_TOOLSET) {
@@ -102,6 +106,8 @@ pub fn docs_from_view(view: &ToolsetView, definitions: &[ToolDefinition]) -> Vec
                 .push((definition.name.clone(), definition.description.clone())),
         }
     }
+    let callable: BTreeSet<String> = definitions.iter().map(|d| view.id_of(d)).collect();
+    by_id.retain(|id, _| callable.contains(id));
     by_id.into_values().collect()
 }
 
@@ -190,6 +196,63 @@ pub fn tokenize(text: &str) -> Vec<String> {
     }
     flush(&mut current, &mut out);
     out
+}
+
+/// Words that carry no task on their own: continuation and acknowledgement
+/// phrases (English and Slovak).
+const CONTENT_FREE_WORDS: &[&str] = &[
+    "continue",
+    "go",
+    "on",
+    "ahead",
+    "keep",
+    "going",
+    "proceed",
+    "next",
+    "more",
+    "try",
+    "again",
+    "retry",
+    "ok",
+    "okay",
+    "yes",
+    "yeah",
+    "yep",
+    "sure",
+    "fine",
+    "thank",
+    "thanks",
+    "done",
+    "pokracuj",
+    "pokracovat",
+    "dalej",
+    "dalsi",
+    "dalsie",
+    "skus",
+    "znova",
+    "znovu",
+    "ano",
+    "jo",
+    "hej",
+    "dobre",
+    "dakujem",
+    "vdaka",
+    "fajn",
+    "teda",
+    "uz",
+];
+
+/// The request names no task: only continuation or acknowledgement words
+/// ("Continue", "try again", "ok", "pokračuj", "ďalej"), or nothing at all.
+/// Ranking it would match by chance, so it gets no recommendation. A single
+/// meaningful word ("calendar") is not content-free.
+pub fn is_content_free(request: &str) -> bool {
+    // The list is folded and trimmed as the request is ("skús" -> "sku").
+    let free: BTreeSet<String> = CONTENT_FREE_WORDS
+        .iter()
+        .flat_map(|word| tokenize(word))
+        .collect();
+    tokenize(request).iter().all(|word| free.contains(word))
 }
 
 /// Equal, or sharing a long prefix (covers Slovak/English inflection).
@@ -498,7 +561,12 @@ impl Recommender {
     }
 
     /// The advice for one turn; `loaded` toolsets are not suggested again.
+    /// A content-free request ([`is_content_free`]) gets none: a host that
+    /// wants advice for "Continue" passes the request it continues.
     pub fn recommend(&self, request: &str, loaded: &[String]) -> Recommendation {
+        if is_content_free(request) {
+            return Recommendation::default();
+        }
         let top: Vec<Scored> = self
             .rank(request)
             .into_iter()

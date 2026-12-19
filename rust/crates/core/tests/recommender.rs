@@ -255,3 +255,54 @@ fn no_toolset_is_removed_from_catalog_or_ranking() {
     assert_eq!(before, after);
     assert_eq!(defs.len(), 17);
 }
+
+#[test]
+fn content_free_requests_get_no_advice_but_a_meaningful_word_does() {
+    let recommender = Recommender::new(docs(&eval()));
+    for request in [
+        "Continue",
+        "continue.",
+        "Go on!",
+        "try again",
+        "OK",
+        "ok, thanks",
+        "Pokračuj",
+        "Pokračuj.",
+        "ďalej",
+        "dalej",
+        "Skús znova",
+        "",
+        "   ",
+    ] {
+        assert!(is_content_free_request(request), "{request:?}");
+        assert!(
+            recommender.recommend(request, &[]).top.is_empty(),
+            "{request:?}"
+        );
+    }
+    for request in ["git", "shell", "continue with the git rebase"] {
+        assert!(!is_content_free_request(request), "{request:?}");
+        assert!(
+            !recommender.recommend(request, &[]).top.is_empty(),
+            "{request:?}"
+        );
+    }
+}
+
+#[test]
+fn a_declared_toolset_without_callable_tools_gets_no_doc() {
+    let toolsets: BTreeMap<String, Toolset> = [
+        Toolset::new("shell", "Shell", "Run shell commands.").with_tools(&["shell_run"]),
+        Toolset::new("mail", "Mail", "Read and send mail.").with_tools(&["mail_send"]),
+    ]
+    .into_iter()
+    .map(|set| (set.id.clone(), set))
+    .collect();
+    let names = BTreeMap::from([("shell_run".to_owned(), "shell".to_owned())]);
+    let view = ToolsetView::new(toolsets, names);
+    let docs = docs_from_view(&view, &[definition("shell_run", "shell.run")]);
+    let ids: Vec<&str> = docs.iter().map(|doc| doc.id.as_str()).collect();
+    assert_eq!(ids, ["shell"]);
+    let advice = Recommender::new(docs).recommend("send a mail to Eva", &[]);
+    assert!(advice.top.iter().all(|scored| scored.toolset != "mail"));
+}
