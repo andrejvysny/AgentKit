@@ -376,6 +376,12 @@ export type AiRunToolFailedEvent = Static<typeof AiRunToolFailedEventSchema>;
  *   for `length`; none when the budget has no room for it). A length rescue
  *   cut at the limit again fails the run (`output_exhausted`) instead.
  *   Never for a step-limit (`max_iterations`) or `repeated_failure` end.
+ * - `intent_without_action` — emitted by the Rust chat host, measure only: the
+ *   turn had tools, made no tool call, and its final reply (a `stop` end)
+ *   announces a next step ("Let me check the logs.", "Najprv vytvorím
+ *   scénu…") that nothing ran. Not re-asked; a consumer may offer the user a
+ *   Continue action. Questions, offers, refusals and replies that wait for
+ *   the user are not reported.
  * - `emulated_tool_call` — host-emitted. The runtime does not produce it, but
  *   hosts layering their own provider adapters on top of this contract do, so
  *   it is part of the shared vocabulary.
@@ -427,7 +433,8 @@ export type AiRunWarningCode =
   | "prefix_refrozen"
   | "repeated_failure"
   | "finish_normalized"
-  | "quoted_call_refused";
+  | "quoted_call_refused"
+  | "intent_without_action";
 
 export const AiRunWarningEventSchema = Type.Object({
   type: Type.Literal("run.warning"),

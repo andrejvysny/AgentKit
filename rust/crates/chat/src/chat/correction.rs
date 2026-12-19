@@ -8,9 +8,11 @@ use agentkit_store::MessageInput;
 use futures::StreamExt;
 use std::collections::HashSet;
 mod empty_after_tools;
+mod intent;
 mod length_rescue;
 mod messages;
 use empty_after_tools::{earlier_tool_calls, reply_is_empty, unanswered_after_tools};
+use intent::INTENT_WITHOUT_ACTION_MESSAGE;
 use messages::*;
 #[derive(Clone)]
 pub struct CorrectionConfig {
@@ -253,10 +255,18 @@ impl ChatSession {
             .into_iter()
             .map(|tool| tool.name)
             .collect::<HashSet<_>>();
-        if !staged.is_empty()
+        let emulated = !staged.is_empty()
             && pass.tool_calls == 0
-            && looks_like_emulated_tool_call(&pass.content, &staged)
-        {
+            && looks_like_emulated_tool_call(&pass.content, &staged);
+        if self.intent_without_action(&pass, &staged) && !emulated {
+            self.context
+                .emit(
+                    "run.warning",
+                    json!({"code":"intent_without_action","message":INTENT_WITHOUT_ACTION_MESSAGE}),
+                )
+                .await?;
+        }
+        if emulated {
             self.context
                 .emit(
                     "run.warning",
@@ -386,6 +396,16 @@ impl ChatSession {
             iterations: result.iterations,
             final_empty,
         })
+    }
+    /// Measure only (no re-ask): the turn had tools, called none, and its
+    /// final reply, ended by the model, announces a next step.
+    fn intent_without_action(&self, pass: &Pass, staged: &HashSet<String>) -> bool {
+        pass.terminal == Terminal::Completed
+            && !pass.suspended
+            && pass.finish_reason.as_deref() == Some("stop")
+            && !staged.is_empty()
+            && pass.tool_calls == 0
+            && intent::announces_action(&pass.content)
     }
     fn can_retry_chat_only(&self, pass: &Pass) -> bool {
         pass.terminal == Terminal::Failed
