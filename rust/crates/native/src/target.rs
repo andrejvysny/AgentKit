@@ -244,6 +244,14 @@ pub struct NativeExecutionTarget {
     /// Absent on targets admitted before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advisor_model: Option<String>,
+    /// Ask the vendor runtime to share reasoning summaries in its stream
+    /// (Claude Code: `showThinkingSummaries` in the per-run settings).
+    /// Off by default: the CLI then streams empty reasoning. Part of the
+    /// frozen launch, so a host that changes it must also change the
+    /// turn's `config_identity`. Absent on the wire while off, so targets
+    /// admitted before the field existed keep their digest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reasoning_summaries: bool,
 }
 
 /// Longest accepted advisor model id (ADR 0049).
@@ -413,6 +421,7 @@ mod tests {
             feature_class: None,
             coding: None,
             advisor_model: None,
+            reasoning_summaries: false,
         }
     }
 
@@ -526,6 +535,22 @@ mod tests {
         let back: NativeExecutionTarget = serde_json::from_value(wire).unwrap();
         assert_eq!(back, advised);
         assert_ne!(advised.digest(), plain.digest());
+    }
+
+    #[test]
+    fn reasoning_summaries_is_additive_on_the_wire() {
+        let plain = native_target(NativeProfile::PlainChat);
+        let wire = serde_json::to_value(&plain).unwrap();
+        assert!(wire.get("reasoningSummaries").is_none(), "off stays absent");
+        let back: NativeExecutionTarget = serde_json::from_value(wire).unwrap();
+        assert!(!back.reasoning_summaries);
+        let mut shared = plain.clone();
+        shared.reasoning_summaries = true;
+        let wire = serde_json::to_value(&shared).unwrap();
+        assert_eq!(wire["reasoningSummaries"], true);
+        let back: NativeExecutionTarget = serde_json::from_value(wire).unwrap();
+        assert_eq!(back, shared);
+        assert_ne!(shared.digest(), plain.digest());
     }
 
     #[test]

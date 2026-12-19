@@ -23,7 +23,7 @@ const SANDBOX_TOOLS: &[&str] = &[
     "mcp__agentkit__sandbox_edit_file",
 ];
 
-fn bound_target(mode: CodingPermissionMode) -> NativeExecutionTarget {
+pub(super) fn bound_target(mode: CodingPermissionMode) -> NativeExecutionTarget {
     let mut target = coding_target(mode);
     target.capabilities.flags.insert(
         "sandboxed-coding".into(),

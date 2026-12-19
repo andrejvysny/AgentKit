@@ -233,6 +233,7 @@ impl NativeChat {
             feature_class: Some(FeatureClass::Chat),
             coding: None,
             advisor_model: None,
+            reasoning_summaries: false,
         }
     }
 

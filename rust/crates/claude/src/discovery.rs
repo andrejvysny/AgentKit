@@ -87,6 +87,15 @@ const ADVISOR_QUALIFIED_VERSION: (u32, u32, u32) = (2, 1, 340);
 /// its evidence in `docs/qualification/AGENTKIT-118-evidence.md`. Every
 /// other floor-satisfying flag is `Capable`: admitted, but never presented
 /// as tested. Entries are plain flag names.
+///
+/// What a record covers: the driver's launch as pinned when the run was
+/// recorded, per profile, not a digest of it. Every record so far predates
+/// `showThinkingSummaries` ([`NativeExecutionTarget::reasoning_summaries`](agentkit_native::NativeExecutionTarget::reasoning_summaries)).
+/// The option is off by default and leaves an off launch byte-identical, so
+/// those records keep their meaning. A turn with the option on adds one
+/// display key to the per-run settings; live on 2.1.353 it changed only the
+/// reasoning text streamed and in the complete `thinking` block, so the
+/// records stay valid for it, but no live run has qualified it.
 pub const RECORDED_QUALIFIED: &[&str] = &[];
 
 /// Proof that a real qualification run passed for one exact CLI version
@@ -2422,6 +2431,7 @@ mod tests {
             feature_class: None,
             coding: None,
             advisor_model: None,
+            reasoning_summaries: false,
         })
     }
 

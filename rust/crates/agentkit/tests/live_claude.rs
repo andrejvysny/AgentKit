@@ -82,6 +82,7 @@ fn target(evidence: &ExecutableEvidence) -> NativeExecutionTarget {
         feature_class: None,
         coding: None,
         advisor_model: None,
+        reasoning_summaries: false,
     }
 }
 

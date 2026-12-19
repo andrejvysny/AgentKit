@@ -170,6 +170,7 @@ async fn run_coding(
             sandbox: None,
         }),
         advisor_model: None,
+        reasoning_summaries: false,
     };
     let authority = Arc::new(Authority {
         allow,
