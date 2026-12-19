@@ -142,7 +142,11 @@ impl Relief {
     /// Lays the overlay over `input` and, past the trigger, runs a batch. It
     /// never fails the request: on any error the request goes as it is. The
     /// events returned go out through the request stream.
-    pub(crate) async fn apply(&self, input: &mut ChatRequest) -> Vec<ProviderEvent> {
+    pub(crate) async fn apply(
+        &self,
+        input: &mut ChatRequest,
+        usage_pressure: bool,
+    ) -> Vec<ProviderEvent> {
         let mut state = self.state.lock().await;
         if state.armed.is_none() || !lay_over(&state.overlay, input) {
             return vec![];
@@ -155,7 +159,15 @@ impl Relief {
             .sum();
         let budget = self.budget.message_budget(&self.tools);
         let retry_at = state.fruitless.map(|at| at.saturating_add(budget / 10));
-        if tokens <= masking::scaled(budget, self.settings.trigger_ratio)
+        let mut settings = self.settings;
+        if usage_pressure {
+            // Retain the newest tool batch and live source reads. Only
+            // older, recoverable output is eligible for the shorter tail.
+            settings.keep_recent_tokens = settings.keep_recent_tokens.min(2_000);
+            settings.trigger_ratio = settings.trigger_ratio.min(0.45);
+            settings.target_ratio = settings.target_ratio.min(0.30);
+        }
+        if (!usage_pressure && tokens <= masking::scaled(budget, settings.trigger_ratio))
             || retry_at.is_some_and(|at| tokens < at)
         {
             return vec![];
@@ -164,7 +176,9 @@ impl Relief {
             return vec![];
         };
         let deferred = masking::Deferred::default();
-        let relieved = self.relieve(&armed, &deferred, &input.messages).await;
+        let relieved = self
+            .relieve(&armed, &deferred, &input.messages, settings)
+            .await;
         let mut events = deferred_events(deferred);
         // A run that failed leaves the request as it is; no warning code
         // says so, and the closed set is a wire contract.
@@ -194,6 +208,7 @@ impl Relief {
         armed: &Armed,
         deferred: &masking::Deferred,
         messages: &[ChatMessage],
+        settings: masking::MaskSettings,
     ) -> ChatResult<Relieved> {
         let store = &self.context.store;
         let records = store.messages(&self.chat_id, true).await?;
@@ -218,7 +233,7 @@ impl Relief {
         let input = masking::Input {
             context: &self.context,
             chat_id: &self.chat_id,
-            settings: self.settings,
+            settings,
             budget: Some(&self.budget),
             tools: &self.tools,
             store: self.store.as_ref(),

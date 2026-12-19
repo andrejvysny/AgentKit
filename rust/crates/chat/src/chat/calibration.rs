@@ -68,6 +68,31 @@ pub(super) fn prompt_tokens(usage: &Value) -> Option<u64> {
     Some(counted.iter().sum::<u64>()).filter(|n| *n > 0)
 }
 
+/// Final provider usage and the corresponding uncalibrated estimate.
+#[derive(Clone, Copy)]
+pub(super) struct PromptObservation {
+    pub(super) estimated: u64,
+    pub(super) actual: u64,
+}
+
+impl PromptObservation {
+    pub(super) fn usable_for(self, current: u64) -> bool {
+        self.actual > 0 && self.estimated > 0 && current >= self.estimated
+    }
+
+    /// Keep a measured lower floor for non-shrinking requests. The growth
+    /// allowance models up to one token per extra estimated UTF-16 unit,
+    /// alongside the last measured token/estimate ratio. This is a gate for
+    /// further dispatch, not a local tokenizer or a guaranteed wire count.
+    pub(super) fn estimate(self, current: u64) -> u64 {
+        let scaled =
+            (u128::from(current) * u128::from(self.actual)).div_ceil(u128::from(self.estimated));
+        let scaled = u64::try_from(scaled).unwrap_or(u64::MAX);
+        let growth = current.saturating_sub(self.estimated).saturating_mul(4);
+        current.max(scaled).max(self.actual.saturating_add(growth))
+    }
+}
+
 /// One run's view of the factor: the request estimate noted at admission, and
 /// the factor kept in step with every final usage report.
 pub(crate) struct Tracker {
@@ -76,6 +101,7 @@ pub(crate) struct Tracker {
     model: String,
     rho: Mutex<f64>,
     estimate: Mutex<Option<u64>>,
+    latest_prompt: Mutex<Option<PromptObservation>>,
 }
 
 impl Tracker {
@@ -86,12 +112,20 @@ impl Tracker {
             model: model.to_owned(),
             rho: Mutex::new(clamp(rho)),
             estimate: Mutex::new(None),
+            latest_prompt: Mutex::new(None),
         }
     }
 
     /// The raw (uncalibrated) estimate of the request about to be sent.
     pub(super) fn note_estimate(&self, tokens: u64) {
         *self.estimate.lock().unwrap_or_else(|e| e.into_inner()) = Some(tokens);
+        // Only the immediately preceding dispatched request can authorize a
+        // recovery. A stream without final usage leaves no usable sample.
+        *self.latest_prompt.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub(super) fn latest_prompt(&self) -> Option<PromptObservation> {
+        *self.latest_prompt.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Folds one `run.usage` payload into the factor and stores it. Only the
@@ -102,15 +136,19 @@ impl Tracker {
         if usage["finalForCall"] != true {
             return;
         }
-        let Some(actual) = prompt_tokens(usage) else {
-            return;
-        };
+        let actual = prompt_tokens(usage);
         let Some(estimated) = self
             .estimate
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()
         else {
+            return;
+        };
+        *self.latest_prompt.lock().unwrap_or_else(|e| e.into_inner()) = actual
+            .filter(|_| estimated > 0)
+            .map(|actual| PromptObservation { estimated, actual });
+        let Some(actual) = actual else {
             return;
         };
         // The stored factor, not this run's copy, is what the new sample

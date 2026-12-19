@@ -73,8 +73,9 @@ fn definition_for(name: &str, roles: &[String], max_await_ms: u64) -> ToolDefini
                     "Hand one assignment to a child session that works in its own context and \
                      sees only this brief. Roles: {}. Fill every required field: the objective \
                      says what to produce and why, scope.stop_when says when the child is \
-                     done, and context_refs point at output handles, workspace paths, memory \
-                     records or messages instead of pasted text. Read-only roles cannot write, \
+                     done, and scope.exclude carries all owner exclusions. Preserve reporting \
+                     and approval limits in the brief. context_refs point at output handles, \
+                     workspace paths, memory records or messages instead of pasted text. Read-only roles cannot write, \
                      and the child inherits your workspace and permission ceiling. Spawn \
                      independent children together, then collect them with subagent_await. \
                      Returns the child id.",
@@ -736,7 +737,8 @@ pub fn report_findings_definition() -> ToolDefinition {
         description: "Record structured findings and open questions for the agent that spawned \
                       you. Call it once, just before your final message, when your assignment \
                       asks for findings; a later call replaces the earlier report. Your final \
-                      message is still your result: this only adds the structured part."
+                      message is still your result: this only adds the structured part. Apply every \
+                      exclusion and reporting limit from your brief to claims, evidence and open questions."
             .to_owned(),
         input_schema: json!({"type":"object","required":[],"additionalProperties":false,
         "properties":{
