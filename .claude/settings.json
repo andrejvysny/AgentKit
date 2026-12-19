@@ -1,0 +1,54 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop.sh\"",
+            "timeout": 300,
+            "statusMessage": "Running scripts/check.sh"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/.env.*.local)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean *)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .)",
+      "Bash(git restore *)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push * --force)",
+      "Bash(git push * --force *)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)",
+      "Bash(gh pr merge*)",
+      "Bash(gh api */merge*)",
+      "Edit(/.claude/hooks/**)",
+      "Edit(/.claude/settings*.json)",
+      "Edit(/scripts/check.sh)"
+    ],
+    "ask": [
+      "Bash(*scripts/release/*)",
+      "Bash(*scripts/live/*)",
+      "Bash(cargo publish*)",
+      "Bash(npm publish*)",
+      "Bash(bun publish*)",
+      "Bash(git push --tags*)",
+      "Bash(git push * --tags*)",
+      "Bash(cargo test *--ignored*)",
+      "Bash(cargo test *--include-ignored*)"
+    ]
+  }
+}
