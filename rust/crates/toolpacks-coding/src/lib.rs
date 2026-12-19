@@ -48,7 +48,8 @@ pub use command_policy::{
     coding_standing_approval_key, high_risk_refusal, is_shell_tool, shell_args_of,
 };
 pub use context::{
-    EnvInit, Outcome, PackEnv, ToolEffect, ToolSpec, define_tool, failure, to_coding_error,
+    EnvInit, Outcome, PackEnv, ToolEffect, ToolSpec, define_tool, define_tool_with_preparer,
+    failure, to_coding_error,
 };
 pub use coordination::{
     AcquireFileInput, AcquireWorkspaceInput, CoordinationWait, CoordinatorObserver,

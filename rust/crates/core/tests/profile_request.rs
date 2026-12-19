@@ -313,3 +313,66 @@ fn salvage_takes_several_blocks_and_ignores_text_without_a_complete_call() {
         assert_eq!(salvage_tool_calls(broken), None, "{broken}");
     }
 }
+
+#[test]
+fn qwen4_effort_and_sampling_are_distinct_from_qwen38() {
+    let p = builtin_profile("qwen4-35b-a3b").unwrap();
+    for (effort, off, expected) in [
+        (None, false, None),
+        (Some(ReasoningEffort::Low), false, Some("low")),
+        (Some(ReasoningEffort::Medium), false, Some("high")),
+        (Some(ReasoningEffort::High), false, Some("xhigh")),
+        (Some(ReasoningEffort::Minimal), false, Some("off")),
+        (Some(ReasoningEffort::High), true, Some("off")),
+    ] {
+        let s = resolve_request_settings(&p, effort, off, None, true, &ToolChoice::Auto);
+        let kwargs = &s.fields["chat_template_kwargs"];
+        assert!(s.notes.is_empty());
+        assert_eq!(kwargs["preserve_thinking"], true);
+        assert!(!s.fields.contains_key("reasoning_effort"));
+        assert_eq!(s.fields["top_k"], 20);
+        assert_eq!(s.thinking, expected != Some("off"));
+        if s.thinking {
+            assert_eq!(kwargs["reasoning_effort"].as_str(), expected);
+            assert!(kwargs.get("enable_thinking").is_none());
+            assert_eq!(s.fields["temperature"], 1.0);
+            assert_eq!(s.fields["top_p"], 0.95);
+        } else {
+            assert_eq!(kwargs["enable_thinking"], false);
+            assert!(kwargs.get("reasoning_effort").is_none());
+            assert_eq!(s.fields["temperature"], 0.7);
+            assert_eq!(s.fields["presence_penalty"], 1.5);
+        }
+    }
+}
+
+#[test]
+fn qwen4_openrouter_and_litellm_alias_use_the_router_effort_field() {
+    for (provider, model) in [
+        ("openrouter", "qwen/qwen4-35b-a3b"),
+        ("custom:litellm", "qwen4-35b-a3b-openrouter"),
+    ] {
+        let p = agentkit_core::resolve_profile(&agentkit_core::ProfileQuery {
+            provider,
+            model,
+            facts: Default::default(),
+            user_profile: None,
+        })
+        .unwrap();
+        assert_eq!(p.id, "qwen4-35b-a3b-openrouter");
+        for (effort, word) in [
+            (ReasoningEffort::Minimal, "none"),
+            (ReasoningEffort::Low, "low"),
+            (ReasoningEffort::Medium, "high"),
+            (ReasoningEffort::High, "xhigh"),
+        ] {
+            let s =
+                resolve_request_settings(&p, Some(effort), false, None, true, &ToolChoice::Auto);
+            assert_eq!(s.fields["reasoning_effort"], word);
+            assert!(!s.fields.contains_key("chat_template_kwargs"));
+            assert_eq!(s.thinking, word != "none");
+        }
+        let s = resolve_request_settings(&p, None, false, None, true, &ToolChoice::Auto);
+        assert!(!s.fields.contains_key("reasoning_effort"));
+    }
+}

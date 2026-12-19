@@ -400,11 +400,19 @@ impl AgentExecutor {
         let mut system_prompt = layout.joined();
         // The session's frozen model profile (T2.2) rides on the request; the
         // transport applies it. A chat without one is sent as the caller built it.
-        let model_profile = context
+        let metadata = context
             .store
             .get_chat(chat_id)
             .await?
-            .and_then(|chat| agentkit_sessions::read_model_profile(&chat.metadata))
+            .map(|chat| chat.metadata);
+        // A host may freeze provider request settings for a child while
+        // retaining its independently selected tool classification.
+        let model_profile = metadata
+            .as_ref()
+            .and_then(|metadata| {
+                agentkit_sessions::read_transport_model_profile(metadata)
+                    .or_else(|| agentkit_sessions::read_model_profile(metadata))
+            })
             .map(Arc::new);
         // The provider's cache capability is read before `provider` moves into
         // the prepared wrapper below.

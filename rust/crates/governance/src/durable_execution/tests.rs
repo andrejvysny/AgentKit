@@ -1,5 +1,5 @@
 use super::*;
-use agentkit_core::{DispatchFence, DispatchGuard, Tool, ToolLimits, ToolRegistry};
+use agentkit_core::{DispatchFence, DispatchGuard, Tool, ToolContext, ToolLimits, ToolRegistry};
 use agentkit_store::{ClaimInput, SqliteStore, SubmitTask};
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -30,6 +30,31 @@ impl Tool for Body {
             status: None,
             model_content: None,
         })
+    }
+}
+
+struct PreparingBody {
+    definition: ToolDefinition,
+}
+
+#[async_trait]
+impl Tool for PreparingBody {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+    fn prepares_arguments(&self) -> bool {
+        true
+    }
+    async fn prepare_arguments(
+        &self,
+        _context: ToolContext,
+        mut input: Value,
+    ) -> Result<Value, CoreError> {
+        input["prepared"] = json!(true);
+        Ok(input)
+    }
+    async fn execute(&self, _context: ToolContext, _input: Value) -> Result<ToolResult, CoreError> {
+        unreachable!("preparation wrapper tests do not execute the tool")
     }
 }
 
@@ -117,6 +142,28 @@ async fn claimed_context() -> (SqliteStore, ExecutionContext) {
         event_gate: Arc::new(Mutex::new(())),
     };
     (store, context)
+}
+
+#[tokio::test]
+async fn receipted_wrapper_preserves_argument_preparation() {
+    let (_store, context) = claimed_context().await;
+    let durable = durable(&context, None);
+    let mut registry = ToolRegistry::new();
+    registry
+        .register(Arc::new(PreparingBody {
+            definition: definition("write_file", "write"),
+        }))
+        .unwrap();
+    let wrapped = wrap_static_writes(&registry, durable.clone(), &contribution(&durable));
+    let tool = wrapped.get("write_file").unwrap();
+
+    assert!(tool.prepares_arguments());
+    assert_eq!(
+        tool.prepare_arguments(tool_context(&context, "call"), json!({"value": "raw"}))
+            .await
+            .unwrap(),
+        json!({"value": "raw", "prepared": true})
+    );
 }
 
 fn durable(

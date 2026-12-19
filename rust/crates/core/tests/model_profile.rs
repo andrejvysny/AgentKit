@@ -64,7 +64,14 @@ fn the_qwen_profile_carries_exactly_the_spec_values() {
 
 #[test]
 fn every_builtin_profile_is_valid_configuration() {
-    for id in ["anthropic", "openai", "generic", QWEN_PROFILE_ID] {
+    for id in [
+        "anthropic",
+        "openai",
+        "generic",
+        QWEN_PROFILE_ID,
+        "qwen4-35b-a3b",
+        "qwen4-35b-a3b-openrouter",
+    ] {
         let profile = builtin_profile(id).expect(id);
         assert_eq!(profile.id, id);
         let value = serde_json::to_value(&profile).unwrap();
@@ -82,7 +89,14 @@ fn every_builtin_profile_is_valid_configuration() {
 /// the last direct tools are silently demoted.
 #[test]
 fn every_builtin_profile_shows_all_its_direct_tools() {
-    for id in ["anthropic", "openai", "generic", QWEN_PROFILE_ID] {
+    for id in [
+        "anthropic",
+        "openai",
+        "generic",
+        QWEN_PROFILE_ID,
+        "qwen4-35b-a3b",
+        "qwen4-35b-a3b-openrouter",
+    ] {
         let profile = builtin_profile(id).expect(id);
         let direct = profile
             .direct_tools
@@ -367,4 +381,40 @@ fn a_changed_profile_does_not_reach_a_running_session() {
         prefix.model_profile_digest
     );
     assert_eq!(refrozen.prefix().model_profile_id, prefix.model_profile_id);
+}
+
+#[test]
+fn qwen4_keeps_unqualified_visibility_and_respects_the_endpoint() {
+    let generic = builtin_profile(GENERIC_PROFILE_ID).unwrap();
+    for model in [
+        "Qwen/Qwen4-35B-A3B",
+        "Qwen4-35B-A3B-FP8",
+        "qwen/qwen4-35b-a3b:tee",
+    ] {
+        let p = resolve_profile(&query("custom:gateway", model)).unwrap();
+        assert_eq!(p.id, "qwen4-35b-a3b");
+        assert_eq!(p.family, AiModelFamily::Qwen);
+        assert_eq!(p.direct_tools, generic.direct_tools);
+        assert_eq!(p.max_visible_tools, generic.max_visible_tools);
+        assert_eq!(p.load_mode, AiModelLoadMode::Indirect);
+        assert_eq!(p.limits, generic.limits);
+        assert!(p.qualified_toolsets.is_empty() && !p.recovery.salvage);
+        assert!(p.message_rules.escape_tool_result_tags && p.reasoning.send_back);
+    }
+    for model in ["qwen4-max", "qwen4-35b-a3b0", "other-qwen4-35b-a3b", "qwen"] {
+        assert_eq!(
+            resolve_profile(&query("custom:gateway", model)).unwrap().id,
+            GENERIC_PROFILE_ID
+        );
+    }
+    let mut q = query("custom:gateway", "qwen4-35b-a3b");
+    q.facts.server = facts(65536, Some(8192));
+    let p = resolve_profile(&q).unwrap();
+    assert_eq!(
+        (p.limits.context_window, p.limits.max_output),
+        (65536.0, 8192.0)
+    );
+    let custom = serde_json::to_value(generic).unwrap();
+    q.user_profile = Some(&custom);
+    assert_eq!(resolve_profile(&q).unwrap().id, GENERIC_PROFILE_ID);
 }
