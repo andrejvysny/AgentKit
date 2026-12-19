@@ -8,6 +8,7 @@
 
 mod files;
 mod sessions;
+mod settle;
 
 use std::sync::Arc;
 
@@ -28,7 +29,8 @@ use crate::target::{HostDescriptor, HostTarget, PresentedHostKey};
 use crate::transport::HostTransport;
 
 pub use files::WriteRequest;
-use sessions::Sessions;
+use sessions::{CallFailure, Sessions};
+use settle::PendingSettle;
 
 /// The connection, pin and root a run is attached to. The consumer resolves
 /// it at admission (ADR 0058 §4); no tool argument can change it.
@@ -85,7 +87,7 @@ impl HostService {
         runtime: Arc<dyn Runtime>,
     ) -> Self {
         Self {
-            sessions: Sessions::new(transport.clone(), credentials),
+            sessions: Sessions::new(transport.clone(), credentials, runtime.clone()),
             transport,
             journal,
             runtime,
@@ -116,9 +118,11 @@ impl HostService {
     }
 
     /// Record and start a command. A replay of a recorded operation sends
-    /// nothing and returns its row. A link lost during the dispatch leaves
-    /// the row `Uncertain` and answers [`HostError::Uncertain`]; a refusal
-    /// before anything was sent settles it as not started.
+    /// nothing: it returns the row, or refuses with
+    /// [`HostError::Uncertain`] or [`HostError::NotStarted`] when the row
+    /// says so. A link lost during the dispatch, or a call dropped before it
+    /// settled, leaves the row `Uncertain`; a refusal before anything was
+    /// sent settles it as not started.
     pub async fn run(
         &self,
         binding: &HostBinding,
@@ -145,6 +149,7 @@ impl HostService {
             return Ok(existing);
         }
         let id = request.operation_id.clone();
+        let pending = self.pending(&id);
         let answer = self
             .sessions
             .call(binding, |session| {
@@ -153,16 +158,18 @@ impl HostService {
                 async move { transport.dispatch(&session, &request).await }
             })
             .await;
-        match answer {
-            Ok(ack) => {
-                let operation = self.apply_state(&id, ack.state).await?;
-                Ok(Dispatched {
+        let settled = match answer {
+            Ok(ack) => self
+                .apply_state(&id, ack.state)
+                .await
+                .map(|operation| Dispatched {
                     operation,
                     replayed: false,
-                })
-            }
-            Err(error) => Err(self.settle_failed_send(&id, error).await),
-        }
+                }),
+            Err(failure) => Err(self.settle_failed_send(&id, failure).await),
+        };
+        pending.disarm();
+        settled
     }
 
     /// State and output of a command after `after_seq`. Moves the journal
@@ -197,13 +204,14 @@ impl HostService {
                         .await
                 }
             })
-            .await;
+            .await
+            .map_err(CallFailure::into_error);
         match answer {
             Ok(observation) => {
                 match observation.state {
                     // The host lost evidence of a command it was running.
                     CommandState::Unknown if row.phase == OperationPhase::Running => {
-                        self.update(operation_id, OperationUpdate::to(OperationPhase::Uncertain))
+                        self.advance(operation_id, OperationUpdate::to(OperationPhase::Uncertain))
                             .await?;
                     }
                     CommandState::Unknown => {}
@@ -216,9 +224,12 @@ impl HostService {
             }
             Err(error @ HostError::Disconnected { .. }) => {
                 if row.phase.is_open() {
-                    self.update(operation_id, OperationUpdate::to(OperationPhase::Uncertain))
+                    let now = self
+                        .advance(operation_id, OperationUpdate::to(OperationPhase::Uncertain))
                         .await?;
-                    return Err(HostError::Uncertain(operation_id.clone()));
+                    if now.phase.is_open() {
+                        return Err(HostError::Uncertain(operation_id.clone()));
+                    }
                 }
                 Err(error)
             }
@@ -241,10 +252,13 @@ impl HostService {
                 async move { transport.cancel(&session, &id).await }
             })
             .await
+            .map_err(CallFailure::into_error)
     }
 
-    /// The owner settles an uncertain (or never acknowledged) operation
-    /// without evidence. A running operation is refused: cancel it instead.
+    /// The owner settles an uncertain operation without evidence. Any other
+    /// phase is refused: a running operation is cancelled instead, and a
+    /// `Dispatching` row may belong to a dispatch still in flight (after a
+    /// restart, [`Self::recover`] makes such rows uncertain first).
     pub async fn abandon(&self, operation_id: &OperationId) -> Result<HostOperation, HostError> {
         let row = self
             .journal
@@ -252,7 +266,7 @@ impl HostService {
             .await?
             .ok_or_else(|| HostError::OperationNotFound(operation_id.clone()))?;
         match row.phase {
-            OperationPhase::Uncertain | OperationPhase::Dispatching => {
+            OperationPhase::Uncertain => {
                 self.update(
                     operation_id,
                     OperationUpdate::finished(OperationOutcome::Abandoned),
@@ -278,7 +292,7 @@ impl HostService {
                 OperationPhase::Dispatching | OperationPhase::Running
             ) {
                 moved.push(
-                    self.update(&row.id, OperationUpdate::to(OperationPhase::Uncertain))
+                    self.advance(&row.id, OperationUpdate::to(OperationPhase::Uncertain))
                         .await?,
                 );
             }
@@ -302,18 +316,27 @@ impl HostService {
         let now = self.runtime.now_ms();
         match self.journal.insert_operation(new, now).await {
             Ok(InsertOutcome::Inserted(_)) => Ok(None),
-            Ok(InsertOutcome::Existing(operation)) => Ok(Some(Dispatched {
-                operation,
-                replayed: true,
-            })),
+            Ok(InsertOutcome::Existing(operation)) => {
+                match (&operation.phase, &operation.outcome) {
+                    (_, Some(OperationOutcome::NotStarted(_))) => {
+                        Err(HostError::NotStarted(operation.id))
+                    }
+                    (OperationPhase::Uncertain, _) => Err(HostError::Uncertain(operation.id)),
+                    _ => Ok(Some(Dispatched {
+                        operation,
+                        replayed: true,
+                    })),
+                }
+            }
             Err(RepositoryError::RootBusy { holder }) => Err(HostError::Busy { holder }),
             Err(RepositoryError::OperationConflict(id)) => Err(HostError::OperationConflict(id)),
             Err(error) => Err(error.into()),
         }
     }
 
-    /// The journal row of a command of this binding's host. A row of
-    /// another host reads as not found, so an id cannot reach across hosts.
+    /// The journal row of a command of this binding's host and root. A row
+    /// of another host or root reads as not found, so an id cannot reach
+    /// another binding's operation.
     async fn own_command(
         &self,
         binding: &HostBinding,
@@ -321,7 +344,9 @@ impl HostService {
     ) -> Result<HostOperation, HostError> {
         match self.journal.operation(operation_id).await? {
             Some(row)
-                if row.host_id == binding.target.host_id && row.kind == OperationKind::Command =>
+                if row.host_id == binding.target.host_id
+                    && row.root == binding.root
+                    && row.kind == OperationKind::Command =>
             {
                 Ok(row)
             }
@@ -329,22 +354,36 @@ impl HostService {
         }
     }
 
-    /// Record what a failed send means and return the error to report:
-    /// nothing sent settles the row as not started; anything else leaves it
-    /// uncertain.
-    async fn settle_failed_send(&self, id: &OperationId, error: HostError) -> HostError {
-        let update = if error.nothing_sent() {
+    /// Record what a failed send means and return the error to report. A
+    /// failure before any session was open, or one the transport says
+    /// sent nothing, settles the row as not started; anything else leaves
+    /// it uncertain. A journal refusal never hides the transport's error.
+    async fn settle_failed_send(&self, id: &OperationId, failure: CallFailure) -> HostError {
+        let (error, sent_nothing) = match failure {
+            CallFailure::Connect(error) => (error, true),
+            CallFailure::Call(error) => {
+                let sent_nothing = error.nothing_sent();
+                (error, sent_nothing)
+            }
+        };
+        let update = if sent_nothing {
             OperationUpdate::finished(OperationOutcome::NotStarted(not_started_reason(&error)))
         } else {
             OperationUpdate::to(OperationPhase::Uncertain)
         };
-        if let Err(journal) = self.update(id, update).await {
+        if let Err(journal) = self.advance(id, update).await {
             return journal;
         }
         match error {
-            HostError::Disconnected { .. } => HostError::Uncertain(id.clone()),
+            HostError::Disconnected { .. } if !sent_nothing => HostError::Uncertain(id.clone()),
             other => other,
         }
+    }
+
+    /// A guard that makes the row uncertain if the call is dropped before
+    /// it settles it.
+    fn pending(&self, id: &OperationId) -> PendingSettle {
+        PendingSettle::new(self.journal.clone(), self.runtime.clone(), id.clone())
     }
 
     async fn apply_state(
@@ -362,7 +401,18 @@ impl HostService {
             CommandState::TimedOut => OperationUpdate::finished(OperationOutcome::TimedOut),
             CommandState::Cancelled => OperationUpdate::finished(OperationOutcome::Cancelled),
         };
-        self.update(id, update).await
+        self.advance(id, update).await
+    }
+
+    /// Apply an update that comes from evidence read before it. A row that
+    /// was settled meanwhile wins: the update is dropped and the settled
+    /// row returned, so a stale state never turns a result into an error.
+    async fn advance(
+        &self,
+        id: &OperationId,
+        update: OperationUpdate,
+    ) -> Result<HostOperation, HostError> {
+        Ok(settle::advance(self.journal.as_ref(), self.runtime.now_ms(), id, &update).await?)
     }
 
     async fn update(

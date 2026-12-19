@@ -347,6 +347,7 @@ pub const agentkit_hosts::PATTERN_MAX_BYTES: usize
 pub const agentkit_hosts::READ_FILE_MAX_BYTES: u64
 pub const agentkit_hosts::SEARCH_LINE_MAX_BYTES: usize
 pub const agentkit_hosts::SEARCH_MAX_MATCHES: u32
+pub const agentkit_hosts::SESSION_IDLE_MAX_MS: i64
 pub const agentkit_hosts::USERNAME_MAX_BYTES: usize
 pub const agentkit_hosts::WRITE_FILE_MAX_BYTES: u64
 pub trait agentkit_hosts::HostCredentialSource: core::marker::Send + core::marker::Sync

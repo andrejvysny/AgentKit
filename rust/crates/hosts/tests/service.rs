@@ -212,12 +212,13 @@ async fn a_link_lost_before_sending_stays_uncertain_until_abandoned() {
         OperationPhase::Uncertain,
         "no evidence settles nothing"
     );
-    let replay = f
-        .service
-        .run(&f.binding, run("a", HELLO, Effect::Changing))
-        .await
-        .unwrap();
-    assert!(replay.replayed);
+    assert_eq!(
+        f.service
+            .run(&f.binding, run("a", HELLO, Effect::Changing))
+            .await,
+        Err(HostError::Uncertain(id("a"))),
+        "a replay of an uncertain operation is refused"
+    );
     assert_eq!(
         f.fake.started_commands(),
         0,

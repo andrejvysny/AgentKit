@@ -17,6 +17,9 @@ workspace = true
 agentkit-kernel = { workspace = true }
 async-trait.workspace = true
 thiserror.workspace = true
+# The drop guard of a run or write settles its journal row on the current
+# runtime when the caller's future is dropped.
+tokio.workspace = true
 # Key material is wiped when a credential is dropped (ADR 0058 §2).
 zeroize.workspace = true
 
@@ -24,4 +27,3 @@ zeroize.workspace = true
 # Integration tests only (`tests/`): the in-memory repository twin and the
 # fake transport. A unit test would compile this crate twice.
 agentkit-testkit = { workspace = true }
-tokio.workspace = true

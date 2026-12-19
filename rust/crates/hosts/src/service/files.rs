@@ -10,6 +10,7 @@ use crate::ids::{OperationId, Sha256};
 use crate::operation::{NewOperation, OperationKind, OperationOutcome, OperationUpdate};
 use crate::path::RelPath;
 
+use super::sessions::CallFailure;
 use super::{Dispatched, HostBinding, HostService};
 use crate::command::Effect;
 
@@ -39,6 +40,7 @@ impl HostService {
                 async move { transport.stat(&session, &root, &path).await }
             })
             .await
+            .map_err(CallFailure::into_error)
     }
 
     /// Part of a file below the root.
@@ -63,6 +65,7 @@ impl HostService {
                 async move { transport.read_file(&session, &request).await }
             })
             .await
+            .map_err(CallFailure::into_error)
     }
 
     /// One folder below the root.
@@ -85,6 +88,7 @@ impl HostService {
                 async move { transport.list(&session, &request).await }
             })
             .await
+            .map_err(CallFailure::into_error)
     }
 
     /// Files matching a glob below `path`.
@@ -109,6 +113,7 @@ impl HostService {
                 async move { transport.find(&session, &request).await }
             })
             .await
+            .map_err(CallFailure::into_error)
     }
 
     /// Lines containing a fixed string below `path`.
@@ -135,10 +140,11 @@ impl HostService {
                 async move { transport.search(&session, &request).await }
             })
             .await
+            .map_err(CallFailure::into_error)
     }
 
     /// Record and perform a write. A replay sends nothing and returns the
-    /// row. A refusal before anything was sent (a failed precondition
+    /// row (or refuses, as [`HostService::run`] does). A refusal before anything was sent (a failed precondition
     /// included) settles the row as not started; a lost link leaves it
     /// uncertain until the owner abandons it.
     pub async fn write(
@@ -167,6 +173,7 @@ impl HostService {
             return Ok(existing);
         }
         let id = request.operation_id.clone();
+        let pending = self.pending(&id);
         let answer = self
             .sessions
             .call(binding, |session| {
@@ -175,23 +182,23 @@ impl HostService {
                 async move { transport.write_file(&session, &request).await }
             })
             .await;
-        match answer {
-            Ok(receipt) => {
-                let operation = self
-                    .update(
-                        &id,
-                        OperationUpdate::finished(OperationOutcome::Written {
-                            size: receipt.size,
-                            sha256: receipt.sha256,
-                        }),
-                    )
-                    .await?;
-                Ok(Dispatched {
+        let settled = match answer {
+            Ok(receipt) => self
+                .advance(
+                    &id,
+                    OperationUpdate::finished(OperationOutcome::Written {
+                        size: receipt.size,
+                        sha256: receipt.sha256,
+                    }),
+                )
+                .await
+                .map(|operation| Dispatched {
                     operation,
                     replayed: false,
-                })
-            }
-            Err(error) => Err(self.settle_failed_send(&id, error).await),
-        }
+                }),
+            Err(failure) => Err(self.settle_failed_send(&id, failure).await),
+        };
+        pending.disarm();
+        settled
     }
 }

@@ -365,12 +365,14 @@ pub struct agentkit_testkit::FakeHostTransport
 impl agentkit_testkit::FakeHostTransport
 pub fn agentkit_testkit::FakeHostTransport::add_host(&self, agentkit_testkit::FakeHostConfig)
 pub fn agentkit_testkit::FakeHostTransport::close_sessions(&self)
+pub fn agentkit_testkit::FakeHostTransport::connects(&self) -> u64
 pub fn agentkit_testkit::FakeHostTransport::drop_link_after_next_dispatch(&self)
 pub fn agentkit_testkit::FakeHostTransport::drop_link_before_next_dispatch(&self)
 pub fn agentkit_testkit::FakeHostTransport::elapse(&self, u64)
 pub fn agentkit_testkit::FakeHostTransport::forget_operation(&self, &str, &agentkit_hosts::ids::OperationId)
 pub fn agentkit_testkit::FakeHostTransport::mkdir(&self, &str, &str)
 pub fn agentkit_testkit::FakeHostTransport::new() -> Self
+pub fn agentkit_testkit::FakeHostTransport::open_sessions(&self) -> alloc::vec::Vec<u64>
 pub fn agentkit_testkit::FakeHostTransport::rotate_host_key(&self, &str, agentkit_hosts::ids::HostIdentityPin)
 pub fn agentkit_testkit::FakeHostTransport::script(&self, &str, &str, agentkit_testkit::HostProgram)
 pub fn agentkit_testkit::FakeHostTransport::set_reachable(&self, &str, bool)

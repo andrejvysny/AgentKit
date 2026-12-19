@@ -43,7 +43,7 @@ pub use ids::{HostId, HostIdentityPin, HostKeyAlgorithm, ID_MAX_BYTES, Operation
 pub use limits::{
     COMMAND_MAX_BYTES, EXEC_TIMEOUT_DEFAULT_MS, EXEC_TIMEOUT_MAX_MS, FIND_MAX_RESULTS,
     LIST_MAX_ENTRIES, OBSERVE_CHUNK_MAX_BYTES, PATTERN_MAX_BYTES, READ_FILE_MAX_BYTES,
-    SEARCH_LINE_MAX_BYTES, SEARCH_MAX_MATCHES, WRITE_FILE_MAX_BYTES,
+    SEARCH_LINE_MAX_BYTES, SEARCH_MAX_MATCHES, SESSION_IDLE_MAX_MS, WRITE_FILE_MAX_BYTES,
 };
 pub use operation::{
     HostOperation, InsertOutcome, NewOperation, NotStartedReason, OperationKind, OperationOutcome,

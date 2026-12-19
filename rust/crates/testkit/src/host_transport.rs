@@ -115,6 +115,7 @@ struct State {
     clock_ms: u64,
     faults: Faults,
     dispatches: u64,
+    connects: u64,
 }
 
 /// The fake transport.
@@ -199,6 +200,18 @@ impl FakeHostTransport {
         if let Some(host) = self.lock().hosts.get_mut(hostname) {
             host.operations.remove(id);
         }
+    }
+
+    /// How many sessions were opened.
+    pub fn connects(&self) -> u64 {
+        self.lock().connects
+    }
+
+    /// The tokens of the sessions open now, ascending.
+    pub fn open_sessions(&self) -> Vec<u64> {
+        let mut tokens: Vec<u64> = self.lock().sessions.keys().copied().collect();
+        tokens.sort_unstable();
+        tokens
     }
 
     /// How many dispatches reached a host and started a command.
@@ -319,6 +332,7 @@ impl HostTransport for FakeHostTransport {
             });
         }
         state.next_session += 1;
+        state.connects += 1;
         let token = state.next_session;
         state.sessions.insert(token, target.hostname().to_owned());
         Ok(HostSession::new(target.host_id.clone(), token))

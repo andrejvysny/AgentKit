@@ -26,3 +26,7 @@ pub const SEARCH_MAX_MATCHES: u32 = 500;
 pub const SEARCH_LINE_MAX_BYTES: usize = 512;
 /// Longest find glob or search string, in bytes.
 pub const PATTERN_MAX_BYTES: usize = 1024;
+/// Longest a cached session may sit unused before it is closed and
+/// reopened instead of reused: a network may drop an idle connection without
+/// telling either end.
+pub const SESSION_IDLE_MAX_MS: i64 = 120_000;

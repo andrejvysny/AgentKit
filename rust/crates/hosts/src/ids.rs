@@ -8,14 +8,21 @@ use crate::error::InputError;
 /// Longest identifier the context accepts, in bytes.
 pub const ID_MAX_BYTES: usize = 128;
 
+/// An id names files and folders on hosts (an operation's evidence folder),
+/// so it is one safe path segment: ASCII letters, digits, `.`, `_` and `-`,
+/// starting with a letter or digit. That excludes `/`, `..`, a leading `-`
+/// and anything a shell or a path could read differently.
 fn check_id(kind: &'static str, value: &str) -> Result<(), InputError> {
     if value.is_empty() || value.len() > ID_MAX_BYTES {
         return Err(InputError::new(kind, "must be 1 to 128 bytes"));
     }
-    if value.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    let mut bytes = value.bytes();
+    let first_ok = bytes.next().is_some_and(|b| b.is_ascii_alphanumeric());
+    let rest_ok = bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    if !(first_ok && rest_ok) {
         return Err(InputError::new(
             kind,
-            "must not contain whitespace or controls",
+            "must be ASCII letters, digits, `.`, `_` or `-`, starting with a letter or digit",
         ));
     }
     Ok(())

@@ -82,7 +82,26 @@ Containment::None }`. No API may present a remote host as a sandbox.
     `NotStarted(reason)`.
   - `recover()` after a restart turns every `Dispatching` or `Running` row
     into `Uncertain`; `abandon()` is the owner's way to settle an
-    uncertain row without evidence (outcome `Abandoned`).
+    uncertain row without evidence (outcome `Abandoned`). It refuses every
+    other phase, `Dispatching` included, because that row may belong to a
+    dispatch still in flight.
+  - A replay of an operation whose row is `Uncertain` is refused with
+    `Uncertain`; a replay of one that did not start is refused with
+    `NotStarted`. Neither sends anything.
+  - A failure while fetching the credential or opening the session settles
+    the row as not started, whatever the error: nothing of the call was
+    sent. A run or write whose future is dropped before it settles its row
+    leaves the row `Uncertain`, never `Dispatching`.
+  - An update that comes from earlier evidence never overrides a row that
+    was settled meanwhile.
+  - Commands, outputs and cancels reach only operations of the binding's
+    own host and root.
+  - Sessions are reused per connection, closed and reopened after
+    `SESSION_IDLE_MAX_MS` of disuse, and a first use that races another
+    keeps the session stored first.
+  - Operation and host ids are single safe path segments (ASCII letters,
+    digits, `.`, `_`, `-`, starting with a letter or digit), because the
+    adapter names a host folder after the operation id.
 - **`HostCredentialSource` port.** The consumer gives key material only at
   `connect`. It never appears in a tool result, event, log or `Debug`
   output, and it is zeroised after use.

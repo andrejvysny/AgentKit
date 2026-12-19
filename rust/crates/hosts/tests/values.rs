@@ -74,6 +74,18 @@ fn ids_and_digests_are_validated() {
     assert!(OperationId::parse("exec_01").is_ok());
     assert!(OperationId::parse("").is_err());
     assert!(OperationId::parse("a b").is_err());
+    let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert!(
+        OperationId::parse(digest).is_ok(),
+        "a governance execution id"
+    );
+    assert!(HostId::parse("01937a6e-0000-7000-8000-000000000000").is_ok());
+    for bad in [
+        "../x", "..", ".", "a/b", "-rf", ".hidden", "a\\b", "a:b", "é",
+    ] {
+        assert!(OperationId::parse(bad).is_err(), "{bad:?}");
+        assert!(HostId::parse(bad).is_err(), "{bad:?}");
+    }
     assert!(HostId::parse("x".repeat(129)).is_err());
     assert!(Sha256::parse("A".repeat(64)).is_err());
     assert!(Sha256::parse("a".repeat(63)).is_err());

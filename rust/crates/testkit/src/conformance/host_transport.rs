@@ -119,7 +119,7 @@ impl HostHarness {
 
     fn write_request(&self, path: &str, bytes: &[u8], expect: WriteExpectation) -> WriteFile {
         WriteFile {
-            operation_id: op_id(&format!("write-{path}")),
+            operation_id: op_id(&format!("write-{}", path.replace('/', "_"))),
             args_digest: Sha256::of(bytes),
             root: self.root.clone(),
             path: rel(path),
