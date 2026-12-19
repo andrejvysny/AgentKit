@@ -809,6 +809,16 @@ impl agentkit_core::Tool for ReceiptedTool {
     fn definition(&self) -> &ToolDefinition {
         self.tool.definition()
     }
+    fn prepares_arguments(&self) -> bool {
+        self.tool.prepares_arguments()
+    }
+    async fn prepare_arguments(
+        &self,
+        context: ToolContext,
+        input: Value,
+    ) -> Result<Value, CoreError> {
+        self.tool.prepare_arguments(context, input).await
+    }
     fn loading(&self) -> agentkit_core::ToolLoading {
         self.tool.loading()
     }

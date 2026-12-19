@@ -6,6 +6,7 @@
 //! `env.coordination_wait_ms`), re-resolve their path under the lease, and
 //! verify the bytes one last time before the atomic rename.
 
+use std::path::{Component, Path};
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -15,7 +16,10 @@ use agentkit_core::{Tool, ToolContext};
 
 use crate::apply_patch::{FileOp, Hunk, apply_hunks, parse_hunks, parse_patch};
 use crate::args::{as_record, opt_bool, opt_int, opt_root_dir, opt_string, req_string};
-use crate::context::{ConstraintSpec, Outcome, PackEnv, ToolEffect, ToolSpec, define_tool};
+use crate::context::{
+    ConstraintSpec, Outcome, PackEnv, SourceSnapshot, ToolEffect, ToolSpec, define_tool,
+    define_tool_with_preparer,
+};
 use crate::coordination::{AcquireFileInput, LeaseHolder};
 use crate::diff::unified_diff;
 use crate::edit_engine::{
@@ -131,10 +135,15 @@ struct FileRead {
     invalid_utf8: bool,
     /// The file as the confined root resolves it; a live read is matched on it.
     canonical: String,
+    /// Canonical workspace-relative identity used by source-line composition.
+    relative_path: String,
     /// Lines the text shows.
     lines: usize,
     /// The text shows the whole requested range (not cut, not a stub).
     complete: bool,
+    /// Strict UTF-8 bytes held only in the pack's private source cache; this
+    /// is never returned in model metadata or the result envelope.
+    source_text: Option<String>,
 }
 
 /// Workspace confinement, plus (for `read_file` only) an absolute path inside
@@ -195,6 +204,7 @@ async fn read_one(
     let strict = decode_utf8(&buffer);
     let invalid_utf8 = strict.is_none();
     let content = strict.unwrap_or_else(|| String::from_utf8_lossy(&buffer).into_owned());
+    let source_text = (!invalid_utf8).then(|| content.clone());
     let lines = split_lines(&content);
     if lines.is_empty() {
         ledger::record_read(chat_id, &target.path, &digest, true);
@@ -206,8 +216,10 @@ async fn read_one(
             total_lines: lines.len(),
             invalid_utf8,
             canonical: target.path,
+            relative_path: target.relative_path,
             lines: 0,
             complete: false,
+            source_text: None,
         });
     }
     if offset > lines.len() as i64 {
@@ -242,8 +254,10 @@ async fn read_one(
             total_lines: lines.len(),
             invalid_utf8,
             canonical: target.path,
+            relative_path: target.relative_path,
             lines: shown,
             complete: false,
+            source_text: None,
         });
     }
     let wanted = std::cmp::min(
@@ -308,8 +322,10 @@ async fn read_one(
         total_lines: lines.len(),
         invalid_utf8,
         canonical: target.path,
+        relative_path: target.relative_path,
         lines: cut.output_lines,
         complete: !truncated,
+        source_text: (!truncated).then_some(source_text).flatten(),
     })
 }
 
@@ -438,6 +454,21 @@ pub fn read_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
                         &scope,
                     )
                     .await?;
+                    if one.complete
+                        && cacheable_source_path(&root, &one.relative_path, &one.canonical)
+                        && let Some(text) = one.source_text.clone()
+                    {
+                        env.cache_source_snapshot(
+                            ctx.chat_id.as_deref(),
+                            SourceSnapshot {
+                                requested_path: one.relative_path.clone(),
+                                canonical_path: one.canonical.clone(),
+                                sha256: one.sha256.clone(),
+                                text,
+                            },
+                        )
+                        .await;
+                    }
                     let mut details = json!({
                         "path": paths[0],
                         "sha256": one.sha256,
@@ -768,17 +799,372 @@ async fn assert_unchanged(
     Ok(())
 }
 
+fn cacheable_source_path(root: &str, requested: &str, canonical: &str) -> bool {
+    let path = Path::new(requested);
+    !path.is_absolute()
+        && path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+        && Path::new(root).join(path).to_string_lossy() == canonical
+}
+
+fn validate_source_ranges(content: &str, value: &Value) -> Result<(), CodingError> {
+    let ranges = value
+        .as_array()
+        .filter(|ranges| !ranges.is_empty() && ranges.len() <= 64)
+        .ok_or_else(|| CodingError::new("invalid_arguments", "source_ranges is invalid"))?;
+    let mut previous_end = 0usize;
+    let mut sources = std::collections::HashSet::new();
+    for range in ranges {
+        let path = range["source_path"]
+            .as_str()
+            .filter(|path| {
+                let path = Path::new(path);
+                !path.is_absolute()
+                    && path
+                        .components()
+                        .all(|part| matches!(part, Component::Normal(_)))
+            })
+            .ok_or_else(|| CodingError::new("invalid_arguments", "source_path is invalid"))?;
+        let sha = range["sha256"]
+            .as_str()
+            .filter(|sha| sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or_else(|| CodingError::new("invalid_arguments", "source hash is invalid"))?;
+        let start = range["start_line"]
+            .as_u64()
+            .filter(|line| *line > 0)
+            .ok_or_else(|| CodingError::new("invalid_arguments", "start_line is invalid"))?;
+        let _end = range["end_line"]
+            .as_u64()
+            .filter(|line| *line >= start && line.saturating_sub(start) < 1000)
+            .ok_or_else(|| CodingError::new("invalid_arguments", "end_line is invalid"))?;
+        let byte_start = range["content_start_byte"]
+            .as_u64()
+            .ok_or_else(|| CodingError::new("invalid_arguments", "content_start_byte is invalid"))?
+            as usize;
+        let byte_end = range["content_end_byte"]
+            .as_u64()
+            .filter(|end| *end >= byte_start as u64)
+            .ok_or_else(|| CodingError::new("invalid_arguments", "content_end_byte is invalid"))?
+            as usize;
+        if byte_start < previous_end
+            || byte_end > content.len()
+            || content.get(byte_start..byte_end).is_none()
+        {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                "source range offsets are invalid",
+            ));
+        }
+        previous_end = byte_end;
+        sources.insert((path.to_owned(), sha.to_owned()));
+        if sources.len() > 8 {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                "source_ranges has too many files",
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn prepare_write_arguments(
+    env: Arc<PackEnv>,
+    context: ToolContext,
+    mut input: Value,
+) -> Result<Value, CodingError> {
+    let object = input.as_object_mut().ok_or_else(|| {
+        CodingError::new(
+            "invalid_arguments",
+            "write_file arguments must be an object",
+        )
+    })?;
+    match object.get("content") {
+        Some(Value::String(_)) => {
+            if let Some(ranges) = object.get("source_ranges") {
+                validate_source_ranges(object["content"].as_str().unwrap_or_default(), ranges)?;
+            }
+            return Ok(input);
+        }
+        Some(Value::Array(_)) => {}
+        _ => {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                "content must be a string or an array of text and source-line segments",
+            ));
+        }
+    }
+    let parts = object
+        .get("content")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| CodingError::new("invalid_arguments", "content segments are invalid"))?;
+    if parts.is_empty() || parts.len() > 64 {
+        return Err(CodingError::new(
+            "invalid_arguments",
+            "content must contain 1 to 64 segments",
+        ));
+    }
+    if object.contains_key("source_ranges") {
+        return Err(CodingError::new(
+            "invalid_arguments",
+            "source_ranges is host-normalized provenance; omit it when sending content segments",
+        ));
+    }
+    let mut assembled = String::new();
+    let mut source_ranges = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        let segment = part.as_object().ok_or_else(|| {
+            CodingError::new(
+                "invalid_arguments",
+                format!("content segment {} must be an object", index + 1),
+            )
+        })?;
+        if segment.len() == 1 {
+            if let Some(text) = segment.get("text").and_then(Value::as_str) {
+                assembled.push_str(text);
+                if assembled.len() > env.limits.write_max_bytes {
+                    return Err(CodingError::new(
+                        "content_too_large",
+                        format!(
+                            "content exceeds {}",
+                            format_size(env.limits.write_max_bytes)
+                        ),
+                    ));
+                }
+                continue;
+            }
+        }
+        let path = segment
+            .get("source_path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                CodingError::new(
+                    "invalid_arguments",
+                    format!("content segment {} needs text or source_path", index + 1),
+                )
+            })?;
+        let start = segment
+            .get("start_line")
+            .and_then(Value::as_u64)
+            .filter(|value| *value > 0)
+            .ok_or_else(|| {
+                CodingError::new("invalid_arguments", "start_line must be a positive integer")
+            })? as usize;
+        let end = segment
+            .get("end_line")
+            .and_then(Value::as_u64)
+            .filter(|value| *value >= start as u64)
+            .ok_or_else(|| {
+                CodingError::new("invalid_arguments", "end_line must be at least start_line")
+            })? as usize;
+        if segment.len() != 3 || end.saturating_sub(start) >= 1000 {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                "source segments require only source_path, start_line and end_line, with at most 1000 lines",
+            ));
+        }
+        let snapshot = env.visible_source_snapshot(&context, path).await?;
+        let lines = snapshot.text.split_inclusive('\n').collect::<Vec<_>>();
+        if start > lines.len() || end > lines.len() {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                format!("source range {start}-{end} is outside the visible file"),
+            ));
+        }
+        let content_start_byte = assembled.len();
+        assembled.push_str(&lines[start - 1..end].concat());
+        if source_ranges.len() >= 64 {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                "too many source ranges",
+            ));
+        }
+        let distinct_sources = source_ranges
+            .iter()
+            .map(|proof: &Value| (proof["source_path"].clone(), proof["sha256"].clone()))
+            .collect::<std::collections::HashSet<_>>();
+        if distinct_sources.len() >= 8
+            && !distinct_sources.contains(&(
+                Value::String(snapshot.requested_path.clone()),
+                Value::String(snapshot.sha256.clone()),
+            ))
+        {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                "source composition may reference at most 8 distinct files",
+            ));
+        }
+        source_ranges.push(json!({
+            "source_path": snapshot.requested_path,
+            "sha256": snapshot.sha256,
+            "start_line": start,
+            "end_line": end,
+            "content_start_byte": content_start_byte,
+            "content_end_byte": assembled.len(),
+        }));
+        if assembled.len() > env.limits.write_max_bytes {
+            return Err(CodingError::new(
+                "content_too_large",
+                format!(
+                    "content exceeds {}",
+                    format_size(env.limits.write_max_bytes)
+                ),
+            ));
+        }
+    }
+    object.insert("content".into(), Value::String(assembled));
+    if source_ranges.is_empty() {
+        object.remove("source_ranges");
+    } else {
+        object.insert("source_ranges".into(), Value::Array(source_ranges));
+    }
+    Ok(input)
+}
+
+async fn verify_prepared_sources(
+    env: &PackEnv,
+    context: &ToolContext,
+    root: &str,
+    input: &Map<String, Value>,
+    content: &[u8],
+) -> Result<(), CodingError> {
+    let Some(sources) = input.get("source_ranges").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    if sources.is_empty() || sources.len() > 64 {
+        return Err(CodingError::new(
+            "invalid_arguments",
+            "source_ranges is invalid",
+        ));
+    }
+    let reads = context
+        .metadata
+        .get(agentkit_core::LIVE_READS_METADATA_KEY)
+        .and_then(Value::as_array)
+        .ok_or_else(|| file_not_read_error("source range", false))?;
+    let mut last_end = 0usize;
+    let mut distinct = std::collections::HashSet::new();
+    for source in sources {
+        let path = source["source_path"]
+            .as_str()
+            .ok_or_else(|| CodingError::new("invalid_arguments", "source_path is invalid"))?;
+        let expected_sha = source["sha256"]
+            .as_str()
+            .ok_or_else(|| CodingError::new("invalid_arguments", "source hash is invalid"))?;
+        let start = source["start_line"]
+            .as_u64()
+            .filter(|value| *value > 0)
+            .ok_or_else(|| CodingError::new("invalid_arguments", "start_line is invalid"))?
+            as usize;
+        let end = source["end_line"]
+            .as_u64()
+            .filter(|value| *value >= start as u64)
+            .ok_or_else(|| CodingError::new("invalid_arguments", "end_line is invalid"))?
+            as usize;
+        if end.saturating_sub(start) >= 1000 {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                "source ranges are limited to 1000 lines",
+            ));
+        }
+        let byte_start = source["content_start_byte"]
+            .as_u64()
+            .ok_or_else(|| CodingError::new("invalid_arguments", "content_start_byte is invalid"))?
+            as usize;
+        let byte_end = source["content_end_byte"]
+            .as_u64()
+            .filter(|value| *value >= byte_start as u64)
+            .ok_or_else(|| CodingError::new("invalid_arguments", "content_end_byte is invalid"))?
+            as usize;
+        if byte_start < last_end || byte_end > content.len() || byte_start > byte_end {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                "source range byte offsets are invalid",
+            ));
+        }
+        last_end = byte_end;
+        distinct.insert((path.to_owned(), expected_sha.to_owned()));
+        if distinct.len() > 8 {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                "source_ranges has too many files",
+            ));
+        }
+        let current = confine(
+            root,
+            path,
+            ConfineOptions {
+                access: PathAccess::Read,
+                allow_sensitive: false,
+            },
+        )
+        .await?;
+        if !cacheable_source_path(root, path, &current.path) {
+            return Err(file_changed_error(path));
+        }
+        if !reads.iter().any(|read| {
+            read["path"].as_str() == Some(current.path.as_str())
+                && read["sha256"].as_str() == Some(expected_sha)
+                && read["offset"].as_i64() == Some(1)
+        }) {
+            return Err(file_not_read_error(path, false));
+        }
+        let bytes = read_regular_file_in_root(
+            Some(root),
+            &current.path,
+            path,
+            env.limits.read_max_file_bytes,
+        )
+        .await?;
+        if sha256(&bytes) != expected_sha {
+            return Err(file_changed_error(path));
+        }
+        let source_text = decode_utf8(&bytes).ok_or_else(|| file_changed_error(path))?;
+        if !reads.iter().any(|read| {
+            read["path"].as_str() == Some(current.path.as_str())
+                && read["sha256"].as_str() == Some(expected_sha)
+                && read["offset"].as_i64() == Some(1)
+                && read["lines"].as_u64()
+                    == Some(crate::truncate::split_lines(&source_text).len() as u64)
+        }) {
+            return Err(file_not_read_error(path, false));
+        }
+        let lines = source_text.split_inclusive('\n').collect::<Vec<_>>();
+        if end > lines.len() {
+            return Err(file_changed_error(path));
+        }
+        let expected = lines[start - 1..end].concat();
+        let Some(actual) = content.get(byte_start..byte_end) else {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                "source range offsets split UTF-8 bytes",
+            ));
+        };
+        if actual != expected.as_bytes() {
+            return Err(file_changed_error(path));
+        }
+    }
+    Ok(())
+}
+
 pub fn write_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
     let description = format!(
         "Create a text file or replace the whole content of an existing one inside the \
          workspace; parent directories are created, .git is refused, and content is at most {}. \
          Overwriting a file requires that you read it completely in this session first, and is \
-         refused with file_changed if the file changed since. To change part of a file use \
-         edit_file instead. Returns the new sha256.",
+         refused with file_changed if the file changed since. To preserve exact text from a fully \
+         read file while composing a new file, content may be an array of text and source-line \
+         segments; source ranges are 1-based and inclusive. \
+         Approval previews show the assembled content. For literal tool-call markup in text, set \
+         content_encoding to angle-escape-v1 and replace every &, <, and > in each text value with \
+         &amp;, &lt;, and &gt; respectively (escape & first). Decoding is strict and \
+         happens once before preview and execution; unknown or bare ampersands are refused. Leave \
+         content_encoding unset for ordinary file content. Returns the new sha256.",
         format_size(env.limits.write_max_bytes),
     );
     let env = Arc::clone(env);
-    define_tool(
+    define_tool_with_preparer(
         ToolSpec {
             name: "write_file",
             effect: ToolEffect::Write,
@@ -791,7 +1177,60 @@ pub fn write_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
                         "type": "string",
                         "description": "File to write, relative to the workspace root.",
                     },
-                    "content": { "type": "string", "description": "Full new file content." },
+                    "content": {
+                        "description": "Full new file content, or ordered text/source-line segments. Source ranges must be from a complete read still visible in this chat.",
+                        "anyOf": [
+                            { "type": "string" },
+                            {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 64,
+                                "items": {
+                                    "oneOf": [
+                                        {
+                                            "type": "object",
+                                            "properties": { "text": { "type": "string" } },
+                                            "required": ["text"],
+                                            "additionalProperties": false
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "source_path": { "type": "string", "minLength": 1, "maxLength": 4096 },
+                                                "start_line": { "type": "integer", "minimum": 1 },
+                                                "end_line": { "type": "integer", "minimum": 1 }
+                                            },
+                                            "required": ["source_path", "start_line", "end_line"],
+                                            "additionalProperties": false
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                    "content_encoding": {
+                        "type": "string",
+                        "enum": ["angle-escape-v1"],
+                        "description": "For literal tool-call markup in content or text segments, set angle-escape-v1 and encode every ampersand, less-than sign, and greater-than sign in each text string as &amp;, &lt;, and &gt; respectively, escaping ampersands first. The host decodes once; malformed or unknown entities are refused. Omit for ordinary content.",
+                    },
+                    "source_ranges": {
+                        "type": "array",
+                        "maxItems": 64,
+                        "description": "Host-normalized provenance for source-line segments. Do not supply this with content segments; it is verified against complete visible reads and current file bytes at execution.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "source_path": { "type": "string", "minLength": 1, "maxLength": 4096 },
+                                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                                "start_line": { "type": "integer", "minimum": 1 },
+                                "end_line": { "type": "integer", "minimum": 1 },
+                                "content_start_byte": { "type": "integer", "minimum": 0 },
+                                "content_end_byte": { "type": "integer", "minimum": 0 }
+                            },
+                            "required": ["source_path", "sha256", "start_line", "end_line", "content_start_byte", "content_end_byte"],
+                            "additionalProperties": false
+                        }
+                    },
                 },
                 "required": ["file_path", "content"],
                 "additionalProperties": false,
@@ -804,11 +1243,24 @@ pub fn write_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
             constraints: vec![],
             aliases: &[],
         },
+        {
+            let env = Arc::clone(&env);
+            move |ctx: ToolContext, raw: Value| {
+                let env = Arc::clone(&env);
+                async move { prepare_write_arguments(env, ctx, raw).await }
+            }
+        },
         move |ctx: ToolContext, raw: Value| {
             let env = Arc::clone(&env);
             async move {
                 let input = as_record(&raw)?;
                 let path = req_string(input, "file_path", 4096)?;
+                if input.contains_key("content_encoding") {
+                    return Err(CodingError::new(
+                        "invalid_arguments",
+                        "content_encoding was not normalized before write_file execution",
+                    ));
+                }
                 let content = match input.get("content") {
                     Some(Value::String(content)) => content.clone(),
                     _ => {
@@ -847,9 +1299,10 @@ pub fn write_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
                         execution_id: Some(file_execution_id(&ctx)),
                     })
                     .await?;
-                let result =
-                    write_file_body(&env, &ctx, &root, &path, &data, &explicit, &first, options)
-                        .await;
+                let result = write_file_body(
+                    &env, &ctx, &root, &path, input, &data, &explicit, &first, options,
+                )
+                .await;
                 lease.release().await;
                 result
             }
@@ -863,6 +1316,7 @@ async fn write_file_body(
     ctx: &ToolContext,
     root: &str,
     path: &str,
+    input: &Map<String, Value>,
     data: &[u8],
     explicit: &Option<String>,
     first: &ConfinedPath,
@@ -872,6 +1326,7 @@ async fn write_file_body(
     // the locked path, so a path that now resolves elsewhere is refused.
     let target = first;
     throw_if_aborted(ctx)?;
+    verify_prepared_sources(env, ctx, root, input, data).await?;
     let read_limit = std::cmp::max(
         std::cmp::max(
             env.limits.edit_max_file_bytes,
@@ -894,6 +1349,7 @@ async fn write_file_body(
         if expected.as_deref() != Some(current.as_str()) {
             return Err(file_changed_error(&target.relative_path));
         }
+        verify_prepared_sources(env, ctx, root, input, data).await?;
         let verify = verify_callback(
             root,
             path,
@@ -923,6 +1379,7 @@ async fn write_file_body(
         if again.path != target.path {
             return Err(file_changed_error(&target.relative_path));
         }
+        verify_prepared_sources(env, ctx, root, input, data).await?;
         create_if_absent_in_root(
             Some(&target.root),
             &target.path,
@@ -1572,6 +2029,25 @@ mod tests {
             self.read_file.execute(context, input).await.unwrap()
         }
 
+        fn context_with_live_reads(&self, call_id: &str, reads: Vec<Value>) -> ToolContext {
+            let mut metadata = Map::new();
+            metadata.insert(agentkit_core::LIVE_READS_METADATA_KEY.into(), json!(reads));
+            ToolContext {
+                suspension: None,
+                run_id: "r1".into(),
+                tool_call_id: Some(call_id.into()),
+                attempt_id: None,
+                chat_id: Some(self.chat.clone()),
+                scope_id: None,
+                user_id: None,
+                bindings: vec![],
+                limits: Default::default(),
+                cancellation: CancellationToken::new(),
+                dispatch_guard: None,
+                metadata,
+            }
+        }
+
         /// A `read_file` call whose run view still shows `live` reads.
         async fn read_as(&self, input: Value, live: Vec<Value>) -> ToolResult {
             let mut metadata = Map::new();
@@ -1615,6 +2091,156 @@ mod tests {
             .map(|i| format!("line {i}"))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[tokio::test]
+    async fn text_only_content_segments_normalize_idempotently() {
+        let h = Harness::new(CodingLimits::default());
+        let context = h.context_with_live_reads("text-only", vec![]);
+        let raw = json!({
+            "file_path":"text.txt",
+            "content":[{"text":"first\r\n"},{"text":"λ second\n"}]
+        });
+        let once = h
+            .write_file
+            .prepare_arguments(context.clone(), raw)
+            .await
+            .unwrap();
+        assert_eq!(once["content"].as_str(), Some("first\r\nλ second\n"));
+        assert!(once.get("source_ranges").is_none());
+        let twice = h
+            .write_file
+            .prepare_arguments(context.clone(), once.clone())
+            .await
+            .unwrap();
+        assert_eq!(twice, once);
+        let result = h.write_file.execute(context, twice).await.unwrap();
+        assert!(result.ok, "{:?}", result.data);
+        assert_eq!(h.contents("text.txt"), b"first\r\n\xce\xbb second\n");
+        h.env.dispose().await;
+        h.remove();
+    }
+
+    #[tokio::test]
+    async fn write_file_source_ranges_preserve_visible_utf8_and_crlf_bytes() {
+        let h = Harness::new(CodingLimits::default());
+        let original = "header\r\nλ<&tool_call> &lt;literal&gt;\r\nfooter\n";
+        h.put("source.txt", original.as_bytes());
+        let read = h
+            .read_meta(
+                json!({"file_path": h.root.join("source.txt").to_string_lossy()}),
+                Map::new(),
+            )
+            .await;
+        assert!(read.ok);
+        let details = read.data.as_ref().unwrap().clone();
+        let live_read = json!({
+            "path": details["canonicalPath"],
+            "sha256": details["sha256"],
+            "offset": 1,
+            "lines": details["lines"],
+        });
+        let context = h.context_with_live_reads("copy-call", vec![live_read]);
+        let raw = json!({
+            "file_path":"copy.txt",
+            "content":[
+                {"text":"prefix\r\n"},
+                {"source_path":"source.txt","start_line":2,"end_line":2},
+                {"text":"\r\nend\n"}
+            ]
+        });
+        let canonical = h
+            .write_file
+            .prepare_arguments(context.clone(), raw)
+            .await
+            .unwrap();
+        assert_eq!(canonical["source_ranges"][0]["source_path"], "source.txt");
+        assert!(
+            !canonical
+                .to_string()
+                .contains(&h.root.to_string_lossy().to_string())
+        );
+        let expected = "prefix\r\nλ<&tool_call> &lt;literal&gt;\r\n\r\nend\n";
+        assert_eq!(
+            canonical["content"].as_str().unwrap().as_bytes(),
+            expected.as_bytes()
+        );
+        let result = h.write_file.execute(context, canonical).await.unwrap();
+        assert!(result.ok, "{:?}", result.data);
+        assert_eq!(h.contents("copy.txt"), expected.as_bytes());
+        h.env.dispose().await;
+        h.remove();
+    }
+
+    #[tokio::test]
+    async fn write_file_source_ranges_require_the_full_visible_read() {
+        let h = Harness::new(CodingLimits::default());
+        h.put("source.txt", b"one\ntwo\nthree\n");
+        let read = h
+            .read_meta(json!({"file_path":"source.txt"}), Map::new())
+            .await;
+        assert!(read.ok);
+        let details = read.data.as_ref().unwrap().clone();
+        let partial = json!({
+            "path": details["canonicalPath"],
+            "sha256": details["sha256"],
+            "offset": 2,
+            "lines": 1,
+        });
+        let context = h.context_with_live_reads("partial-call", vec![partial]);
+        let error = h
+            .write_file
+            .prepare_arguments(
+                context,
+                json!({
+                    "file_path":"copy.txt",
+                    "content":[{"source_path":"source.txt","start_line":1,"end_line":1}]
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "file_not_read");
+        assert!(!h.root.join("copy.txt").exists());
+        h.env.dispose().await;
+        h.remove();
+    }
+
+    #[tokio::test]
+    async fn write_file_source_ranges_refuse_stale_bytes_after_preview() {
+        let h = Harness::new(CodingLimits::default());
+        h.put("source.txt", b"visible line\r\n");
+        let read = h
+            .read_meta(json!({"file_path":"source.txt"}), Map::new())
+            .await;
+        assert!(read.ok);
+        let details = read.data.as_ref().unwrap().clone();
+        let context = h.context_with_live_reads(
+            "stale-call",
+            vec![json!({
+                "path": details["canonicalPath"],
+                "sha256": details["sha256"],
+                "offset": 1,
+                "lines": details["lines"],
+            })],
+        );
+        let canonical = h
+            .write_file
+            .prepare_arguments(
+                context.clone(),
+                json!({
+                    "file_path":"copy.txt",
+                    "content":[{"source_path":"source.txt","start_line":1,"end_line":1}]
+                }),
+            )
+            .await
+            .unwrap();
+        h.put("source.txt", b"changed line\r\n");
+        let result = h.write_file.execute(context, canonical).await.unwrap();
+        assert!(!result.ok);
+        assert!(Harness::first_line(&result).starts_with("file_changed"));
+        assert!(!h.root.join("copy.txt").exists());
+        h.env.dispose().await;
+        h.remove();
     }
 
     #[cfg(unix)]
@@ -1985,6 +2611,40 @@ mod tests {
         assert!(again.ok);
         assert!(Harness::text(&again).starts_with("Overwrote a/b/c.txt"));
         assert_eq!(h.contents("a/b/c.txt"), b"yo\n");
+        h.remove();
+    }
+
+    #[tokio::test]
+    async fn write_without_encoding_preserves_markup_and_entity_text_verbatim() {
+        let h = Harness::new(CodingLimits::default());
+        let source = "<tool_call> &lt;literal&gt; Ž";
+        let result = h
+            .run(
+                &h.write_file,
+                json!({"path":"literal.txt","content":source}),
+            )
+            .await;
+        assert!(result.ok, "{}", Harness::text(&result));
+        assert_eq!(h.contents("literal.txt"), source.as_bytes());
+        h.remove();
+    }
+
+    #[tokio::test]
+    async fn direct_write_refuses_transport_that_was_not_normalized() {
+        let h = Harness::new(CodingLimits::default());
+        let result = h
+            .run(
+                &h.write_file,
+                json!({
+                    "path":"literal.txt",
+                    "content":"&lt;literal&gt;",
+                    "content_encoding":"angle-escape-v1"
+                }),
+            )
+            .await;
+        assert!(!result.ok);
+        assert!(Harness::text(&result).contains("content_encoding was not normalized"));
+        assert!(!h.root.join("literal.txt").exists());
         h.remove();
     }
 

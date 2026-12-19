@@ -15,6 +15,152 @@ use std::{
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
+
+/// Decodes the opt-in literal transport only when the registered write_file
+/// advertises that exact encoding. Ordinary text and unrelated tools retain
+/// their input byte-for-byte.
+fn normalize_literal_write_call(
+    registry: &ToolRegistry,
+    call: &mut ToolCall,
+) -> Result<bool, String> {
+    if call.name != "write_file" {
+        return Ok(false);
+    }
+    if !write_file_transport_advertised(registry) {
+        return Ok(false);
+    }
+    let mut args = match agentkit_contracts::parse_javascript_json(&call.arguments_json) {
+        Ok(args) => args,
+        Err(_) => return Ok(false), // The regular argument preflight reports this.
+    };
+    let Some(object) = args.as_object_mut() else {
+        return Ok(false); // The regular argument preflight reports this.
+    };
+    let Some(encoding) = object.remove("content_encoding") else {
+        return Ok(false);
+    };
+    if encoding.as_str() != Some("angle-escape-v1") {
+        return Err("content_encoding must be the advertised angle-escape-v1 encoding".into());
+    }
+    match object.get_mut("content") {
+        Some(Value::String(content)) => {
+            let decoded = decode_angle_escaped_literal(content)?;
+            object.insert("content".into(), Value::String(decoded));
+        }
+        Some(Value::Array(segments)) => {
+            for segment in segments {
+                let Some(segment) = segment.as_object_mut() else {
+                    continue;
+                };
+                if let Some(text) = segment.get_mut("text") {
+                    let Some(text) = text.as_str() else {
+                        return Err("text segment must contain a string".into());
+                    };
+                    *segment.get_mut("text").expect("present") =
+                        Value::String(decode_angle_escaped_literal(text)?);
+                }
+            }
+        }
+        _ => {
+            return Err(
+                "content must be a string or segment array when content_encoding is set".into(),
+            );
+        }
+    }
+    call.arguments_json = crate::envelope::stringify(&args);
+    Ok(true)
+}
+
+impl State {
+    /// Materialise arguments from host-held, already visible context before
+    /// they are persisted or shown to an approval surface. Tool preparers are
+    /// constrained to in-memory work; effects remain in `execute`.
+    async fn prepare_call_arguments(
+        &self,
+        registry: &ToolRegistry,
+        call: &mut ToolCall,
+    ) -> Result<bool, CoreError> {
+        let Some(tool) = registry.get(&call.name) else {
+            return Ok(false);
+        };
+        if !tool.prepares_arguments() {
+            return Ok(false);
+        }
+        let Ok(input) = agentkit_contracts::parse_javascript_json(&call.arguments_json) else {
+            return Ok(false);
+        };
+        if !input.is_object() {
+            return Ok(false);
+        }
+        let original = input.clone();
+        let output = tool
+            .prepare_arguments(self.tool_context(call, None), input)
+            .await?;
+        if output.is_object() {
+            if output != original {
+                call.arguments_json = crate::envelope::stringify(&output);
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        } else {
+            Err(CoreError::new(
+                "bad_args",
+                "Tool argument preparation must return a JSON object.",
+            ))
+        }
+    }
+}
+
+fn write_file_transport_advertised(registry: &ToolRegistry) -> bool {
+    registry.get("write_file").is_some_and(|tool| {
+        tool.definition().input_schema["properties"]["content_encoding"]["enum"]
+            .as_array()
+            .is_some_and(|values| values.iter().any(|value| value == "angle-escape-v1"))
+    })
+}
+
+fn malformed_batch_message(registry: &ToolRegistry, calls: &[ToolCall]) -> &'static str {
+    if write_file_transport_advertised(registry)
+        && calls.iter().any(|call| call.name == "write_file")
+    {
+        "This tool batch was refused because at least one call had invalid arguments JSON. Send each call as one valid JSON object. For literal tool-call markup in write_file content, set content_encoding to angle-escape-v1 and escape each &, <, and > as &amp;, &lt;, and &gt; respectively (escape ampersands first); the host decodes it once."
+    } else {
+        "This tool batch was refused because at least one call had invalid arguments JSON. Send each call as one valid JSON object; encode literal markup with JSON string escapes or split the content into smaller valid calls."
+    }
+}
+
+/// Single-pass decoder. Escaped ampersands are not reinterpreted, so
+/// `&amp;lt;` round-trips to the literal text `&lt;`.
+fn decode_angle_escaped_literal(input: &str) -> Result<String, String> {
+    let mut output = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '<' | '>' => return Err("encoded content must escape every < and > character".into()),
+            '&' => {
+                let entity = chars
+                    .by_ref()
+                    .take_while(|ch| *ch != ';')
+                    .collect::<String>();
+                if entity.is_empty() || entity.len() > 3 {
+                    return Err("encoded content contains an unknown or unterminated entity".into());
+                }
+                match entity.as_str() {
+                    "amp" => output.push('&'),
+                    "lt" => output.push('<'),
+                    "gt" => output.push('>'),
+                    _ => return Err("encoded content contains an unsupported entity".into()),
+                }
+                if chars.peek().is_none() && !input.ends_with(';') {
+                    return Err("encoded content contains an unterminated entity".into());
+                }
+            }
+            _ => output.push(ch),
+        }
+    }
+    Ok(output)
+}
 #[path = "run_cleanup.rs"]
 mod cleanup;
 #[path = "run_hooks.rs"]
@@ -218,6 +364,9 @@ struct Turn {
     content: Option<String>,
     calls: Vec<ToolCall>,
     requested: Vec<ToolCall>,
+    /// Raw provider arguments kept only for current-turn guards. Durable and
+    /// approval-facing calls use canonical prepared arguments.
+    original_calls: HashMap<String, ToolCall>,
     announced: HashSet<String>,
     finish: String,
     saw_no_tool_warning: bool,
@@ -409,7 +558,7 @@ impl State {
             self.iteration = 1;
             let calls = self.options.resume_calls.clone();
             let cap = calls.len();
-            self.tools(&registry, &HashSet::new(), "", calls, cap, false)
+            self.tools(&registry, &HashSet::new(), "", calls, cap, false, None)
                 .await?;
             if self.suspended {
                 return Ok(Terminal::Completed);
@@ -507,6 +656,7 @@ impl State {
                     calls,
                     self.options.max_tool_calls_per_iteration,
                     true,
+                    Some(&turn.original_calls),
                 )
                 .await?;
                 if self.suspended {
@@ -531,7 +681,7 @@ impl State {
                         self.options.runtime.id_with_prefix("advisor_h"),
                         crate::consult::FAILURE_QUESTION,
                     );
-                    self.tools(&registry, &HashSet::new(), "", vec![call], 1, true)
+                    self.tools(&registry, &HashSet::new(), "", vec![call], 1, true, None)
                         .await?;
                     if self.suspended {
                         return Ok(Terminal::Completed);
@@ -567,8 +717,16 @@ impl State {
                         self.options.runtime.id_with_prefix("advisor_h"),
                         crate::consult::FINISH_QUESTION,
                     );
-                    self.tools(&registry, &HashSet::new(), &content, vec![call], 1, true)
-                        .await?;
+                    self.tools(
+                        &registry,
+                        &HashSet::new(),
+                        &content,
+                        vec![call],
+                        1,
+                        true,
+                        None,
+                    )
+                    .await?;
                     if self.suspended {
                         return Ok(Terminal::Completed);
                     }
@@ -816,7 +974,7 @@ impl State {
                 first = false;
                 last_activity = tokio::time::Instant::now();
             }
-            self.provider_event(&mut turn, event).await?;
+            self.provider_event(&mut turn, event, registry).await?;
         }
         if !turn.completed {
             return Err(CoreError::new(
@@ -829,8 +987,85 @@ impl State {
     async fn provider_event(
         &mut self,
         turn: &mut Turn,
-        event: ProviderEvent,
+        mut event: ProviderEvent,
+        registry: &ToolRegistry,
     ) -> Result<(), CoreError> {
+        match &event {
+            ProviderEvent::Completed { tool_calls, .. } => {
+                for call in tool_calls {
+                    turn.original_calls.insert(call.id.clone(), call.clone());
+                }
+            }
+            ProviderEvent::ToolRequested(call) => {
+                turn.original_calls.insert(call.id.clone(), call.clone());
+            }
+            ProviderEvent::Event { kind, data } if kind == "run.message.completed" => {
+                if let Some(calls) = data.get("toolCalls").and_then(Value::as_array) {
+                    for call in calls {
+                        if let Ok(call) = serde_json::from_value::<ToolCall>(call.clone()) {
+                            turn.original_calls.insert(call.id.clone(), call);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        // Normalize before any durable requested/completed event reaches the
+        // host. Provider taps retain the raw wire request separately.
+        match &mut event {
+            ProviderEvent::Completed { tool_calls, .. } => {
+                for call in tool_calls {
+                    if normalize_literal_write_call(registry, call).is_ok() {
+                        let _ = self.prepare_call_arguments(registry, call).await;
+                    }
+                }
+            }
+            ProviderEvent::ToolRequested(call) => {
+                if normalize_literal_write_call(registry, call).is_ok() {
+                    let _ = self.prepare_call_arguments(registry, call).await;
+                }
+            }
+            ProviderEvent::Event { kind, data } if kind == "run.message.completed" => {
+                if let Some(values) = data.get_mut("toolCalls").and_then(Value::as_array_mut) {
+                    for value in values {
+                        let Some(object) = value.as_object_mut() else {
+                            continue;
+                        };
+                        if object.get("name").and_then(Value::as_str) != Some("write_file") {
+                            continue;
+                        }
+                        let Some(arguments_json) =
+                            object.get("argumentsJson").and_then(Value::as_str)
+                        else {
+                            continue;
+                        };
+                        let mut call = ToolCall {
+                            id: object
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .into(),
+                            name: "write_file".into(),
+                            arguments_json: arguments_json.into(),
+                        };
+                        if normalize_literal_write_call(registry, &mut call)
+                            .is_ok_and(|changed| changed)
+                        {
+                            object
+                                .insert("argumentsJson".into(), call.arguments_json.clone().into());
+                        }
+                        if self
+                            .prepare_call_arguments(registry, &mut call)
+                            .await
+                            .is_ok()
+                        {
+                            object.insert("argumentsJson".into(), call.arguments_json.into());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
         match event {
             ProviderEvent::Started => {
                 if self.iteration == 1 {
@@ -960,10 +1195,47 @@ impl State {
         registry: &ToolRegistry,
         announced: &HashSet<String>,
         content: &str,
-        calls: Vec<ToolCall>,
+        mut calls: Vec<ToolCall>,
         cap: usize,
         push_assistant: bool,
+        original_call_map: Option<&HashMap<String, ToolCall>>,
     ) -> Result<(), CoreError> {
+        let original_calls = calls
+            .iter()
+            .map(|call| {
+                original_call_map
+                    .and_then(|originals| originals.get(&call.id))
+                    .cloned()
+                    .unwrap_or_else(|| call.clone())
+            })
+            .collect::<Vec<_>>();
+        // Cover resumed and internal calls too. Provider-streamed calls have
+        // already been normalized before their public request event, making
+        // this pass a no-op for those calls.
+        let normalization: Vec<Result<bool, String>> = calls
+            .iter_mut()
+            .map(|call| normalize_literal_write_call(registry, call))
+            .collect();
+        // Validate raw JSON/object shape before invoking any tool-owned
+        // preparer. A malformed sibling makes the whole batch a refusal.
+        let raw_malformed_batch = calls.len() > 1
+            && calls.iter().any(|call| {
+                !agentkit_contracts::parse_javascript_json(&call.arguments_json)
+                    .is_ok_and(|args| args.is_object())
+            })
+            || (calls.len() > 1 && normalization.iter().any(Result::is_err));
+        let mut argument_preparation = vec![None; calls.len()];
+        if !raw_malformed_batch {
+            for (index, call) in calls.iter_mut().enumerate() {
+                if normalization[index].is_ok()
+                    && let Err(error) = self.prepare_call_arguments(registry, call).await
+                {
+                    argument_preparation[index] = Some(error);
+                }
+            }
+        }
+        let malformed_batch = raw_malformed_batch
+            || (calls.len() > 1 && argument_preparation.iter().any(Option::is_some));
         if push_assistant {
             for call in &calls {
                 if !announced.contains(&call.id) {
@@ -987,11 +1259,16 @@ impl State {
             .iter()
             .map(|call| crate::call_pipeline::prepare(registry, call))
             .collect();
+        // A provider can split literal markup out of one malformed argument
+        // and present it as a valid sibling call. Validate the complete batch
+        // before starting read batches, guards, approvals, or tool bodies.
+        // Keep the original calls in history so every refusal remains linked
+        // to the provider's original call ID and replay is deterministic.
         // Judged before this step's own results join the history: a call
         // cannot quote output its model had not read. Resumed calls (no
         // assistant record to push) were approved by a human; not rechecked.
         let quoted = if push_assistant {
-            let pairs: Vec<_> = calls
+            let pairs: Vec<_> = original_calls
                 .iter()
                 .zip(&prepared_calls)
                 .map(|(call, prepared)| (call, &prepared.call))
@@ -1042,7 +1319,8 @@ impl State {
         let mut settled_until = 0;
         let mut batch = parallel::BatchResults::default();
         for (index, (call, prepared)) in calls.iter().zip(&prepared_calls).enumerate() {
-            if index >= settled_until
+            if !malformed_batch
+                && index >= settled_until
                 && !cancelled
                 && budget_error.is_none()
                 && !self.options.cancellation.is_cancelled()
@@ -1078,6 +1356,27 @@ impl State {
                     ),
                     self.options.limits.max_bytes,
                     json!({}),
+                )
+            } else if malformed_batch {
+                tool_execution::failed(
+                    call,
+                    &CoreError::new("bad_args", malformed_batch_message(registry, &calls)),
+                    self.options.limits.max_bytes,
+                    json!({"phase":"batch_validation","retryable":false}),
+                )
+            } else if let Err(message) = &normalization[index] {
+                tool_execution::failed(
+                    call,
+                    &CoreError::new("bad_args", message),
+                    self.options.limits.max_bytes,
+                    json!({"phase":"literal_transport","retryable":false}),
+                )
+            } else if let Some(error) = &argument_preparation[index] {
+                tool_execution::failed(
+                    call,
+                    error,
+                    self.options.limits.max_bytes,
+                    json!({"phase":"argument_preparation","retryable":false}),
                 )
             } else if let Some(error) = &budget_error {
                 tool_execution::failed(call, error, self.options.limits.max_bytes, json!({}))
@@ -1207,7 +1506,48 @@ impl State {
                     outcome
                 }
             };
-            if !executed && self.interrupted() {
+            // Make a complete read available to the following model step in
+            // this run only after its full, untruncated result was delivered.
+            // The context carries hashes and ranges, never source text.
+            if call.name == "read_file"
+                && outcome.kind == "run.tool.succeeded"
+                && outcome.data["truncated"] == false
+                && let Some(details) = outcome.data["resultJson"]
+                    .as_str()
+                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                && details["complete"] == true
+                && details["offset"].as_i64() == Some(1)
+                && let (Some(path), Some(sha), Some(lines)) = (
+                    details["canonicalPath"].as_str(),
+                    details["sha256"].as_str(),
+                    details["lines"].as_u64(),
+                )
+            {
+                let reads = self
+                    .options
+                    .tool_metadata
+                    .entry(crate::LIVE_READS_METADATA_KEY.to_owned())
+                    .or_insert_with(|| Value::Array(Vec::new()));
+                if let Some(reads) = reads.as_array_mut() {
+                    reads.retain(|read| {
+                        read["path"].as_str() != Some(path) || read["sha256"].as_str() != Some(sha)
+                    });
+                    reads.push(json!({
+                        "path": path,
+                        "sha256": sha,
+                        "offset": 1,
+                        "lines": lines,
+                        "limit": details["limit"],
+                        "messageId": call.id,
+                        "turn": self.iteration,
+                    }));
+                    if reads.len() > 64 {
+                        let excess = reads.len() - 64;
+                        reads.drain(..excess);
+                    }
+                }
+            }
+            if !malformed_batch && !executed && self.interrupted() {
                 // Stop without failing the calls that never ran: the resumed
                 // attempt replays the unanswered ones against receipts.
                 return Ok(());
@@ -1360,7 +1700,7 @@ impl State {
             if !cancelled && self.options.hooks.is_some() {
                 self.observe("onToolResult", json!({"runId":self.run_id,"step":self.iteration,"toolCallId":call.id,"toolName":call.name,"status":status,"errorCode":error_code})).await?;
             }
-            if executed && self.interrupted() {
+            if !malformed_batch && executed && self.interrupted() {
                 // The finished outcome is recorded above; now stop.
                 return Ok(());
             }
@@ -1490,4 +1830,107 @@ fn is_media_type(media: &str) -> bool {
             })
     };
     segment_ok(&bytes[..slash]) && segment_ok(&bytes[slash + 1..])
+}
+
+#[cfg(test)]
+mod literal_transport_tests {
+    use super::*;
+
+    struct DefinitionOnly(crate::ToolDefinition);
+
+    #[async_trait::async_trait]
+    impl crate::Tool for DefinitionOnly {
+        fn definition(&self) -> &crate::ToolDefinition {
+            &self.0
+        }
+
+        async fn execute(
+            &self,
+            _context: crate::ToolContext,
+            _input: Value,
+        ) -> Result<crate::ToolResult, CoreError> {
+            Err(CoreError::new("test_only", "definition-only test tool"))
+        }
+    }
+
+    fn registry(with_encoding: bool) -> ToolRegistry {
+        let encoding = if with_encoding {
+            json!({"type":"string","enum":["angle-escape-v1"]})
+        } else {
+            Value::Null
+        };
+        let mut properties = serde_json::Map::new();
+        properties.insert("content".into(), json!({"type":"string"}));
+        if with_encoding {
+            properties.insert("content_encoding".into(), encoding);
+        }
+        let definition = serde_json::from_value(json!({
+            "name":"write_file","version":"1","effect":"write","capability":"fs.write",
+            "description":"test","inputSchema":{"type":"object","properties":properties,"required":["content"],"additionalProperties":false}
+        }))
+        .unwrap();
+        let mut registry = ToolRegistry::new();
+        registry
+            .register(Arc::new(DefinitionOnly(definition)))
+            .unwrap();
+        registry
+    }
+
+    #[test]
+    fn opt_in_escape_normalizes_once_and_preserves_utf8_source_bytes() {
+        let registry = registry(true);
+        let source = "Živý &lt;literal <tool> >";
+        let encoded = "Živý &amp;lt;literal &lt;tool&gt; &gt;";
+        let mut call = ToolCall {
+            id: "write-1".into(),
+            name: "write_file".into(),
+            arguments_json: json!({"content":encoded,"content_encoding":"angle-escape-v1"})
+                .to_string(),
+        };
+        assert_eq!(normalize_literal_write_call(&registry, &mut call), Ok(true));
+        let args = agentkit_contracts::parse_javascript_json(&call.arguments_json).unwrap();
+        assert_eq!(
+            args["content"].as_str().unwrap().as_bytes(),
+            source.as_bytes()
+        );
+        assert!(args.get("content_encoding").is_none());
+        assert_eq!(
+            normalize_literal_write_call(&registry, &mut call),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn ordinary_content_and_unadvertised_tools_are_not_rewritten() {
+        let registry = registry(false);
+        let raw = json!({"content":"<literal & content>","content_encoding":"angle-escape-v1"})
+            .to_string();
+        let mut call = ToolCall {
+            id: "w".into(),
+            name: "write_file".into(),
+            arguments_json: raw.clone(),
+        };
+        assert_eq!(
+            normalize_literal_write_call(&registry, &mut call),
+            Ok(false)
+        );
+        assert_eq!(call.arguments_json, raw);
+        call.name = "other_write_file".into();
+        assert_eq!(
+            normalize_literal_write_call(&registry, &mut call),
+            Ok(false)
+        );
+        assert_eq!(call.arguments_json, raw);
+    }
+
+    #[test]
+    fn malformed_or_ambiguous_encoded_content_is_rejected() {
+        for invalid in ["raw < tag", "bare & text", "&unknown;", "&amp"] {
+            assert!(
+                decode_angle_escaped_literal(invalid).is_err(),
+                "{invalid:?}"
+            );
+        }
+        assert_eq!(decode_angle_escaped_literal("&amp;lt;").unwrap(), "&lt;");
+    }
 }
