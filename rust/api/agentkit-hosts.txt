@@ -1,0 +1,372 @@
+pub mod agentkit_hosts
+pub enum agentkit_hosts::CommandState
+pub agentkit_hosts::CommandState::Cancelled
+pub agentkit_hosts::CommandState::Exited(i32)
+pub agentkit_hosts::CommandState::Running
+pub agentkit_hosts::CommandState::Signalled(i32)
+pub agentkit_hosts::CommandState::TimedOut
+pub agentkit_hosts::CommandState::Unknown
+impl agentkit_hosts::CommandState
+pub fn agentkit_hosts::CommandState::is_terminal(self) -> bool
+pub enum agentkit_hosts::Containment
+pub agentkit_hosts::Containment::None
+pub enum agentkit_hosts::CoordinationClaim
+pub agentkit_hosts::CoordinationClaim::Cooperative
+pub enum agentkit_hosts::Effect
+pub agentkit_hosts::Effect::Changing
+pub agentkit_hosts::Effect::ReadOnly
+pub enum agentkit_hosts::EntryKind
+pub agentkit_hosts::EntryKind::Dir
+pub agentkit_hosts::EntryKind::File
+pub agentkit_hosts::EntryKind::Link
+pub agentkit_hosts::EntryKind::Other
+pub enum agentkit_hosts::HostCredential
+pub agentkit_hosts::HostCredential::Ed25519PrivateKey(zeroize::Zeroizing<alloc::vec::Vec<u8>>)
+impl agentkit_hosts::HostCredential
+pub fn agentkit_hosts::HostCredential::ed25519(alloc::vec::Vec<u8>) -> Self
+pub fn agentkit_hosts::HostCredential::expose(&self) -> &[u8]
+impl core::fmt::Debug for agentkit_hosts::HostCredential
+pub fn agentkit_hosts::HostCredential::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub enum agentkit_hosts::HostError
+pub agentkit_hosts::HostError::AuthFailed
+pub agentkit_hosts::HostError::AuthFailed::host_id: agentkit_hosts::HostId
+pub agentkit_hosts::HostError::Busy
+pub agentkit_hosts::HostError::Busy::holder: agentkit_hosts::OperationId
+pub agentkit_hosts::HostError::Disconnected
+pub agentkit_hosts::HostError::Disconnected::context: alloc::string::String
+pub agentkit_hosts::HostError::Disconnected::host_id: agentkit_hosts::HostId
+pub agentkit_hosts::HostError::IdentityChanged
+pub agentkit_hosts::HostError::IdentityChanged::expected: agentkit_hosts::HostIdentityPin
+pub agentkit_hosts::HostError::IdentityChanged::host_id: agentkit_hosts::HostId
+pub agentkit_hosts::HostError::IdentityChanged::presented: agentkit_hosts::HostIdentityPin
+pub agentkit_hosts::HostError::InvalidInput(agentkit_hosts::InputError)
+pub agentkit_hosts::HostError::LimitExceeded
+pub agentkit_hosts::HostError::LimitExceeded::context: alloc::string::String
+pub agentkit_hosts::HostError::LimitExceeded::kind: agentkit_hosts::LimitKind
+pub agentkit_hosts::HostError::NotConnected
+pub agentkit_hosts::HostError::NotConnected::host_id: agentkit_hosts::HostId
+pub agentkit_hosts::HostError::NotStarted(agentkit_hosts::OperationId)
+pub agentkit_hosts::HostError::OperationConflict(agentkit_hosts::OperationId)
+pub agentkit_hosts::HostError::OperationNotFound(agentkit_hosts::OperationId)
+pub agentkit_hosts::HostError::OutsideRoot(agentkit_hosts::RelPath)
+pub agentkit_hosts::HostError::PathNotFound(agentkit_hosts::RelPath)
+pub agentkit_hosts::HostError::Repository(agentkit_hosts::RepositoryError)
+pub agentkit_hosts::HostError::Uncertain(agentkit_hosts::OperationId)
+pub agentkit_hosts::HostError::Unreachable
+pub agentkit_hosts::HostError::Unreachable::context: alloc::string::String
+pub agentkit_hosts::HostError::Unreachable::host_id: agentkit_hosts::HostId
+pub agentkit_hosts::HostError::Unsupported(alloc::string::String)
+pub agentkit_hosts::HostError::WriteConflict(agentkit_hosts::RelPath)
+pub agentkit_hosts::HostError::WrongKind(agentkit_hosts::RelPath)
+impl agentkit_hosts::HostError
+pub fn agentkit_hosts::HostError::code(&self) -> &'static str
+pub fn agentkit_hosts::HostError::nothing_sent(&self) -> bool
+pub enum agentkit_hosts::HostKeyAlgorithm
+pub agentkit_hosts::HostKeyAlgorithm::EcdsaP256
+pub agentkit_hosts::HostKeyAlgorithm::EcdsaP384
+pub agentkit_hosts::HostKeyAlgorithm::EcdsaP521
+pub agentkit_hosts::HostKeyAlgorithm::Ed25519
+pub agentkit_hosts::HostKeyAlgorithm::Rsa
+impl agentkit_hosts::HostKeyAlgorithm
+pub fn agentkit_hosts::HostKeyAlgorithm::as_str(self) -> &'static str
+pub fn agentkit_hosts::HostKeyAlgorithm::parse(&str) -> core::option::Option<Self>
+pub enum agentkit_hosts::InsertOutcome
+pub agentkit_hosts::InsertOutcome::Existing(agentkit_hosts::HostOperation)
+pub agentkit_hosts::InsertOutcome::Inserted(agentkit_hosts::HostOperation)
+pub enum agentkit_hosts::LimitKind
+pub agentkit_hosts::LimitKind::Command
+pub agentkit_hosts::LimitKind::List
+pub agentkit_hosts::LimitKind::Read
+pub agentkit_hosts::LimitKind::Search
+pub agentkit_hosts::LimitKind::Timeout
+pub agentkit_hosts::LimitKind::Write
+pub enum agentkit_hosts::NotStartedReason
+pub agentkit_hosts::NotStartedReason::AuthFailed
+pub agentkit_hosts::NotStartedReason::IdentityChanged
+pub agentkit_hosts::NotStartedReason::Refused
+pub agentkit_hosts::NotStartedReason::Unreachable
+pub enum agentkit_hosts::OperationKind
+pub agentkit_hosts::OperationKind::Command
+pub agentkit_hosts::OperationKind::Write
+pub enum agentkit_hosts::OperationOutcome
+pub agentkit_hosts::OperationOutcome::Abandoned
+pub agentkit_hosts::OperationOutcome::Cancelled
+pub agentkit_hosts::OperationOutcome::Exited(i32)
+pub agentkit_hosts::OperationOutcome::NotStarted(agentkit_hosts::NotStartedReason)
+pub agentkit_hosts::OperationOutcome::Signalled(i32)
+pub agentkit_hosts::OperationOutcome::TimedOut
+pub agentkit_hosts::OperationOutcome::Written
+pub agentkit_hosts::OperationOutcome::Written::sha256: agentkit_hosts::Sha256
+pub agentkit_hosts::OperationOutcome::Written::size: u64
+pub enum agentkit_hosts::OperationPhase
+pub agentkit_hosts::OperationPhase::Dispatching
+pub agentkit_hosts::OperationPhase::Finished
+pub agentkit_hosts::OperationPhase::Running
+pub agentkit_hosts::OperationPhase::Uncertain
+impl agentkit_hosts::OperationPhase
+pub fn agentkit_hosts::OperationPhase::is_open(self) -> bool
+pub fn agentkit_hosts::OperationPhase::may_move_to(self, agentkit_hosts::OperationPhase) -> bool
+pub enum agentkit_hosts::RepositoryError
+pub agentkit_hosts::RepositoryError::InvalidInput(alloc::string::String)
+pub agentkit_hosts::RepositoryError::InvalidTransition
+pub agentkit_hosts::RepositoryError::InvalidTransition::from: agentkit_hosts::OperationPhase
+pub agentkit_hosts::RepositoryError::InvalidTransition::operation_id: agentkit_hosts::OperationId
+pub agentkit_hosts::RepositoryError::InvalidTransition::to: agentkit_hosts::OperationPhase
+pub agentkit_hosts::RepositoryError::OperationConflict(agentkit_hosts::OperationId)
+pub agentkit_hosts::RepositoryError::OperationNotFound(agentkit_hosts::OperationId)
+pub agentkit_hosts::RepositoryError::RootBusy
+pub agentkit_hosts::RepositoryError::RootBusy::holder: agentkit_hosts::OperationId
+pub agentkit_hosts::RepositoryError::Storage(alloc::string::String)
+pub enum agentkit_hosts::WriteExpectation
+pub agentkit_hosts::WriteExpectation::Absent
+pub agentkit_hosts::WriteExpectation::Any
+pub agentkit_hosts::WriteExpectation::Sha256(agentkit_hosts::Sha256)
+pub struct agentkit_hosts::CommandRequest
+pub agentkit_hosts::CommandRequest::args_digest: agentkit_hosts::Sha256
+pub agentkit_hosts::CommandRequest::command: alloc::string::String
+pub agentkit_hosts::CommandRequest::cwd: agentkit_hosts::RelPath
+pub agentkit_hosts::CommandRequest::operation_id: agentkit_hosts::OperationId
+pub agentkit_hosts::CommandRequest::root: agentkit_hosts::RemoteRoot
+pub agentkit_hosts::CommandRequest::timeout_ms: u64
+impl agentkit_hosts::CommandRequest
+pub fn agentkit_hosts::CommandRequest::validate(&self) -> core::result::Result<(), agentkit_hosts::HostError>
+pub struct agentkit_hosts::DispatchAck
+pub agentkit_hosts::DispatchAck::replayed: bool
+pub agentkit_hosts::DispatchAck::state: agentkit_hosts::CommandState
+pub struct agentkit_hosts::Dispatched
+pub agentkit_hosts::Dispatched::operation: agentkit_hosts::HostOperation
+pub agentkit_hosts::Dispatched::replayed: bool
+pub struct agentkit_hosts::FileChunk
+pub agentkit_hosts::FileChunk::bytes: alloc::vec::Vec<u8>
+pub agentkit_hosts::FileChunk::eof: bool
+pub agentkit_hosts::FileChunk::modified_ms: i64
+pub agentkit_hosts::FileChunk::size: u64
+pub struct agentkit_hosts::FileStat
+pub agentkit_hosts::FileStat::kind: agentkit_hosts::EntryKind
+pub agentkit_hosts::FileStat::modified_ms: i64
+pub agentkit_hosts::FileStat::size: u64
+pub struct agentkit_hosts::FindFiles
+pub agentkit_hosts::FindFiles::glob: alloc::string::String
+pub agentkit_hosts::FindFiles::max_results: u32
+pub agentkit_hosts::FindFiles::path: agentkit_hosts::RelPath
+pub agentkit_hosts::FindFiles::root: agentkit_hosts::RemoteRoot
+impl agentkit_hosts::FindFiles
+pub fn agentkit_hosts::FindFiles::validate(&self) -> core::result::Result<(), agentkit_hosts::HostError>
+pub struct agentkit_hosts::FoundFiles
+pub agentkit_hosts::FoundFiles::paths: alloc::vec::Vec<agentkit_hosts::RelPath>
+pub agentkit_hosts::FoundFiles::truncated: bool
+pub struct agentkit_hosts::HostBinding
+pub agentkit_hosts::HostBinding::pin: agentkit_hosts::HostIdentityPin
+pub agentkit_hosts::HostBinding::root: agentkit_hosts::RemoteRoot
+pub agentkit_hosts::HostBinding::target: agentkit_hosts::HostTarget
+pub struct agentkit_hosts::HostDescriptor
+pub agentkit_hosts::HostDescriptor::containment: agentkit_hosts::Containment
+pub agentkit_hosts::HostDescriptor::coordination: agentkit_hosts::CoordinationClaim
+pub agentkit_hosts::HostDescriptor::transport: &'static str
+pub struct agentkit_hosts::HostId(_)
+impl agentkit_hosts::HostId
+pub fn agentkit_hosts::HostId::as_str(&self) -> &str
+pub fn agentkit_hosts::HostId::parse(impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, agentkit_hosts::InputError>
+impl core::fmt::Display for agentkit_hosts::HostId
+pub fn agentkit_hosts::HostId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct agentkit_hosts::HostIdentityPin
+pub agentkit_hosts::HostIdentityPin::algorithm: agentkit_hosts::HostKeyAlgorithm
+pub agentkit_hosts::HostIdentityPin::fingerprint: agentkit_hosts::Sha256
+impl core::fmt::Display for agentkit_hosts::HostIdentityPin
+pub fn agentkit_hosts::HostIdentityPin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct agentkit_hosts::HostOperation
+pub agentkit_hosts::HostOperation::args_digest: agentkit_hosts::Sha256
+pub agentkit_hosts::HostOperation::created_at: i64
+pub agentkit_hosts::HostOperation::effect: agentkit_hosts::Effect
+pub agentkit_hosts::HostOperation::host_id: agentkit_hosts::HostId
+pub agentkit_hosts::HostOperation::id: agentkit_hosts::OperationId
+pub agentkit_hosts::HostOperation::kind: agentkit_hosts::OperationKind
+pub agentkit_hosts::HostOperation::outcome: core::option::Option<agentkit_hosts::OperationOutcome>
+pub agentkit_hosts::HostOperation::phase: agentkit_hosts::OperationPhase
+pub agentkit_hosts::HostOperation::root: agentkit_hosts::RemoteRoot
+pub agentkit_hosts::HostOperation::updated_at: i64
+pub struct agentkit_hosts::HostService
+impl agentkit_hosts::HostService
+pub async fn agentkit_hosts::HostService::abandon(&self, &agentkit_hosts::OperationId) -> core::result::Result<agentkit_hosts::HostOperation, agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::cancel(&self, &agentkit_hosts::HostBinding, &agentkit_hosts::OperationId) -> core::result::Result<(), agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::close_all(&self)
+pub fn agentkit_hosts::HostService::describe(&self) -> agentkit_hosts::HostDescriptor
+pub fn agentkit_hosts::HostService::new(alloc::rcs::arc::Arc<dyn agentkit_hosts::HostTransport>, alloc::rcs::arc::Arc<dyn agentkit_hosts::HostOperationRepository>, alloc::rcs::arc::Arc<dyn agentkit_hosts::HostCredentialSource>, alloc::rcs::arc::Arc<dyn agentkit_kernel::runtime::Runtime>) -> Self
+pub async fn agentkit_hosts::HostService::observe(&self, &agentkit_hosts::HostBinding, &agentkit_hosts::OperationId, u64, u64) -> core::result::Result<agentkit_hosts::Observation, agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::open_operations(&self, &agentkit_hosts::HostBinding) -> core::result::Result<alloc::vec::Vec<agentkit_hosts::HostOperation>, agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::probe(&self, &agentkit_hosts::HostTarget) -> core::result::Result<agentkit_hosts::PresentedHostKey, agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::recover(&self) -> core::result::Result<alloc::vec::Vec<agentkit_hosts::HostOperation>, agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::run(&self, &agentkit_hosts::HostBinding, agentkit_hosts::RunCommand) -> core::result::Result<agentkit_hosts::Dispatched, agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::test(&self, &agentkit_hosts::HostBinding) -> core::result::Result<(), agentkit_hosts::HostError>
+impl agentkit_hosts::HostService
+pub async fn agentkit_hosts::HostService::find(&self, &agentkit_hosts::HostBinding, agentkit_hosts::RelPath, alloc::string::String, u32) -> core::result::Result<agentkit_hosts::FoundFiles, agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::list(&self, &agentkit_hosts::HostBinding, agentkit_hosts::RelPath, u32) -> core::result::Result<agentkit_hosts::Listing, agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::read_file(&self, &agentkit_hosts::HostBinding, agentkit_hosts::RelPath, u64, u64) -> core::result::Result<agentkit_hosts::FileChunk, agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::search(&self, &agentkit_hosts::HostBinding, agentkit_hosts::RelPath, alloc::string::String, bool, u32) -> core::result::Result<agentkit_hosts::SearchOutput, agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::stat(&self, &agentkit_hosts::HostBinding, &agentkit_hosts::RelPath) -> core::result::Result<agentkit_hosts::FileStat, agentkit_hosts::HostError>
+pub async fn agentkit_hosts::HostService::write(&self, &agentkit_hosts::HostBinding, agentkit_hosts::WriteRequest) -> core::result::Result<agentkit_hosts::Dispatched, agentkit_hosts::HostError>
+pub struct agentkit_hosts::HostSession
+impl agentkit_hosts::HostSession
+pub fn agentkit_hosts::HostSession::host_id(&self) -> &agentkit_hosts::HostId
+pub fn agentkit_hosts::HostSession::new(agentkit_hosts::HostId, u64) -> Self
+pub fn agentkit_hosts::HostSession::token(&self) -> u64
+pub struct agentkit_hosts::HostTarget
+pub agentkit_hosts::HostTarget::host_id: agentkit_hosts::HostId
+impl agentkit_hosts::HostTarget
+pub fn agentkit_hosts::HostTarget::hostname(&self) -> &str
+pub fn agentkit_hosts::HostTarget::new(agentkit_hosts::HostId, impl core::convert::Into<alloc::string::String>, u16, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, agentkit_hosts::InputError>
+pub fn agentkit_hosts::HostTarget::port(&self) -> u16
+pub fn agentkit_hosts::HostTarget::username(&self) -> &str
+impl core::fmt::Display for agentkit_hosts::HostTarget
+pub fn agentkit_hosts::HostTarget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct agentkit_hosts::InputError
+pub agentkit_hosts::InputError::field: &'static str
+pub agentkit_hosts::InputError::reason: alloc::string::String
+pub struct agentkit_hosts::ListEntries
+pub agentkit_hosts::ListEntries::max_entries: u32
+pub agentkit_hosts::ListEntries::path: agentkit_hosts::RelPath
+pub agentkit_hosts::ListEntries::root: agentkit_hosts::RemoteRoot
+impl agentkit_hosts::ListEntries
+pub fn agentkit_hosts::ListEntries::validate(&self) -> core::result::Result<(), agentkit_hosts::HostError>
+pub struct agentkit_hosts::ListEntry
+pub agentkit_hosts::ListEntry::kind: agentkit_hosts::EntryKind
+pub agentkit_hosts::ListEntry::name: alloc::string::String
+pub agentkit_hosts::ListEntry::size: u64
+pub struct agentkit_hosts::Listing
+pub agentkit_hosts::Listing::entries: alloc::vec::Vec<agentkit_hosts::ListEntry>
+pub agentkit_hosts::Listing::truncated: bool
+pub struct agentkit_hosts::NewOperation
+pub agentkit_hosts::NewOperation::args_digest: agentkit_hosts::Sha256
+pub agentkit_hosts::NewOperation::effect: agentkit_hosts::Effect
+pub agentkit_hosts::NewOperation::host_id: agentkit_hosts::HostId
+pub agentkit_hosts::NewOperation::id: agentkit_hosts::OperationId
+pub agentkit_hosts::NewOperation::kind: agentkit_hosts::OperationKind
+pub agentkit_hosts::NewOperation::root: agentkit_hosts::RemoteRoot
+impl agentkit_hosts::NewOperation
+pub fn agentkit_hosts::NewOperation::same_as(&self, &agentkit_hosts::HostOperation) -> bool
+pub struct agentkit_hosts::Observation
+pub agentkit_hosts::Observation::eof: bool
+pub agentkit_hosts::Observation::next_seq: u64
+pub agentkit_hosts::Observation::output: alloc::vec::Vec<u8>
+pub agentkit_hosts::Observation::state: agentkit_hosts::CommandState
+pub struct agentkit_hosts::OperationId(_)
+impl agentkit_hosts::OperationId
+pub fn agentkit_hosts::OperationId::as_str(&self) -> &str
+pub fn agentkit_hosts::OperationId::parse(impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, agentkit_hosts::InputError>
+impl core::fmt::Display for agentkit_hosts::OperationId
+pub fn agentkit_hosts::OperationId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct agentkit_hosts::OperationUpdate
+pub agentkit_hosts::OperationUpdate::outcome: core::option::Option<agentkit_hosts::OperationOutcome>
+pub agentkit_hosts::OperationUpdate::phase: agentkit_hosts::OperationPhase
+impl agentkit_hosts::OperationUpdate
+pub fn agentkit_hosts::OperationUpdate::finished(agentkit_hosts::OperationOutcome) -> Self
+pub fn agentkit_hosts::OperationUpdate::to(agentkit_hosts::OperationPhase) -> Self
+pub struct agentkit_hosts::PresentedHostKey
+pub agentkit_hosts::PresentedHostKey::key: agentkit_hosts::HostIdentityPin
+pub struct agentkit_hosts::ReadFile
+pub agentkit_hosts::ReadFile::limit_bytes: u64
+pub agentkit_hosts::ReadFile::offset: u64
+pub agentkit_hosts::ReadFile::path: agentkit_hosts::RelPath
+pub agentkit_hosts::ReadFile::root: agentkit_hosts::RemoteRoot
+impl agentkit_hosts::ReadFile
+pub fn agentkit_hosts::ReadFile::validate(&self) -> core::result::Result<(), agentkit_hosts::HostError>
+pub struct agentkit_hosts::RelPath(_)
+impl agentkit_hosts::RelPath
+pub fn agentkit_hosts::RelPath::as_str(&self) -> &str
+pub fn agentkit_hosts::RelPath::child(&self, &str) -> core::result::Result<Self, agentkit_hosts::InputError>
+pub fn agentkit_hosts::RelPath::is_root(&self) -> bool
+pub fn agentkit_hosts::RelPath::parse(impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, agentkit_hosts::InputError>
+pub fn agentkit_hosts::RelPath::root() -> Self
+impl core::fmt::Display for agentkit_hosts::RelPath
+pub fn agentkit_hosts::RelPath::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct agentkit_hosts::RemoteRoot(_)
+impl agentkit_hosts::RemoteRoot
+pub fn agentkit_hosts::RemoteRoot::as_str(&self) -> &str
+pub fn agentkit_hosts::RemoteRoot::join(&self, &agentkit_hosts::RelPath) -> alloc::string::String
+pub fn agentkit_hosts::RemoteRoot::overlaps(&self, &agentkit_hosts::RemoteRoot) -> bool
+pub fn agentkit_hosts::RemoteRoot::parse(impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, agentkit_hosts::InputError>
+impl core::fmt::Display for agentkit_hosts::RemoteRoot
+pub fn agentkit_hosts::RemoteRoot::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct agentkit_hosts::RunCommand
+pub agentkit_hosts::RunCommand::args_digest: agentkit_hosts::Sha256
+pub agentkit_hosts::RunCommand::command: alloc::string::String
+pub agentkit_hosts::RunCommand::cwd: agentkit_hosts::RelPath
+pub agentkit_hosts::RunCommand::effect: agentkit_hosts::Effect
+pub agentkit_hosts::RunCommand::operation_id: agentkit_hosts::OperationId
+pub agentkit_hosts::RunCommand::timeout_ms: core::option::Option<u64>
+pub struct agentkit_hosts::SearchFiles
+pub agentkit_hosts::SearchFiles::case_sensitive: bool
+pub agentkit_hosts::SearchFiles::max_matches: u32
+pub agentkit_hosts::SearchFiles::needle: alloc::string::String
+pub agentkit_hosts::SearchFiles::path: agentkit_hosts::RelPath
+pub agentkit_hosts::SearchFiles::root: agentkit_hosts::RemoteRoot
+impl agentkit_hosts::SearchFiles
+pub fn agentkit_hosts::SearchFiles::validate(&self) -> core::result::Result<(), agentkit_hosts::HostError>
+pub struct agentkit_hosts::SearchMatch
+pub agentkit_hosts::SearchMatch::line: u32
+pub agentkit_hosts::SearchMatch::path: agentkit_hosts::RelPath
+pub agentkit_hosts::SearchMatch::text: alloc::string::String
+pub struct agentkit_hosts::SearchOutput
+pub agentkit_hosts::SearchOutput::matches: alloc::vec::Vec<agentkit_hosts::SearchMatch>
+pub agentkit_hosts::SearchOutput::truncated: bool
+pub struct agentkit_hosts::Sha256(_)
+impl agentkit_hosts::Sha256
+pub fn agentkit_hosts::Sha256::as_str(&self) -> &str
+pub fn agentkit_hosts::Sha256::of(&[u8]) -> Self
+pub fn agentkit_hosts::Sha256::parse(impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, agentkit_hosts::InputError>
+impl core::fmt::Display for agentkit_hosts::Sha256
+pub fn agentkit_hosts::Sha256::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct agentkit_hosts::WriteFile
+pub agentkit_hosts::WriteFile::args_digest: agentkit_hosts::Sha256
+pub agentkit_hosts::WriteFile::bytes: alloc::vec::Vec<u8>
+pub agentkit_hosts::WriteFile::expect: agentkit_hosts::WriteExpectation
+pub agentkit_hosts::WriteFile::operation_id: agentkit_hosts::OperationId
+pub agentkit_hosts::WriteFile::path: agentkit_hosts::RelPath
+pub agentkit_hosts::WriteFile::root: agentkit_hosts::RemoteRoot
+impl agentkit_hosts::WriteFile
+pub fn agentkit_hosts::WriteFile::validate(&self) -> core::result::Result<(), agentkit_hosts::HostError>
+pub struct agentkit_hosts::WriteReceipt
+pub agentkit_hosts::WriteReceipt::sha256: agentkit_hosts::Sha256
+pub agentkit_hosts::WriteReceipt::size: u64
+pub struct agentkit_hosts::WriteRequest
+pub agentkit_hosts::WriteRequest::args_digest: agentkit_hosts::Sha256
+pub agentkit_hosts::WriteRequest::bytes: alloc::vec::Vec<u8>
+pub agentkit_hosts::WriteRequest::expect: agentkit_hosts::WriteExpectation
+pub agentkit_hosts::WriteRequest::operation_id: agentkit_hosts::OperationId
+pub agentkit_hosts::WriteRequest::path: agentkit_hosts::RelPath
+pub const agentkit_hosts::COMMAND_MAX_BYTES: usize
+pub const agentkit_hosts::EXEC_TIMEOUT_DEFAULT_MS: u64
+pub const agentkit_hosts::EXEC_TIMEOUT_MAX_MS: u64
+pub const agentkit_hosts::FIND_MAX_RESULTS: u32
+pub const agentkit_hosts::HOSTNAME_MAX_BYTES: usize
+pub const agentkit_hosts::ID_MAX_BYTES: usize
+pub const agentkit_hosts::LIST_MAX_ENTRIES: u32
+pub const agentkit_hosts::OBSERVE_CHUNK_MAX_BYTES: u64
+pub const agentkit_hosts::PATH_MAX_BYTES: usize
+pub const agentkit_hosts::PATTERN_MAX_BYTES: usize
+pub const agentkit_hosts::READ_FILE_MAX_BYTES: u64
+pub const agentkit_hosts::SEARCH_LINE_MAX_BYTES: usize
+pub const agentkit_hosts::SEARCH_MAX_MATCHES: u32
+pub const agentkit_hosts::USERNAME_MAX_BYTES: usize
+pub const agentkit_hosts::WRITE_FILE_MAX_BYTES: u64
+pub trait agentkit_hosts::HostCredentialSource: core::marker::Send + core::marker::Sync
+pub fn agentkit_hosts::HostCredentialSource::credential<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::HostCredential, agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub trait agentkit_hosts::HostOperationRepository: core::marker::Send + core::marker::Sync
+pub fn agentkit_hosts::HostOperationRepository::insert_operation<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::NewOperation, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::InsertOutcome, agentkit_hosts::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_hosts::HostOperationRepository::open_operations<'life0, 'life1, 'async_trait>(&'life0 self, core::option::Option<&'life1 agentkit_hosts::HostId>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_hosts::HostOperation>, agentkit_hosts::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_hosts::HostOperationRepository::operation<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::OperationId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<agentkit_hosts::HostOperation>, agentkit_hosts::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_hosts::HostOperationRepository::update_operation<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::OperationId, &'life2 agentkit_hosts::OperationUpdate, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::HostOperation, agentkit_hosts::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub trait agentkit_hosts::HostTransport: core::marker::Send + core::marker::Sync
+pub fn agentkit_hosts::HostTransport::cancel<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostSession, &'life2 agentkit_hosts::OperationId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_hosts::HostTransport::connect<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostTarget, &'life2 agentkit_hosts::HostIdentityPin, agentkit_hosts::HostCredential) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::HostSession, agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_hosts::HostTransport::describe(&self) -> agentkit_hosts::HostDescriptor
+pub fn agentkit_hosts::HostTransport::disconnect<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostSession) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_hosts::HostTransport::dispatch<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostSession, &'life2 agentkit_hosts::CommandRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::DispatchAck, agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_hosts::HostTransport::find<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostSession, &'life2 agentkit_hosts::FindFiles) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::FoundFiles, agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_hosts::HostTransport::list<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostSession, &'life2 agentkit_hosts::ListEntries) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::Listing, agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_hosts::HostTransport::observe<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostSession, &'life2 agentkit_hosts::OperationId, u64, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::Observation, agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_hosts::HostTransport::probe<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostTarget) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::PresentedHostKey, agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_hosts::HostTransport::read_file<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostSession, &'life2 agentkit_hosts::ReadFile) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::FileChunk, agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_hosts::HostTransport::search<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostSession, &'life2 agentkit_hosts::SearchFiles) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::SearchOutput, agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_hosts::HostTransport::stat<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostSession, &'life2 agentkit_hosts::RemoteRoot, &'life3 agentkit_hosts::RelPath) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::FileStat, agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
+pub fn agentkit_hosts::HostTransport::write_file<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::HostSession, &'life2 agentkit_hosts::WriteFile) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::WriteReceipt, agentkit_hosts::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait

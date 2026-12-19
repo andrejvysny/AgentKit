@@ -4,6 +4,8 @@
 mod case_support;
 pub mod admission_receipts;
 pub mod embedder;
+pub mod host_operation_repository;
+pub mod host_transport;
 pub mod mcp_repository;
 pub mod memory_repository;
 pub mod native_admission;

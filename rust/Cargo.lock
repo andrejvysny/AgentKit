@@ -294,6 +294,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentkit-hosts"
+version = "0.1.0"
+dependencies = [
+ "agentkit-kernel",
+ "agentkit-testkit",
+ "async-trait",
+ "thiserror 2.0.18",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "agentkit-http"
 version = "0.1.0"
 dependencies = [
@@ -735,6 +747,7 @@ dependencies = [
  "agentkit-core",
  "agentkit-engine",
  "agentkit-governance",
+ "agentkit-hosts",
  "agentkit-kernel",
  "agentkit-mcp",
  "agentkit-memory",
