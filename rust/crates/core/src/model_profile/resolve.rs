@@ -6,7 +6,8 @@
 //! is matched by provider and model id.
 
 use super::builtin::{
-    ANTHROPIC_PROFILE_ID, GENERIC_PROFILE_ID, OPENAI_PROFILE_ID, QWEN_PROFILE_ID, builtin_profile,
+    ANTHROPIC_PROFILE_ID, GENERIC_PROFILE_ID, OPENAI_PROFILE_ID, QWEN_PROFILE_ID, QWEN4_PROFILE_ID,
+    QWEN4_ROUTER_ID, builtin_profile,
 };
 use super::validate::{ProfileError, validate_profile, validate_profile_json};
 use agentkit_contracts::{AiModelLimitSource, AiModelToolProfile};
@@ -69,6 +70,22 @@ const MATCH_RULES: [(&str, &str, &str); 3] = [
 ];
 
 fn matched_id(provider: &str, model: &str) -> &'static str {
+    // Match the exact model leaf, including namespaced IDs and quantized
+    // releases. Avoid matching similarly named models such as Qwen4 Max.
+    let leaf = model
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .to_ascii_lowercase();
+    if leaf
+        .strip_prefix(QWEN4_PROFILE_ID)
+        .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['-', ':', '.']))
+    {
+        if leaf == QWEN4_ROUTER_ID || provider.eq_ignore_ascii_case("openrouter") {
+            return QWEN4_ROUTER_ID;
+        }
+        return QWEN4_PROFILE_ID;
+    }
     MATCH_RULES
         .iter()
         .find(|(provider_rule, model_rule, _)| {

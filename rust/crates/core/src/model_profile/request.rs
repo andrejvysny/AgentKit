@@ -243,7 +243,9 @@ pub fn resolve_request_settings(
             }
         }
         AiModelEffortChannel::EffortField => {
-            if thinking && let Some(word) = &word {
+            if !thinking && profile.id == super::builtin::QWEN4_ROUTER_ID {
+                fields.insert("reasoning_effort".into(), json!("none"));
+            } else if thinking && let Some(word) = &word {
                 fields.insert("reasoning_effort".into(), json!(word));
             }
         }
