@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-19). Requested by OneMind for agents that run
 commands on machines the owner connects from the desktop app or from
-`onemind-server` (OneMind ADR 0031). Owner answers of 2026-12-19: both
+`onemind-server` (OneMind ADR 0034). Owner answers of 2026-12-19: both
 hosts in the first release, a generated key per connection, default
 permission mode Ask.
 
