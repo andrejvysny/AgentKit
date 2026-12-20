@@ -404,11 +404,13 @@ async fn an_unreadable_predecessor_degrades_to_no_previous_request() {
         .expect("the Continue message");
     // Point the request at a stored row that does not decode. It lives
     // outside this chat (foreign keys are switched off on this side
-    // connection), so only the walk to the previous request reads it.
+    // connection), so only the walk to the previous request reads it. The
+    // record is valid JSON (the search-index trigger parses it on insert)
+    // but not a message record.
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
     db.execute(
-        "INSERT INTO messages(id, chat_id, parent_id, order_key, record) VALUES('broken', 'elsewhere', NULL, 0, '{not json')",
+        "INSERT INTO messages(id, chat_id, parent_id, order_key, record) VALUES('broken', 'elsewhere', NULL, 0, '{\"undecodable\":true}')",
         [],
     )
     .unwrap();
