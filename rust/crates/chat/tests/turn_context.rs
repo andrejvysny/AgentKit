@@ -99,13 +99,25 @@ struct Session {
     seen: Seen,
 }
 
-async fn session(hook: Arc<dyn TurnContextHook>) -> Session {
-    let store = SqliteStore::memory(64).expect("store");
-    let seen = Arc::new(Mutex::new(vec![]));
+fn notes_registry() -> ToolRegistry {
     let mut registry = ToolRegistry::new();
     registry
         .register(Arc::new(Body(definition("notes_read"))))
         .unwrap();
+    registry
+}
+
+async fn session(hook: Arc<dyn TurnContextHook>) -> Session {
+    session_with(hook, notes_registry(), None).await
+}
+
+async fn session_with(
+    hook: Arc<dyn TurnContextHook>,
+    registry: ToolRegistry,
+    classification: Option<agentkit_core::Classification>,
+) -> Session {
+    let store = SqliteStore::memory(64).expect("store");
+    let seen = Arc::new(Mutex::new(vec![]));
     let executor: Arc<dyn TaskExecutor<SqliteStore>> = Arc::new(
         AgentExecutor::new(
             Arc::new(Capturing {
@@ -115,6 +127,7 @@ async fn session(hook: Arc<dyn TurnContextHook>) -> Session {
         )
         .with_options(AgentExecutorOptions {
             turn_context: Some(hook),
+            tool_classification: classification,
             ..Default::default()
         }),
     );
@@ -350,5 +363,59 @@ async fn the_host_passes_the_latest_request_that_names_a_task() {
         users[2].contains("HINT for pokračuj after read my notes"),
         "{}",
         users[2]
+    );
+}
+
+#[tokio::test]
+async fn the_default_hook_names_a_deferred_toolset_in_a_real_turn() {
+    // The session profile (`coding`) admits coding tool names only.
+    let named = |name: &str, capability: &str, description: &str| {
+        let mut tool = definition(name);
+        tool.capability = capability.into();
+        tool.description = description.into();
+        Arc::new(Body(tool))
+    };
+    let mut registry = ToolRegistry::new();
+    registry
+        .register(named("read_file", "files.read", "Read a file."))
+        .unwrap();
+    registry.register_toolset(
+        Toolset::new(
+            "testing",
+            "Testing",
+            "Run the unit and integration test suites.",
+        )
+        .with_tools(&["run_tests"]),
+    );
+    registry
+        .register(named("run_tests", "tests.run", "Run the test suite."))
+        .unwrap();
+    // read_file is in the tools array; run_tests waits in the catalog.
+    let classification = agentkit_core::Classification {
+        direct: agentkit_core::DirectSet::names(["read_file"]),
+        max_tokens: 0,
+        max_definitions: 0,
+        ..Default::default()
+    };
+    let session = session_with(
+        Arc::new(ToolsetRecommendation::new()),
+        registry,
+        Some(classification),
+    )
+    .await;
+    session.turn("in1", "run the unit test suite").await;
+    let stored = session.store.messages("s1", true).await.unwrap();
+    let noted: Vec<_> = stored
+        .iter()
+        .filter(|m| m.content.to_string().contains("Likely useful toolsets"))
+        .collect();
+    assert_eq!(noted.len(), 1, "one note on the user message");
+    assert!(
+        noted[0]
+            .content
+            .to_string()
+            .contains("Likely useful toolsets: testing"),
+        "{}",
+        noted[0].content
     );
 }
