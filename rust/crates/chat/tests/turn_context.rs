@@ -117,6 +117,15 @@ async fn session_with(
     classification: Option<agentkit_core::Classification>,
 ) -> Session {
     let store = SqliteStore::memory(64).expect("store");
+    session_in(store, hook, registry, classification).await
+}
+
+async fn session_in(
+    store: SqliteStore,
+    hook: Arc<dyn TurnContextHook>,
+    registry: ToolRegistry,
+    classification: Option<agentkit_core::Classification>,
+) -> Session {
     let seen = Arc::new(Mutex::new(vec![]));
     let executor: Arc<dyn TaskExecutor<SqliteStore>> = Arc::new(
         AgentExecutor::new(
@@ -176,6 +185,11 @@ async fn session_with(
 
 impl Session {
     async fn turn(&self, input_id: &str, content: &str) {
+        let turn_id = self.send(input_id, content).await;
+        self.settle(&turn_id).await;
+    }
+
+    async fn send(&self, input_id: &str, content: &str) -> String {
         let sent = self
             .service
             .send(
@@ -194,9 +208,13 @@ impl Session {
         let AgentSendResult::Turn { turn_id, .. } = sent else {
             panic!("an idle session starts the turn");
         };
+        turn_id
+    }
+
+    async fn settle(&self, turn_id: &str) {
         for _ in 0..10 {
             self.host.run_once().await.expect("run");
-            let task = self.store.get_task(&turn_id).await.unwrap().unwrap();
+            let task = self.store.get_task(turn_id).await.unwrap().unwrap();
             if task.status.is_terminal() {
                 assert_eq!(task.status, TaskStatus::Completed);
                 return;
@@ -364,6 +382,45 @@ async fn the_host_passes_the_latest_request_that_names_a_task() {
         "{}",
         users[2]
     );
+}
+
+/// The recommendation is advice: a predecessor that cannot be read degrades
+/// to none, and the turn still completes.
+#[tokio::test]
+async fn an_unreadable_predecessor_degrades_to_no_previous_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("unreadable-predecessor.db");
+    let store = SqliteStore::open(&path, 16).unwrap();
+    let session = session_in(store, Arc::new(FixedLine), notes_registry(), None).await;
+    session.turn("in1", "read my notes").await;
+    let turn_id = session.send("in2", "Continue").await;
+    let user = session
+        .store
+        .messages("s1", true)
+        .await
+        .unwrap()
+        .into_iter()
+        .rfind(|message| message.role == "user")
+        .expect("the Continue message");
+    // Point the request at a stored row that does not decode. It lives
+    // outside this chat (foreign keys are off on this side connection), so
+    // only the walk to the previous request reads it.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "INSERT INTO messages(id, chat_id, parent_id, order_key, record) VALUES('broken', 'elsewhere', NULL, 0, '{not json')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE messages SET record = json_set(record, '$.parentMessageId', 'broken') WHERE id = ?1",
+        [&user.id],
+    )
+    .unwrap();
+    drop(db);
+    session.settle(&turn_id).await;
+    let seen = session.seen.lock().unwrap().clone();
+    let last = &seen.last().expect("the second turn reached the model").1;
+    assert!(last.contains("HINT for Continue after none"), "{last}");
 }
 
 #[tokio::test]

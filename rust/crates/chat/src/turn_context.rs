@@ -102,7 +102,12 @@ pub(crate) async fn recommendation(
 ) -> ChatResult<Option<TurnNote>> {
     let request = user_text(&user.content);
     let previous = if is_content_free_request(&request) {
-        previous_request(context, chat_id, user).await?
+        // Advice only: a history that cannot be read degrades to no
+        // predecessor (the hook then says nothing), never a failed turn.
+        previous_request(context, chat_id, user)
+            .await
+            .ok()
+            .flatten()
     } else {
         None
     };
