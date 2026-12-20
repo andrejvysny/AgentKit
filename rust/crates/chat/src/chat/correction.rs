@@ -199,10 +199,9 @@ impl ChatSession {
                 .await?;
         } else if self.length_rescue_due(&pass) {
             passes += 1;
+            // A rescue cut again before an answer or a tool call fails the
+            // run as `output_exhausted`.
             pass = self.length_rescue(pass, passes).await?;
-            if self.output_exhausted(&pass) {
-                return Err(ChatError::Failure(length_rescue::exhausted_failure()));
-            }
         } else if pass.terminal == Terminal::Completed
             && pass.content.trim().is_empty()
             && pass.tool_calls == 0

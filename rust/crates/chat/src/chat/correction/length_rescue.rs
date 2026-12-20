@@ -4,7 +4,7 @@
 //! ceiling. A plain repeat is mostly cut again. A rescue cut again settles
 //! the turn as `output_exhausted`.
 use super::empty_after_tools::turn_user;
-use super::{ChatResult, ChatSession, Pass};
+use super::{ChatError, ChatResult, ChatSession, Pass};
 use agentkit_contracts::AiModelEffortChannel;
 use agentkit_core::{ChatRequest, ReasoningEffort, Terminal};
 use agentkit_engine::ExecutionFailure;
@@ -70,24 +70,24 @@ impl ChatSession {
         let registry = self.registry.clone();
         let effort = self.base.request.reasoning_effort;
         self.base.request.reasoning_effort = rescue_effort(&self.base.request);
-        let raise = self
-            .provider
-            .budget
-            .as_ref()
-            .map(|budget| budget.output_raise.clone());
-        if let Some(raise) = &raise {
-            raise.authorize(self.options.length_rescue_max_output_tokens);
-        }
+        // The guard resets the raise when the pass ends, and also when this
+        // future is dropped mid-pass.
+        let raise = self.provider.budget.as_ref().map(|budget| {
+            budget
+                .output_raise
+                .authorize(self.options.length_rescue_max_output_tokens)
+        });
         let next = self
             .run_pass_from(messages, registry, steps, turn_start)
             .await;
         // Only this pass thinks less and may write more; verification passes
         // keep the turn's own settings.
         self.base.request.reasoning_effort = effort;
-        if let Some(raise) = &raise {
-            raise.authorize(None);
-        }
+        drop(raise);
         let mut next = next?;
+        if self.output_exhausted(&next) {
+            return Err(ChatError::Failure(exhausted_failure()));
+        }
         next.tool_calls += pass.tool_calls;
         Ok(next)
     }
@@ -95,11 +95,15 @@ impl ChatSession {
 
 impl ChatSession {
     /// The rescue pass ended like the pass it rescued: cut at the output
-    /// limit with no answer. A stop or an interrupt is not this outcome.
-    pub(super) fn output_exhausted(&self, pass: &Pass) -> bool {
+    /// limit before it produced an answer or a tool call. `pass` is the
+    /// rescue pass alone, before the rescued pass's calls are added: a rescue
+    /// that ran tools settles as before (`empty_response`). A stop or an
+    /// interrupt is not this outcome either.
+    fn output_exhausted(&self, pass: &Pass) -> bool {
         pass.terminal == Terminal::Completed
             && !pass.suspended
             && pass.final_empty
+            && pass.tool_calls == 0
             && pass.finish_reason.as_deref() == Some("length")
             && !self.context.cancellation.is_cancelled()
             && !self.context.interruption.is_cancelled()
@@ -108,7 +112,7 @@ impl ChatSession {
 
 /// Not retryable: the turn's tool calls ran, and a replay would run them
 /// again. The task error reads `output_exhausted: <message>`.
-pub(super) fn exhausted_failure() -> ExecutionFailure {
+fn exhausted_failure() -> ExecutionFailure {
     ExecutionFailure {
         code: Some(OUTPUT_EXHAUSTED.into()),
         retryable: Some(false),

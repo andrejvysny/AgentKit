@@ -32,11 +32,25 @@ pub(crate) struct ContextBudget {
 pub(crate) struct OutputRaise(AtomicU64);
 
 impl OutputRaise {
-    pub(crate) fn authorize(&self, ceiling: Option<u64>) {
+    /// Authorizes `ceiling` until the returned guard drops. The guard resets
+    /// the raise also when the pass's future is dropped (cancelled), so no
+    /// later request of the turn inherits it.
+    pub(crate) fn authorize(self: &Arc<Self>, ceiling: Option<u64>) -> OutputRaiseGuard {
         self.0.store(ceiling.unwrap_or(0), Ordering::SeqCst);
+        OutputRaiseGuard(Arc::clone(self))
     }
     fn ceiling(&self) -> Option<u64> {
         Some(self.0.load(Ordering::SeqCst)).filter(|ceiling| *ceiling > 0)
+    }
+}
+
+/// Clears an [`OutputRaise`] when dropped.
+#[must_use = "the raise is cleared when the guard drops"]
+pub(crate) struct OutputRaiseGuard(Arc<OutputRaise>);
+
+impl Drop for OutputRaiseGuard {
+    fn drop(&mut self) {
+        self.0.0.store(0, Ordering::SeqCst);
     }
 }
 
@@ -414,11 +428,13 @@ impl ContextBudget {
     }
 
     /// The output a length rescue may ask for above the initial allowance:
-    /// up to its authorized ceiling, the model's own output limit and the
-    /// window left (`room`) after the calibrated prompt and framing. `None`
-    /// when nothing is authorized or no more fits. Only a request that
-    /// forwards a limit is raised: without one the cut was the provider's own
-    /// default.
+    /// up to its authorized ceiling, the model profile's output limit when
+    /// the request has a profile that states one, and the window left
+    /// (`room`) after the calibrated prompt and framing. Without a known
+    /// profile limit the raise is bounded by the host's ceiling and the
+    /// window only. `None` when nothing is authorized or no more fits. Only a
+    /// request that forwards a limit is raised: without one the cut was the
+    /// provider's own default.
     fn raised_output(&self, input: &ChatRequest, allowance: u64, room: u64) -> Option<u64> {
         let ceiling = self.output_raise.ceiling()?;
         let model_limit = input

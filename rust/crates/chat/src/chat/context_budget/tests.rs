@@ -705,7 +705,7 @@ fn an_authorized_raise_respects_the_model_limit_and_an_unforwarded_limit() {
         max_output_tokens: Some(500),
         ..Default::default()
     };
-    budget.output_raise.authorize(Some(50_000));
+    let raise = budget.output_raise.authorize(Some(50_000));
     let event = admit(&mut request, false);
     assert_eq!(request.max_output_tokens, Some(4_096), "the model's limit");
     assert_eq!(event["initialOutputTokens"], 500);
@@ -717,7 +717,7 @@ fn an_authorized_raise_respects_the_model_limit_and_an_unforwarded_limit() {
     let event = admit(&mut request, false);
     assert_eq!(request.max_output_tokens, None);
     assert!(event.get("authorizedOutputTokens").is_none());
-    budget.output_raise.authorize(None);
+    drop(raise);
     let mut request = ChatRequest {
         messages: vec![ChatMessage::text("user", "hello")],
         max_output_tokens: Some(500),
@@ -741,7 +741,7 @@ fn an_authorized_raise_charges_the_calibrated_prompt() {
         rho: 2.0,
         output_raise: Default::default(),
     };
-    budget.output_raise.authorize(Some(1_000_000));
+    let _raise = budget.output_raise.authorize(Some(1_000_000));
     let mut request = ChatRequest {
         messages: vec![ChatMessage::text("user", &"x".repeat(8_000))],
         max_output_tokens: Some(500),
@@ -764,5 +764,27 @@ fn an_authorized_raise_charges_the_calibrated_prompt() {
         raised + 2 * estimated + 256 <= budget.window,
         "{raised} + 2 x {estimated} must fit {}",
         budget.window
+    );
+}
+
+#[test]
+fn a_cancelled_rescue_pass_clears_its_raise() {
+    use futures::FutureExt;
+    let raise = Arc::new(OutputRaise::default());
+    let mut pass = Box::pin(async {
+        let _raise = raise.authorize(Some(9_000));
+        std::future::pending::<()>().await;
+    });
+    assert!(pass.as_mut().now_or_never().is_none());
+    assert_eq!(
+        raise.ceiling(),
+        Some(9_000),
+        "authorized while the pass runs"
+    );
+    drop(pass);
+    assert_eq!(
+        raise.ceiling(),
+        None,
+        "a dropped pass leaves no raise behind"
     );
 }

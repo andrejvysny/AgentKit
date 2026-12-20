@@ -81,10 +81,13 @@ pub struct AgentExecutorOptions {
     pub max_output_tokens: Option<u64>,
     /// The output tokens a length rescue pass may ask for, above the turn's
     /// initial allowance (`max_output_tokens`, the reply reserve). The raise
-    /// stays within the model's output limit and the window left after the
-    /// prompt, and the usage hook authorizes it like any request. Absent,
-    /// the rescue keeps the initial allowance. Only a request that forwards
-    /// an output limit is raised.
+    /// stays within the window left after the prompt and, when the request's
+    /// model profile states one, the model's output limit; without a known
+    /// profile limit this ceiling and the window are the only bounds. The
+    /// usage hook authorizes it like any request. Absent, the rescue keeps
+    /// the initial allowance. Only a request that forwards an output limit
+    /// is raised. Set or not, a rescue cut at the limit again before an
+    /// answer or a tool call fails the run as `output_exhausted`.
     pub length_rescue_max_output_tokens: Option<u64>,
     pub max_tool_calls_per_iteration: usize,
     pub default_tool_timeout_ms: Option<u64>,

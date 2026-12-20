@@ -288,10 +288,26 @@ async fn an_exhausted_rescue_keeps_the_turns_tool_work() {
     assert_eq!(boundary["reason"], "length_rescue");
     assert_eq!(boundary["keepsToolWork"], true);
     let messages = turn.host.store().messages("chat", false).await.unwrap();
-    let result = messages
+    let results = messages
         .iter()
-        .any(|message| message.role == "tool" && message.tool_call_id.as_deref() == Some("call0"));
-    assert!(result, "the tool result before the rescue stays stored");
+        .filter(|message| {
+            message.role == "tool" && message.tool_call_id.as_deref() == Some("call0")
+        })
+        .count();
+    assert_eq!(
+        results, 1,
+        "the tool result before the rescue stays stored, once"
+    );
+}
+
+#[tokio::test]
+async fn a_rescue_that_ran_tools_is_not_output_exhausted() {
+    let turn = Turn::run(vec![Text("", "length"), Call("echo"), Text("", "length")]).await;
+    assert_eq!(turn.status().await, TaskStatus::Completed);
+    assert_eq!(turn.requests(), 3, "exactly one rescue");
+    assert_eq!(turn.reasons().await, vec![json!("length_rescue")]);
+    assert!(turn.failure_codes().await.is_empty());
+    assert_eq!(turn.warnings("empty_response").await.len(), 1);
 }
 
 fn capped(rescue_ceiling: Option<u64>) -> AgentExecutorOptions {
