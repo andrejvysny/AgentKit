@@ -200,9 +200,10 @@ pub fn tokenize(text: &str) -> Vec<String> {
 
 /// Words that carry no task on their own: continuation and acknowledgement
 /// phrases (English and Slovak).
+/// "go" alone names a task (Go, the language): it is content-free only in
+/// [`CONTENT_FREE_PHRASES`].
 const CONTENT_FREE_WORDS: &[&str] = &[
     "continue",
-    "go",
     "on",
     "ahead",
     "keep",
@@ -242,17 +243,33 @@ const CONTENT_FREE_WORDS: &[&str] = &[
     "uz",
 ];
 
+/// Continuation phrases whose words are not all content-free alone.
+const CONTENT_FREE_PHRASES: &[&[&str]] = &[&["go", "on"], &["go", "ahead"]];
+
 /// The request names no task: only continuation or acknowledgement words
-/// ("Continue", "try again", "ok", "pokračuj", "ďalej"), or nothing at all.
-/// Ranking it would match by chance, so it gets no recommendation. A single
-/// meaningful word ("calendar") is not content-free.
+/// and phrases ("Continue", "go on", "try again", "ok", "pokračuj",
+/// "ďalej"), or nothing at all. Ranking it would match by chance, so it gets
+/// no recommendation. A single meaningful word ("calendar", "Go") is not
+/// content-free.
 pub fn is_content_free(request: &str) -> bool {
     // The list is folded and trimmed as the request is ("skús" -> "sku").
     let free: BTreeSet<String> = CONTENT_FREE_WORDS
         .iter()
         .flat_map(|word| tokenize(word))
         .collect();
-    tokenize(request).iter().all(|word| free.contains(word))
+    let words = tokenize(request);
+    let mut rest = words.as_slice();
+    while let Some(word) = rest.first() {
+        let phrase = CONTENT_FREE_PHRASES.iter().find(|phrase| {
+            phrase.len() <= rest.len() && phrase.iter().zip(rest).all(|(p, w)| *p == w.as_str())
+        });
+        rest = match phrase {
+            Some(phrase) => &rest[phrase.len()..],
+            None if free.contains(word) => &rest[1..],
+            None => return false,
+        };
+    }
+    true
 }
 
 /// Equal, or sharing a long prefix (covers Slovak/English inflection).

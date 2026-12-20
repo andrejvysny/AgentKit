@@ -263,6 +263,8 @@ fn content_free_requests_get_no_advice_but_a_meaningful_word_does() {
         "Continue",
         "continue.",
         "Go on!",
+        "go ahead",
+        "ok, go on",
         "try again",
         "OK",
         "ok, thanks",
@@ -280,7 +282,8 @@ fn content_free_requests_get_no_advice_but_a_meaningful_word_does() {
             "{request:?}"
         );
     }
-    for request in ["git", "shell", "continue with the git rebase"] {
+    // "Go" alone names a task (the language); the fixture's lsp text has "go".
+    for request in ["git", "shell", "Go", "continue with the git rebase"] {
         assert!(!is_content_free_request(request), "{request:?}");
         assert!(
             !recommender.recommend(request, &[]).top.is_empty(),
