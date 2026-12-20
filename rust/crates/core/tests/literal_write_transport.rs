@@ -246,11 +246,13 @@ async fn quote_guard_checks_original_source_segments_after_argument_preparation(
         &json!({"ok":true,"status":"ok","data":{"content":quoted}}).to_string(),
     );
     prior.tool_call_id = Some("read-before".into());
-    let mut request = ChatRequest::default();
-    request.messages = vec![
-        ChatMessage::text("user", "Please inspect these notes."),
-        prior,
-    ];
+    let request = ChatRequest {
+        messages: vec![
+            ChatMessage::text("user", "Please inspect these notes."),
+            prior,
+        ],
+        ..Default::default()
+    };
     let run = run_chat(
         RunOptions {
             request,
