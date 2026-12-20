@@ -61,6 +61,19 @@ pub fn untrusted_subagent_block(child: &str, role: &str, content: &str) -> Strin
 }
 
 const DEFAULT_LINES: u64 = 200;
+const DEFAULT_PAGE_BYTES: usize = 12 * 1024;
+
+fn page_bytes(context: &ToolContext) -> usize {
+    let inline_limit = context
+        .metadata
+        .get(crate::OUTPUT_INLINE_LIMIT_METADATA_KEY)
+        .and_then(Value::as_u64)
+        .and_then(|bytes| usize::try_from(bytes).ok())
+        .unwrap_or(DEFAULT_PAGE_BYTES);
+    (context.limits.max_bytes / 4 * 3)
+        .min(inline_limit)
+        .clamp(1024, DEFAULT_PAGE_BYTES)
+}
 const MAX_LINES: u64 = 500;
 const DEFAULT_MATCHES: u64 = 20;
 const MAX_MATCHES: u64 = 100;
@@ -218,9 +231,10 @@ impl Tool for OutputTool {
         {
             return Ok(unknown_handle(&limits));
         }
+        let cap = page_bytes(&context);
         let mut result = match self.kind {
-            Kind::Read => self.read(&handle, &input, &limits).await,
-            Kind::Search => self.search(&handle, &input, &limits).await,
+            Kind::Read => self.read(&handle, &input, &limits, cap).await,
+            Kind::Search => self.search(&handle, &input, &limits, cap).await,
         };
         // Another session's output (a descendant's, or a granted one) holds
         // text its author wrote, not the caller: it reaches the model as an
@@ -236,7 +250,13 @@ impl Tool for OutputTool {
 }
 
 impl OutputTool {
-    async fn read(&self, handle: &OutputHandle, input: &Value, limits: &ToolLimits) -> ToolResult {
+    async fn read(
+        &self,
+        handle: &OutputHandle,
+        input: &Value,
+        limits: &ToolLimits,
+        cap: usize,
+    ) -> ToolResult {
         let start_line = input["start_line"].as_u64().unwrap_or(1).max(1);
         let max_lines = input["max_lines"]
             .as_u64()
@@ -256,7 +276,6 @@ impl OutputTool {
             Ok(slice) => slice,
             Err(error) => return fault(&error, limits),
         };
-        let cap = (limits.max_bytes / 4 * 3).clamp(1024, 12 * 1024);
         let mut text = slice.text;
         let mut end_line = slice.end_line;
         let mut has_more = slice.has_more;
@@ -303,6 +322,7 @@ impl OutputTool {
         handle: &OutputHandle,
         input: &Value,
         limits: &ToolLimits,
+        cap: usize,
     ) -> ToolResult {
         let pattern = input["pattern"].as_str().unwrap_or_default();
         let max = input["max_matches"]
@@ -321,24 +341,29 @@ impl OutputTool {
             );
         }
         let mut text = String::new();
+        let mut shown = 0;
         for found in &matches {
-            text.push_str(&format!("{}: {}\n", found.line, found.text));
-        }
-        let full = matches.len() as u32 >= max;
-        text.push_str(&format!(
-            "[{} matching lines{}]",
-            matches.len(),
-            if full {
-                " · more may follow: narrow the pattern or raise max_matches"
-            } else {
-                ""
+            let line = format!("{}: {}\n", found.line, found.text);
+            if text.len() + line.len() > cap {
+                if shown == 0 {
+                    text.push_str(&line[..floor_boundary(&line, cap)]);
+                    text.push_str(" [line cut at the size limit]\n");
+                    shown = 1;
+                }
+                break;
             }
-        ));
-        ok(
-            text,
-            format!("{} lines match \"{pattern}\".", matches.len()),
-            limits,
-        )
+            text.push_str(&line);
+            shown += 1;
+        }
+        let guidance = if shown < matches.len() || text.len() >= cap {
+            " · result clipped: narrow the pattern or read the matching lines"
+        } else if matches.len() as u32 >= max {
+            " · more may follow: narrow the pattern or raise max_matches"
+        } else {
+            ""
+        };
+        text.push_str(&format!("[{shown} matching lines shown{guidance}]"));
+        ok(text, format!("{shown} matching lines shown."), limits)
     }
 }
 

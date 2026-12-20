@@ -79,6 +79,16 @@ pub struct AgentExecutorOptions {
     /// it. Default 24.
     pub max_tool_iterations: u32,
     pub max_output_tokens: Option<u64>,
+    /// The output tokens a length rescue pass may ask for, above the turn's
+    /// initial allowance (`max_output_tokens`, the reply reserve). The raise
+    /// stays within the window left after the prompt and, when the request's
+    /// model profile states one, the model's output limit; without a known
+    /// profile limit this ceiling and the window are the only bounds. The
+    /// usage hook authorizes it like any request. Absent, the rescue keeps
+    /// the initial allowance. Only a request that forwards an output limit
+    /// is raised. Set or not, a rescue cut at the limit again before an
+    /// answer or a tool call fails the run as `output_exhausted`.
+    pub length_rescue_max_output_tokens: Option<u64>,
     pub max_tool_calls_per_iteration: usize,
     pub default_tool_timeout_ms: Option<u64>,
     /// Deferred tools (roadmap 2.3). Present, a session's first turn sends
@@ -129,6 +139,7 @@ impl Default for AgentExecutorOptions {
             execution_budgets: BudgetLimits::default(),
             max_tool_iterations: CHAT_REQUEST_LIMIT,
             max_output_tokens: None,
+            length_rescue_max_output_tokens: None,
             max_tool_calls_per_iteration: 8,
             default_tool_timeout_ms: None,
             tool_classification: None,
@@ -306,12 +317,23 @@ impl ChatProvider for PreparedProvider {
                 // admitted request is the transmitted request (P1-F).
                 provider.inner.apply_request_defaults(&mut input);
                 let relieved = match &provider.relief {
-                    Some(relief) => relief.apply(&mut input).await,
+                    Some(relief) => {
+                        let pressure = provider.budget.as_ref().is_some_and(|budget| {
+                            budget.relief_pressure(
+                                &input,
+                                provider.inner.allows_implicit_output_limit(),
+                                provider.inner.tool_lane(),
+                                provider.inner.id(),
+                                provider
+                                    .calibration
+                                    .as_ref()
+                                    .and_then(|tracker| tracker.latest_prompt()),
+                            )
+                        });
+                        relief.apply(&mut input, pressure).await
+                    }
                     None => vec![],
                 };
-                if let Some(tracker) = &provider.calibration {
-                    tracker.note_estimate(super::context_budget::ContextBudget::estimate(&input));
-                }
                 let warnings = futures::stream::iter(warnings.into_iter().chain(relieved).map(Ok));
                 let admission = match admit(&provider, &mut input, &cancellation).await {
                     Ok(admission) => admission,
@@ -332,6 +354,10 @@ impl ChatProvider for PreparedProvider {
                 let dispatch = futures::stream::once(async move {
                     if let Some(guard) = &input.request_guard {
                         guard.check().await?;
+                    }
+                    if let Some(tracker) = &provider.calibration {
+                        tracker
+                            .note_estimate(super::context_budget::ContextBudget::estimate(&input));
                     }
                     Ok(provider.inner.stream_chat(input, cancellation))
                 })
@@ -356,6 +382,12 @@ async fn admit(
                 input,
                 provider.context.runtime.id(),
                 provider.inner.allows_implicit_output_limit(),
+                provider.inner.tool_lane(),
+                provider.inner.id(),
+                provider
+                    .calibration
+                    .as_ref()
+                    .and_then(|tracker| tracker.latest_prompt()),
             )
         })
         .transpose()?;

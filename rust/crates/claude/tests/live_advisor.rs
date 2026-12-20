@@ -152,6 +152,7 @@ fn target(evidence: &ExecutableEvidence, advisor: Option<String>) -> NativeExecu
         feature_class: None,
         coding: None,
         advisor_model: advisor,
+        reasoning_summaries: false,
     }
 }
 

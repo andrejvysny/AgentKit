@@ -137,6 +137,7 @@ pub agentkit_chat::AgentExecutorOptions::delegation_guidance: core::option::Opti
 pub agentkit_chat::AgentExecutorOptions::execution_budgets: agentkit_core::budget::BudgetLimits
 pub agentkit_chat::AgentExecutorOptions::history_limit: usize
 pub agentkit_chat::AgentExecutorOptions::hook_timeouts: agentkit_chat::ChatHookTimeouts
+pub agentkit_chat::AgentExecutorOptions::length_rescue_max_output_tokens: core::option::Option<u64>
 pub agentkit_chat::AgentExecutorOptions::max_output_tokens: core::option::Option<u64>
 pub agentkit_chat::AgentExecutorOptions::max_tool_calls_per_iteration: usize
 pub agentkit_chat::AgentExecutorOptions::max_tool_iterations: u32
@@ -232,6 +233,8 @@ pub fn agentkit_chat::ToolsetRecommendation::line<'life0, 'life1, 'life2, 'async
 pub fn agentkit_chat::ToolsetRecommendation::observe_tool_record(&self, &str, &agentkit_contracts::dto::ai_run_tool_record_event::AiRunToolRecordEventData)
 pub struct agentkit_chat::TurnContextInput<'a>
 pub agentkit_chat::TurnContextInput::chat_id: &'a str
+pub agentkit_chat::TurnContextInput::deferred: &'a [agentkit_core::types::ToolDefinition]
+pub agentkit_chat::TurnContextInput::previous_request: core::option::Option<&'a str>
 pub agentkit_chat::TurnContextInput::request: &'a str
 pub agentkit_chat::TurnContextInput::tools: &'a [agentkit_core::types::ToolDefinition]
 pub agentkit_chat::TurnContextInput::view: &'a agentkit_core::toolset::ToolsetView

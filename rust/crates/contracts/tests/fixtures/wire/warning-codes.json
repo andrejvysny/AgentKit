@@ -57,7 +57,8 @@
         "tool_name_collision",
         "repeated_failure",
         "finish_normalized",
-        "quoted_call_refused"
+        "quoted_call_refused",
+        "intent_without_action"
       ]
     }
   ]

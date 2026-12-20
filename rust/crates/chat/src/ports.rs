@@ -29,8 +29,15 @@ pub struct TurnContextInput<'a> {
     pub chat_id: &'a str,
     /// The user's text of this turn.
     pub request: &'a str,
+    /// The latest earlier user request of this chat that names a task, for a
+    /// turn whose own request is content-free ("Continue", "pokračuj").
+    /// `None` when there is none; the hook then says nothing.
+    pub previous_request: Option<&'a str>,
     /// The tools the request carries (the session manifest once frozen).
     pub tools: &'a [agentkit_core::ToolDefinition],
+    /// The deferred catalog tools the session can still call (through
+    /// `toolset_load` or `tool_call`); empty before the catalog is frozen.
+    pub deferred: &'a [agentkit_core::ToolDefinition],
     /// Every registered toolset and the toolset of each offered tool.
     pub view: &'a agentkit_core::ToolsetView,
 }

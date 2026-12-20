@@ -830,17 +830,9 @@ impl<R: TaskRepository> AgentHost<R> {
         } else {
             TaskStatus::Completed
         };
-        let error = outcome.err().map(|error| {
-            let classified = classify_execution_error(&error);
-            let reason = if classified.kind == ExecutionErrorKind::Transient
-                && !crate::retry::retry_is_safe(&error)
-            {
-                "uncertain_outcome"
-            } else {
-                &classified.reason
-            };
-            format!("{reason}: {error}")
-        });
+        let error = outcome
+            .err()
+            .map(|error| crate::retry::settled_error_text(&error));
         let settle = SettleTask {
             fence: context.fence.clone(),
             now: self.runtime.now_ms(),

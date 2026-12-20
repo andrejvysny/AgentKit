@@ -3,14 +3,16 @@ use super::{
     hooks::{AgentExecutorOptions, bounded},
 };
 use crate::*;
-use agentkit_core::{ChatMessage, ChatProvider, RunOptions, Terminal, ToolRegistry};
+use agentkit_core::{ChatMessage, RunOptions, Terminal, ToolRegistry};
 use agentkit_store::MessageInput;
 use futures::StreamExt;
 use std::collections::HashSet;
 mod empty_after_tools;
+mod intent;
 mod length_rescue;
 mod messages;
 use empty_after_tools::{earlier_tool_calls, reply_is_empty, unanswered_after_tools};
+use intent::INTENT_WITHOUT_ACTION_MESSAGE;
 use messages::*;
 #[derive(Clone)]
 pub struct CorrectionConfig {
@@ -62,7 +64,7 @@ pub(super) struct ChatSession {
     pub context: ExecutionContext,
     pub options: AgentExecutorOptions,
     pub base: RunOptions,
-    pub provider: Arc<dyn ChatProvider>,
+    pub provider: Arc<super::hooks::PreparedProvider>,
     pub registry: Arc<ToolRegistry>,
     pub sink: Arc<DurableEvents>,
     pub anchor: String,
@@ -99,6 +101,8 @@ struct Pass {
     /// without `content` leaves `content` blank while the reply kept the
     /// streamed text.
     final_empty: bool,
+    /// The pass offered tools (a tool-less re-ask did not).
+    tools_offered: bool,
 }
 impl ChatSession {
     pub async fn execute(mut self) -> ChatResult<()> {
@@ -195,6 +199,8 @@ impl ChatSession {
                 .await?;
         } else if self.length_rescue_due(&pass) {
             passes += 1;
+            // A rescue cut again before an answer or a tool call fails the
+            // run as `output_exhausted`.
             pass = self.length_rescue(pass, passes).await?;
         } else if pass.terminal == Terminal::Completed
             && pass.content.trim().is_empty()
@@ -250,10 +256,18 @@ impl ChatSession {
             .into_iter()
             .map(|tool| tool.name)
             .collect::<HashSet<_>>();
-        if !staged.is_empty()
+        let emulated = !staged.is_empty()
             && pass.tool_calls == 0
-            && looks_like_emulated_tool_call(&pass.content, &staged)
-        {
+            && looks_like_emulated_tool_call(&pass.content, &staged);
+        if self.intent_without_action(&pass, &staged) && !emulated {
+            self.context
+                .emit(
+                    "run.warning",
+                    json!({"code":"intent_without_action","message":INTENT_WITHOUT_ACTION_MESSAGE}),
+                )
+                .await?;
+        }
+        if emulated {
             self.context
                 .emit(
                     "run.warning",
@@ -317,6 +331,7 @@ impl ChatSession {
             .next_seq(&self.context.task.task_id)
             .await?;
         options.max_tool_iterations = iterations;
+        let tools_offered = !registry.is_empty();
         let mut handle = agentkit_core::run_chat(options, self.provider.clone(), registry);
         let mut core_run =
             agentkit_governance::OwnedCoreRun::new(&self.context.store, handle.result);
@@ -382,7 +397,19 @@ impl ChatSession {
             finish_reason,
             iterations: result.iterations,
             final_empty,
+            tools_offered,
         })
+    }
+    /// Measure only (no re-ask): the final pass had tools, the turn called
+    /// none, and its final reply, ended by the model, announces a next step.
+    fn intent_without_action(&self, pass: &Pass, staged: &HashSet<String>) -> bool {
+        pass.terminal == Terminal::Completed
+            && !pass.suspended
+            && pass.finish_reason.as_deref() == Some("stop")
+            && !staged.is_empty()
+            && pass.tools_offered
+            && pass.tool_calls == 0
+            && intent::announces_action(&pass.content)
     }
     fn can_retry_chat_only(&self, pass: &Pass) -> bool {
         pass.terminal == Terminal::Failed
@@ -412,7 +439,10 @@ impl ChatSession {
         self.context
             .emit(
                 "run.warning",
-                json!({"code":"retry_pass","message":message,"pass":pass,"reason":reason}),
+                // The tool calls of earlier passes ran and stay part of the
+                // turn; only the streamed text resets (`keepsToolWork`).
+                json!({"code":"retry_pass","message":message,"pass":pass,"reason":reason,
+                    "keepsToolWork":matches!(reason, "empty_after_tools" | "length_rescue" | "correction")}),
             )
             .await?;
         self.context

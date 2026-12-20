@@ -373,6 +373,50 @@ async fn idle_timeout_stops_silent_child() {
     assert!(!h.shared.interrupts.lock().unwrap().is_empty());
 }
 
+/// The producer's code reaches the settled task: a real idle timeout from
+/// this executor, run by the durable host, settles `Failed` with the error
+/// `native_idle_timeout: <message>` (the engine keeps an executor's own code
+/// as the classification reason), and is never replayed.
+#[tokio::test]
+async fn an_idle_timeout_settles_with_its_native_code() {
+    let h = harness();
+    h.shared.queue(&[r#"{"e":"init","s":"vendor-1"}"#]);
+    h.shared.hang.store(true, Ordering::SeqCst);
+    h.submit(
+        "t1",
+        &payload(
+            &native_target(NativeProfile::PlainChat, false),
+            &fresh_input(),
+            None,
+        ),
+    )
+    .await;
+    let executor: Arc<dyn TaskExecutor<SqliteStore>> = Arc::new(h.executor());
+    let host = agentkit_engine::AgentHost::new(
+        h.store.clone(),
+        std::collections::HashMap::from([("native.turn".to_string(), executor)]),
+        h.runtime.clone(),
+        agentkit_engine::HostOptions::default(),
+    )
+    .unwrap();
+    let mut task = h.store.get_task("t1").await.unwrap().unwrap();
+    for _ in 0..50 {
+        host.run_once().await.unwrap();
+        task = h.store.get_task("t1").await.unwrap().unwrap();
+        if task.status.is_terminal() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(task.status, agentkit_store::TaskStatus::Failed);
+    assert_eq!(task.attempt_count, 1, "an idle child may have acted");
+    let error = task.error.unwrap_or_default();
+    assert!(
+        error.starts_with("native_idle_timeout: turn exceeded its idle_timeout budget"),
+        "{error}"
+    );
+}
+
 #[tokio::test]
 async fn init_identity_drift_fails_closed() {
     let h = harness();

@@ -698,6 +698,11 @@ pub fn render_brief(
     out.push_str(brief.output_format.as_str());
     out.push('\n');
     out.push_str(brief.output_format.instructions());
+    out.push_str(
+        "\nApply the assignment's exclusions and reporting limits to every output, including \
+         findings, claims, evidence, open questions and the final reply. Leave excluded content out \
+         even when explaining a decision or citing a source.",
+    );
     out.push_str("\n\n## References\n");
     if refs.is_empty() {
         out.push_str("- (none)\n");

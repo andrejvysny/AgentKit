@@ -1124,6 +1124,7 @@ pub fn agentkit_core::freeze(core::option::Option<&agentkit_contracts::dto::ai_s
 pub fn agentkit_core::frozen_profile(core::option::Option<agentkit_contracts::dto::ai_model_tool_profile::AiModelToolProfile>, impl core::ops::function::FnOnce() -> core::result::Result<agentkit_contracts::dto::ai_model_tool_profile::AiModelToolProfile, agentkit_core::ProfileError>) -> core::result::Result<(agentkit_contracts::dto::ai_model_tool_profile::AiModelToolProfile, bool), agentkit_core::ProfileError>
 pub fn agentkit_core::guide_placeholders(&str) -> alloc::vec::Vec<alloc::string::String>
 pub fn agentkit_core::is_bag_key(&str) -> bool
+pub fn agentkit_core::is_content_free_request(&str) -> bool
 pub fn agentkit_core::is_meta_tool(&str) -> bool
 pub fn agentkit_core::is_sensitive_key(&str) -> bool
 pub fn agentkit_core::is_strict_compliant(&serde_json::value::Value) -> bool

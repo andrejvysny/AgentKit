@@ -166,7 +166,8 @@ pub use redaction::{is_bag_key, is_sensitive_key, redact_value};
 pub use recommender::{
     DEFAULT_TOP_K as RECOMMENDER_TOP_K, InMemoryUsage, LexicalScorer, Recommendation, Recommender,
     RecommenderOptions, ScoreRole, Scored, TOP_TWO_HIT_RATE_THRESHOLD, ToolsetDoc, ToolsetScorer,
-    UsageScorer, UsageStore, docs_from_view, record_usage, tokenize as tokenize_request,
+    UsageScorer, UsageStore, docs_from_view, is_content_free as is_content_free_request,
+    record_usage, tokenize as tokenize_request,
 };
 pub use registry::{RegistryError, ToolRegistry};
 pub use run::{RunEventGate, RunHandle, RunOptions, RunResult, Terminal, run_chat};
