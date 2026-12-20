@@ -215,3 +215,129 @@ fn malformed_thinking_delta_is_counted_not_fatal() {
         Some(&1)
     );
 }
+
+/// A complete block whose `assistant` frame carries no message id.
+fn complete_without_id(text: &str) -> String {
+    json!({"type": "assistant", "message": {"content": [
+        {"type": "thinking", "thinking": text, "signature": "sig"}]},
+        "session_id": "s", "parent_tool_use_id": null})
+    .to_string()
+}
+
+fn api_retry() -> String {
+    json!({"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 10,
+        "error": "overloaded", "session_id": "s"})
+    .to_string()
+}
+
+#[test]
+fn a_complete_block_of_another_message_does_not_claim_streamed_text() {
+    let mut adapter = ClaudeStreamAdapter::new();
+    push(&mut adapter, &start("msg_1"));
+    push(&mut adapter, &open_thinking(0));
+    push(&mut adapter, &delta(0, "mine"));
+    // Both ids known and different: emitted whole, nothing claimed.
+    assert_eq!(
+        reasoning(&push(&mut adapter, &complete("msg_other", "mine too"))),
+        vec!["mine too"]
+    );
+    // The streamed block still belongs to its own complete block.
+    assert!(reasoning(&push(&mut adapter, &complete("msg_1", "mine"))).is_empty());
+    assert!(adapter.ignored_frames().get("thinking:diverged").is_none());
+}
+
+#[test]
+fn complete_block_without_id_claims_only_a_streamed_prefix() {
+    let mut adapter = ClaudeStreamAdapter::new();
+    push(&mut adapter, &start("msg_1"));
+    push(&mut adapter, &open_thinking(0));
+    push(&mut adapter, &delta(0, "draft"));
+    // Identity unproven and the text is not a continuation: emitted whole,
+    // never dropped as diverged, and the streamed block stays unclaimed.
+    assert_eq!(
+        reasoning(&push(&mut adapter, &complete_without_id("other"))),
+        vec!["other"]
+    );
+    assert!(adapter.ignored_frames().get("thinking:diverged").is_none());
+    // A continuation of the streamed text claims it: only the rest is new.
+    assert_eq!(
+        reasoning(&push(&mut adapter, &complete_without_id("draft, done"))),
+        vec![", done"]
+    );
+}
+
+#[test]
+fn streamed_block_without_id_is_claimed_only_by_a_continuation() {
+    let mut adapter = ClaudeStreamAdapter::new();
+    // No `message_start` id yet: the streamed block has no message id.
+    assert_eq!(
+        reasoning(&push(&mut adapter, &delta(0, "early"))),
+        vec!["early"]
+    );
+    assert_eq!(
+        reasoning(&push(&mut adapter, &complete("msg_1", "unrelated"))),
+        vec!["unrelated"]
+    );
+    assert_eq!(
+        reasoning(&push(&mut adapter, &complete("msg_1", "early and late"))),
+        vec![" and late"]
+    );
+    assert!(adapter.ignored_frames().get("thinking:diverged").is_none());
+}
+
+#[test]
+fn blocks_without_any_id_still_match_each_other() {
+    let mut adapter = ClaudeStreamAdapter::new();
+    push(&mut adapter, &delta(0, "streamed"));
+    assert!(reasoning(&push(&mut adapter, &complete_without_id("streamed"))).is_empty());
+    push(&mut adapter, &delta(1, "draft"));
+    assert!(reasoning(&push(&mut adapter, &complete_without_id("rewritten"))).is_empty());
+    assert_eq!(adapter.ignored_frames().get("thinking:diverged"), Some(&1));
+}
+
+#[test]
+fn a_delta_finds_its_block_by_index_after_another_block_opened() {
+    let mut adapter = ClaudeStreamAdapter::new();
+    push(&mut adapter, &start("msg_1"));
+    push(&mut adapter, &open_thinking(0));
+    push(&mut adapter, &delta(0, "a"));
+    push(&mut adapter, &open_thinking(2));
+    // Index 0 again: it extends block 0, not a new block behind block 2.
+    assert_eq!(reasoning(&push(&mut adapter, &delta(0, "b"))), vec!["b"]);
+    assert_eq!(reasoning(&push(&mut adapter, &delta(2, "x"))), vec!["x"]);
+    assert!(reasoning(&push(&mut adapter, &complete("msg_1", "ab"))).is_empty());
+    assert!(reasoning(&push(&mut adapter, &complete("msg_1", "x"))).is_empty());
+    assert!(adapter.ignored_frames().get("thinking:diverged").is_none());
+}
+
+#[test]
+fn api_retry_abandons_the_failed_attempts_deltas() {
+    let mut adapter = ClaudeStreamAdapter::new();
+    push(&mut adapter, &start("msg_1"));
+    push(&mut adapter, &open_thinking(0));
+    push(&mut adapter, &delta(0, "failed attempt"));
+    push(&mut adapter, &api_retry());
+    // The retried attempt's block, with no `message_start` in between, is
+    // not deduplicated against the failed attempt's deltas.
+    assert_eq!(
+        reasoning(&push(&mut adapter, &complete("msg_1", "retried"))),
+        vec!["retried"]
+    );
+    assert!(adapter.ignored_frames().get("thinking:diverged").is_none());
+}
+
+#[test]
+fn api_retry_then_new_deltas_are_emitted_once() {
+    let mut adapter = ClaudeStreamAdapter::new();
+    push(&mut adapter, &start("msg_1"));
+    push(&mut adapter, &open_thinking(0));
+    push(&mut adapter, &delta(0, "lost"));
+    push(&mut adapter, &api_retry());
+    push(&mut adapter, &open_thinking(0));
+    assert_eq!(
+        reasoning(&push(&mut adapter, &delta(0, "kept"))),
+        vec!["kept"]
+    );
+    assert!(reasoning(&push(&mut adapter, &complete("msg_1", "kept"))).is_empty());
+    assert!(adapter.ignored_frames().get("thinking:diverged").is_none());
+}

@@ -215,7 +215,8 @@ pub struct ClaudeStreamAdapter {
     /// at [`MAX_TOOL_NAMES`]; root and child scopes alike.
     tool_names: std::collections::VecDeque<(String, String)>,
     /// Root thinking blocks streamed but not yet claimed by their complete
-    /// block, oldest first. Cleared at each `message_start` and bounded at
+    /// block, oldest first. Cleared at each `message_start` (and the current
+    /// message's blocks at each `api_retry`); bounded at
     /// [`MAX_STREAMED_THINKING`].
     streamed_thinking: std::collections::VecDeque<StreamedThinking>,
 }
@@ -411,19 +412,24 @@ impl ClaudeStreamAdapter {
     /// Record a root `thinking_delta`; returns the reasoning to emit (none
     /// for the empty deltas the CLI streams while summaries are off).
     fn record_thinking_delta(&mut self, index: Option<u64>, text: &str) -> Option<NativeEvent> {
+        // The block is identified by (message, index), not by its position:
+        // another block of the message may have opened since.
         let open = self
             .streamed_thinking
-            .back()
-            .is_some_and(|last| last.index == index && last.message_id == self.current_message_id);
-        if !open {
-            // A delta without its `content_block_start`: open the block here.
-            self.open_streamed_thinking(index);
-        }
+            .iter()
+            .rposition(|block| block.index == index && block.message_id == self.current_message_id);
+        let at = match open {
+            Some(at) => at,
+            None => {
+                // A delta without its `content_block_start`: open the block here.
+                self.open_streamed_thinking(index);
+                self.streamed_thinking.len() - 1
+            }
+        };
         if text.is_empty() {
             return None;
         }
-        let block = self.streamed_thinking.back_mut().expect("opened above");
-        block.text.push_str(text);
+        self.streamed_thinking[at].text.push_str(text);
         Some(NativeEvent::ReasoningDelta {
             text: text.to_owned(),
         })
@@ -434,14 +440,27 @@ impl ClaudeStreamAdapter {
     /// missing remainder when the deltas are a prefix, nothing when they
     /// cover it. Text that diverged from the deltas is not re-emitted
     /// (counted instead): the reader has already seen the streamed version.
+    ///
+    /// A streamed block belongs to the complete block when their message
+    /// ids are equal (both absent counts as equal). When exactly one side
+    /// has an id, identity is unproven: the streamed block is claimed only
+    /// when its text is a prefix of the complete text, so the reader gets
+    /// the rest once; otherwise nothing is claimed and the complete text is
+    /// emitted whole, as without streaming.
     fn complete_thinking(&mut self, text: String, message_id: Option<&str>) -> Option<String> {
-        let claimed = self
+        let same_message = self
             .streamed_thinking
             .iter()
-            .position(|block| match (block.message_id.as_deref(), message_id) {
-                (Some(streamed), Some(complete)) => streamed == complete,
-                _ => true,
+            .position(|block| block.message_id.as_deref() == message_id);
+        let unproven_prefix = || {
+            self.streamed_thinking.iter().position(|block| {
+                block.message_id.is_none() != message_id.is_none()
+                    && !block.text.is_empty()
+                    && text.starts_with(block.text.as_str())
             })
+        };
+        let claimed = same_message
+            .or_else(unproven_prefix)
             .and_then(|at| self.streamed_thinking.remove(at));
         let remainder = match claimed {
             None => text,
@@ -454,6 +473,17 @@ impl ClaudeStreamAdapter {
             },
         };
         (!remainder.is_empty()).then_some(remainder)
+    }
+
+    /// An `api_retry` abandons the in-flight request: its streamed thinking
+    /// can no longer be completed, and the retried attempt's complete block
+    /// must not be deduplicated against it. Whether every retried attempt
+    /// opens with its own `message_start` (which clears this too) is not
+    /// established from a capture, so the retry clears it itself.
+    fn abandon_streamed_thinking(&mut self) {
+        let current = self.current_message_id.clone();
+        self.streamed_thinking
+            .retain(|block| block.message_id != current);
     }
 }
 
@@ -551,7 +581,11 @@ impl ClaudeStreamAdapter {
             })?;
         match subtype {
             "init" => self.on_init(frame),
-            "api_retry" => on_api_retry(frame),
+            "api_retry" => {
+                let events = on_api_retry(frame)?;
+                self.abandon_streamed_thinking();
+                Ok(events)
+            }
             // Documented progress metadata: the vendor's current stream
             // status (`"compacting"` or null = cleared) and the compaction
             // boundary marker. Never terminal-affecting (AGENTKIT-111).
