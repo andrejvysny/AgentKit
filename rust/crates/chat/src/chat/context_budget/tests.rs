@@ -730,3 +730,39 @@ fn an_authorized_raise_respects_the_model_limit_and_an_unforwarded_limit() {
         "cleared after the pass"
     );
 }
+
+#[test]
+fn an_authorized_raise_charges_the_calibrated_prompt() {
+    let budget = ContextBudget {
+        window: 10_000,
+        source: "descriptor",
+        reserve: 1_000,
+        explicit_reserve: false,
+        rho: 2.0,
+        output_raise: Default::default(),
+    };
+    budget.output_raise.authorize(Some(1_000_000));
+    let mut request = ChatRequest {
+        messages: vec![ChatMessage::text("user", &"x".repeat(8_000))],
+        max_output_tokens: Some(500),
+        ..Default::default()
+    };
+    let event = budget
+        .admit(
+            &mut request,
+            "id".into(),
+            false,
+            ToolLane::ChatCompletions,
+            "test",
+            None,
+        )
+        .unwrap();
+    let estimated = event["estimatedInputTokens"].as_u64().unwrap();
+    let raised = request.max_output_tokens.unwrap();
+    assert!(raised > 500, "raised");
+    assert!(
+        raised + 2 * estimated + 256 <= budget.window,
+        "{raised} + 2 x {estimated} must fit {}",
+        budget.window
+    );
+}

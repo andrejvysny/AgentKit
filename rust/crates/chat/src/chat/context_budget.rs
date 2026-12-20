@@ -380,8 +380,13 @@ impl ContextBudget {
             ));
         }
         let forwards_limit = input.max_output_tokens.is_some() || implicit_limit;
+        // The raise must fit what the server will count, not the raw
+        // chars/4 estimate: charge calibration and any observed usage.
+        let calibrated = ((estimated as f64) * self.rho.max(1.0)).ceil() as u64;
+        let prompt = calibrated.max(observed_estimate.unwrap_or(0));
+        let room = self.window.saturating_sub(prompt).saturating_sub(extra);
         let raised = forwards_limit
-            .then(|| self.raised_output(input, allowance, available))
+            .then(|| self.raised_output(input, allowance, room))
             .flatten();
         let output = raised.unwrap_or(allowance);
         if forwards_limit {
@@ -410,10 +415,11 @@ impl ContextBudget {
 
     /// The output a length rescue may ask for above the initial allowance:
     /// up to its authorized ceiling, the model's own output limit and the
-    /// window left after the prompt and framing. `None` when nothing is
-    /// authorized or no more fits. Only a request that forwards a limit is
-    /// raised: without one the cut was the provider's own default.
-    fn raised_output(&self, input: &ChatRequest, allowance: u64, available: u64) -> Option<u64> {
+    /// window left (`room`) after the calibrated prompt and framing. `None`
+    /// when nothing is authorized or no more fits. Only a request that
+    /// forwards a limit is raised: without one the cut was the provider's own
+    /// default.
+    fn raised_output(&self, input: &ChatRequest, allowance: u64, room: u64) -> Option<u64> {
         let ceiling = self.output_raise.ceiling()?;
         let model_limit = input
             .profile
@@ -423,7 +429,7 @@ impl ContextBudget {
             .map_or(u64::MAX, |limit| limit as u64);
         let raised = ceiling
             .min(model_limit)
-            .min(available.saturating_sub(FRAMING_HEADROOM));
+            .min(room.saturating_sub(FRAMING_HEADROOM));
         (raised > allowance).then_some(raised)
     }
 
