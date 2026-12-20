@@ -94,9 +94,10 @@ const ADVISOR_QUALIFIED_VERSION: (u32, u32, u32) = (2, 1, 340);
 /// ([`NativeExecutionTarget::reasoning_summaries`](agentkit_native::NativeExecutionTarget::reasoning_summaries))
 /// from one without. Every record so far predates the option. It is off by
 /// default and an off launch is byte-identical, so those records keep their
-/// meaning. A launch with it on is admitted but unqualified: it adds one
-/// display key to the per-run settings, which live on 2.1.353 changed only
-/// the reasoning text, but no recorded run has exercised it.
+/// meaning. A launch with it on is admitted, not covered by a recorded
+/// qualification run: it adds one display key to the per-run settings,
+/// which live on 2.1.353 changed only the reasoning text (the stream
+/// adapter replays a capture of it, which is no qualification).
 pub const RECORDED_QUALIFIED: &[&str] = &[];
 
 /// Proof that a real qualification run passed for one exact CLI version
