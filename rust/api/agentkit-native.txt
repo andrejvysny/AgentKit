@@ -468,6 +468,7 @@ pub agentkit_native::NativeExecutionTarget::content: agentkit_native::ContentPol
 pub agentkit_native::NativeExecutionTarget::executable: alloc::string::String
 pub agentkit_native::NativeExecutionTarget::feature_class: core::option::Option<agentkit_native::FeatureClass>
 pub agentkit_native::NativeExecutionTarget::profile: agentkit_native::NativeProfile
+pub agentkit_native::NativeExecutionTarget::reasoning_summaries: bool
 pub agentkit_native::NativeExecutionTarget::requested_effort: core::option::Option<alloc::string::String>
 pub agentkit_native::NativeExecutionTarget::requested_model: core::option::Option<alloc::string::String>
 pub agentkit_native::NativeExecutionTarget::schema_version: u32

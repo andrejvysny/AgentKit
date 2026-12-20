@@ -71,6 +71,7 @@ fn plain_target(profile: NativeProfile) -> NativeExecutionTarget {
         feature_class: None,
         coding: None,
         advisor_model: None,
+        reasoning_summaries: false,
     }
 }
 

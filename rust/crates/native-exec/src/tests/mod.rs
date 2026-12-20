@@ -94,6 +94,7 @@ fn native_target(profile: NativeProfile, plain_unknown: bool) -> NativeExecution
         feature_class: None,
         coding: None,
         advisor_model: None,
+        reasoning_summaries: false,
     }
 }
 

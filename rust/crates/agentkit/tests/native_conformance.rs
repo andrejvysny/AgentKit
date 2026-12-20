@@ -73,6 +73,7 @@ fn plain_target() -> NativeExecutionTarget {
         feature_class: None,
         coding: None,
         advisor_model: None,
+        reasoning_summaries: false,
     }
 }
 

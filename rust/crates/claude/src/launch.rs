@@ -459,6 +459,11 @@ pub fn config_identity(
     if let Some(model) = &target.advisor_model {
         identity["advisorModel"] = json!(model);
     }
+    // Present only when on: the settings body is in neither argv nor env,
+    // and every identity without summaries stays byte-identical.
+    if target.reasoning_summaries {
+        identity["showThinkingSummaries"] = json!(true);
+    }
     // Present only on a sandbox-bound Coding target (ADR 0055): env values
     // are not otherwise part of the identity, and a bound launch's MCP
     // request budget follows its frozen limits. Host identities are
@@ -476,32 +481,26 @@ pub fn config_identity(
 /// The pinned `settings.json` body for a target: the plans pin alone (Chat
 /// profiles) or the Coding rules ([`coding_settings_json`]), both carrying
 /// `plansDirectory` ([`PLANS_DIRECTORY`]), plus `advisorModel` when the
-/// target freezes a vendor advisor (ADR 0049). Without an advisor the body
-/// carries no `advisorModel` key.
+/// target freezes a vendor advisor (ADR 0049) and `showThinkingSummaries`
+/// when it asks for reasoning summaries. Without either option the body is
+/// byte-identical to the one pinned before the options existed.
 pub fn pinned_settings_json(target: &NativeExecutionTarget) -> String {
     let coding = target
         .coding
         .as_ref()
         .filter(|_| target.profile == NativeProfile::Coding);
-    if coding.is_some_and(|policy| policy.is_bound()) {
-        // ADR 0055: deny every built-in name as a second wall.
-        let mut settings = coding::bound_settings_value();
-        if let Some(model) = target.advisor_model.as_deref() {
-            settings["advisorModel"] = json!(model);
-        }
-        return format!("{settings}\n");
-    }
-    let Some(model) = target.advisor_model.as_deref() else {
-        return match coding {
-            Some(policy) => coding_settings_json(policy),
-            None => format!("{}\n", json!({ "plansDirectory": PLANS_DIRECTORY })),
-        };
-    };
     let mut settings = match coding {
+        // ADR 0055: deny every built-in name as a second wall.
+        Some(policy) if policy.is_bound() => coding::bound_settings_value(),
         Some(policy) => coding::coding_settings_value(policy),
         None => json!({ "plansDirectory": PLANS_DIRECTORY }),
     };
-    settings["advisorModel"] = json!(model);
+    if let Some(model) = target.advisor_model.as_deref() {
+        settings["advisorModel"] = json!(model);
+    }
+    if target.reasoning_summaries {
+        settings["showThinkingSummaries"] = json!(true);
+    }
     format!("{settings}\n")
 }
 
@@ -847,6 +846,7 @@ pub(crate) mod tests_exports {
             feature_class: None,
             coding: None,
             advisor_model: None,
+            reasoning_summaries: false,
         }
     }
 
@@ -884,6 +884,8 @@ mod generation_tests;
 mod golden_tests;
 #[cfg(test)]
 mod image_tests;
+#[cfg(test)]
+mod summaries_tests;
 
 #[cfg(test)]
 mod tests {
@@ -913,6 +915,7 @@ mod tests {
             feature_class: None,
             coding: None,
             advisor_model: None,
+            reasoning_summaries: false,
         }
     }
 
