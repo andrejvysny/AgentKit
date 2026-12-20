@@ -159,3 +159,20 @@ async fn plain_answers_turns_without_tools_and_turns_with_calls_are_not_reported
     assert_eq!(*called.requests.lock().unwrap(), 2);
     assert_eq!(called.intent_warnings().await, 0);
 }
+
+#[tokio::test]
+async fn a_tool_less_reask_is_not_reported() {
+    // An empty stop with no calls gets the tool-less re-ask; its reply could
+    // not have called a tool.
+    let turn = Turn::run(vec![Some(""), Some(ANNOUNCED)], true).await;
+    assert_eq!(*turn.requests.lock().unwrap(), 2);
+    let reasons: Vec<Value> = turn
+        .warnings()
+        .await
+        .into_iter()
+        .filter(|data| data["code"] == "retry_pass")
+        .map(|data| data["reason"].clone())
+        .collect();
+    assert_eq!(reasons, vec![json!("empty_response")]);
+    assert_eq!(turn.intent_warnings().await, 0);
+}

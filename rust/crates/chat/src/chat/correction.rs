@@ -101,6 +101,8 @@ struct Pass {
     /// without `content` leaves `content` blank while the reply kept the
     /// streamed text.
     final_empty: bool,
+    /// The pass offered tools (a tool-less re-ask did not).
+    tools_offered: bool,
 }
 impl ChatSession {
     pub async fn execute(mut self) -> ChatResult<()> {
@@ -330,6 +332,7 @@ impl ChatSession {
             .next_seq(&self.context.task.task_id)
             .await?;
         options.max_tool_iterations = iterations;
+        let tools_offered = !registry.is_empty();
         let mut handle = agentkit_core::run_chat(options, self.provider.clone(), registry);
         let mut core_run =
             agentkit_governance::OwnedCoreRun::new(&self.context.store, handle.result);
@@ -395,15 +398,17 @@ impl ChatSession {
             finish_reason,
             iterations: result.iterations,
             final_empty,
+            tools_offered,
         })
     }
-    /// Measure only (no re-ask): the turn had tools, called none, and its
-    /// final reply, ended by the model, announces a next step.
+    /// Measure only (no re-ask): the final pass had tools, the turn called
+    /// none, and its final reply, ended by the model, announces a next step.
     fn intent_without_action(&self, pass: &Pass, staged: &HashSet<String>) -> bool {
         pass.terminal == Terminal::Completed
             && !pass.suspended
             && pass.finish_reason.as_deref() == Some("stop")
             && !staged.is_empty()
+            && pass.tools_offered
             && pass.tool_calls == 0
             && intent::announces_action(&pass.content)
     }
