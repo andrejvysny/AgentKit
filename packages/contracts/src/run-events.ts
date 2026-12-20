@@ -377,9 +377,9 @@ export type AiRunToolFailedEvent = Static<typeof AiRunToolFailedEventSchema>;
  *   cut at the limit again fails the run (`output_exhausted`) instead.
  *   Never for a step-limit (`max_iterations`) or `repeated_failure` end.
  * - `intent_without_action` — emitted by the Rust chat host, measure only: the
- *   turn had tools, made no tool call, and its final reply (a `stop` end)
- *   announces a next step ("Let me check the logs.", "Najprv vytvorím
- *   scénu…") that nothing ran. Not re-asked; a consumer may offer the user a
+ *   turn had tools, made no tool call, and the final sentence of its final
+ *   reply (a `stop` end) announces an operation on the environment ("Let me
+ *   check the logs.", "Najprv vytvorím scénu…") that nothing ran. Not re-asked; a consumer may offer the user a
  *   Continue action. Questions, offers, refusals and replies that wait for
  *   the user are not reported.
  * - `emulated_tool_call` — host-emitted. The runtime does not produce it, but
