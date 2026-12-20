@@ -257,12 +257,11 @@ impl PackEnv {
                         && read.get("lines").and_then(Value::as_u64)
                             == Some(crate::truncate::split_lines(&snapshot.text).len() as u64)
                 })
-        }) {
-            if let Some(entry) = cache.entries.remove(index) {
-                let result = entry.1.clone();
-                cache.entries.push_front(entry);
-                return Ok(result);
-            }
+        }) && let Some(entry) = cache.entries.remove(index)
+        {
+            let result = entry.1.clone();
+            cache.entries.push_front(entry);
+            return Ok(result);
         }
         // A partial, masked, clipped or otherwise stale result is not enough
         // to retain source bytes for a later write proposal.
