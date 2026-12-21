@@ -23,11 +23,16 @@
 //! `WorkspaceRepository` held in memory (ADR 0038), with its own suite.
 //! [`FakeSandboxBackend`] is its scriptable `SandboxBackend` with scripted
 //! faults; the backend suite runs on it.
+//! [`InMemoryHostOperationRepository`] is the hosts context's operation
+//! journal held in memory and [`FakeHostTransport`] its scriptable
+//! `HostTransport` (ADR 0058); each runs its own suite.
 
 mod admission_memory;
 pub mod cache_provider;
 pub mod conformance;
 pub mod context_fixtures;
+mod host_memory;
+mod host_transport;
 mod mcp_memory;
 mod mem_embedder;
 mod mem_index;
@@ -41,6 +46,11 @@ mod session_memory;
 mod workspace_memory;
 
 pub use admission_memory::InMemoryAdmissionRepository;
+pub use host_memory::InMemoryHostOperationRepository;
+pub use host_transport::{
+    FakeHostConfig, FakeHostTransport, HostEffect, HostProgram, HostProgramEnd,
+    UNSCRIPTED_COMMAND_EXIT,
+};
 pub use mcp_memory::{
     InMemoryMcpConfigFixture, InMemoryMcpConfigRepository, InMemoryMcpConfigRepositoryError,
 };

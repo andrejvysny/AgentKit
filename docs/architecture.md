@@ -3,7 +3,7 @@
 This document describes the tree as it is today. Behaviour that is not
 stated here is specified in the [ADRs](adr) and in [`docs/rust/`](rust).
 
-The production backend runs entirely in Rust (`rust/crates/`, 37 crates: 36
+The production backend runs entirely in Rust (`rust/crates/`, 38 crates: 37
 classified in `LAYERS` plus the dev-only `agentkit-testkit`,
 [ADR 0021](adr/0021-layered-crate-architecture.md)). TypeScript is the API
 surface around it:
@@ -57,6 +57,7 @@ ADR 0053 records this divergence from the target architecture.
 | 3 | `agentkit-agents` | Agent definitions, teammates, subagents and the review advisor (`advisor_review`, Watchdog) |
 | 3 | `agentkit-memory` | Long-term memory: records, supersession, the `MemoryRepository`, `RetrievalIndex`, `Embedder` and `Reranker` ports, `MemoryService` ([ADR 0035](adr/0035-long-term-memory.md)); no SQL |
 | 3 | `agentkit-workspaces` | Sandbox workspaces: workspace, member, operation projection, network grant and request types, closed network presets (named bundles of exact HTTPS grants: pip, npm, cargo, GitHub), the `SandboxBackend` and `WorkspaceRepository` ports and the `WorkspaceService` over them ([ADR 0038](adr/0038-agent-sandbox-workspaces.md)); the pure git-export patch validator, repository path rules, tree-id function and clone record ([ADR 0055](adr/0055-native-coding-turns-in-the-sandbox.md) §4, §5); no SQL, no backend, no git process |
+| 3 | `agentkit-hosts` | Remote hosts the owner connects over SSH: host target, pin, credential and path types, the `HostTransport`, `HostCredentialSource` and `HostOperationRepository` ports and the `HostService` over them, which journals every command and write before sending it and keeps a lost link's outcome uncertain until the host's evidence or the owner settles it ([ADR 0058](adr/0058-remote-host-execution-target.md)); declares no containment and cooperative writer coordination; no SQL, no SSH, no key store |
 | 3 | `agentkit-native-exec` | Durable executor for vendor agent runtimes: `NativeAgentExecutor`, `NativeDispatchExecutor`, one owned process per attempt |
 | 4 | `agentkit-store` | SQLite actor: tasks, attempts, leases, event log, conversations, sessions, native ledgers; the TypeScript-database importer lives inside it behind the `ts-import` feature ([ADR 0024](adr/0024-repository-ports.md)) |
 | 4 | `agentkit-providers` | Concrete LLM provider adapters and provider HTTP plumbing |
@@ -98,6 +99,7 @@ Layer-3 contexts may depend only on the contexts `CONTEXT_DEPS` lists (R2):
 | `agentkit-agents` | engine, governance, sessions, chat |
 | `agentkit-memory`, `agentkit-native-exec` | engine, sessions |
 | `agentkit-workspaces` | engine |
+| `agentkit-hosts` | none |
 
 In the tree today governance and sessions both depend on engine only
 (governance uses sessions as a dev-dependency); chat and agents depend on

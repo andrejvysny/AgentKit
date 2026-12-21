@@ -1190,6 +1190,7 @@ impl State {
         self.emit("run.progress", json!({"phase":phase,"step":self.iteration}))
             .await
     }
+    #[allow(clippy::too_many_arguments)]
     async fn tools(
         &mut self,
         registry: &ToolRegistry,

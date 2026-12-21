@@ -21,24 +21,27 @@ impl ChatProvider for Provider {
             name: name.into(),
             arguments_json: args.into(),
         };
-        let event = if self.turns.fetch_add(1, Ordering::SeqCst) == 0 {
-            ProviderEvent::Completed {
+        // One call per step: a malformed call refuses its whole batch, so
+        // each outcome class needs a step of its own.
+        let calls = [
+            call("c1", "echo", r#"{"text":"secret-argument"}"#),
+            call("c2", "missing", "{}"),
+            call("c3", "echo", "{not json"),
+            call("c4", "echo", "{}"),
+            call("c5", "boom", "{}"),
+        ];
+        let turn = self.turns.fetch_add(1, Ordering::SeqCst);
+        let event = match calls.into_iter().nth(turn) {
+            Some(call) => ProviderEvent::Completed {
                 content: String::new(),
-                tool_calls: vec![
-                    call("c1", "echo", r#"{"text":"secret-argument"}"#),
-                    call("c2", "missing", "{}"),
-                    call("c3", "echo", "{not json"),
-                    call("c4", "echo", "{}"),
-                    call("c5", "boom", "{}"),
-                ],
+                tool_calls: vec![call],
                 finish_reason: "tool_calls".into(),
-            }
-        } else {
-            ProviderEvent::Completed {
+            },
+            None => ProviderEvent::Completed {
                 content: "done".into(),
                 tool_calls: vec![],
                 finish_reason: "stop".into(),
-            }
+            },
         };
         Box::pin(futures_util::stream::iter([Ok(event)]))
     }
@@ -91,6 +94,7 @@ async fn events(records: bool) -> Vec<Value> {
                 ..Default::default()
             },
             tool_call_records: records,
+            max_tool_iterations: 6,
             ..Default::default()
         },
         Arc::new(Provider {

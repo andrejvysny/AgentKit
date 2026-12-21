@@ -920,20 +920,20 @@ async fn prepare_write_arguments(
                 format!("content segment {} must be an object", index + 1),
             )
         })?;
-        if segment.len() == 1 {
-            if let Some(text) = segment.get("text").and_then(Value::as_str) {
-                assembled.push_str(text);
-                if assembled.len() > env.limits.write_max_bytes {
-                    return Err(CodingError::new(
-                        "content_too_large",
-                        format!(
-                            "content exceeds {}",
-                            format_size(env.limits.write_max_bytes)
-                        ),
-                    ));
-                }
-                continue;
+        if segment.len() == 1
+            && let Some(text) = segment.get("text").and_then(Value::as_str)
+        {
+            assembled.push_str(text);
+            if assembled.len() > env.limits.write_max_bytes {
+                return Err(CodingError::new(
+                    "content_too_large",
+                    format!(
+                        "content exceeds {}",
+                        format_size(env.limits.write_max_bytes)
+                    ),
+                ));
             }
+            continue;
         }
         let path = segment
             .get("source_path")

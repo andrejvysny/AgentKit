@@ -1,0 +1,29 @@
+[package]
+name = "agentkit-hosts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "AgentKit hosts context: remote host types, the HostTransport, HostCredentialSource and HostOperationRepository ports and the host service (no SSH, no storage)"
+repository = "https://github.com/andrejvysny/AgentKit"
+readme = "../../../README.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The `Runtime` port is the service's clock.
+agentkit-kernel = { workspace = true }
+async-trait.workspace = true
+thiserror.workspace = true
+# The drop guard of a run or write settles its journal row on the current
+# runtime when the caller's future is dropped.
+tokio.workspace = true
+# Key material is wiped when a credential is dropped (ADR 0058 §2).
+zeroize.workspace = true
+
+[dev-dependencies]
+# Integration tests only (`tests/`): the in-memory repository twin and the
+# fake transport. A unit test would compile this crate twice.
+agentkit-testkit = { workspace = true }
