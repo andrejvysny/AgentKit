@@ -176,6 +176,9 @@ impl Tool for DirectWriteTool {
     fn prepares_arguments(&self) -> bool {
         self.inner.prepares_arguments()
     }
+    fn prepared_input_schema(&self) -> Option<Value> {
+        self.inner.prepared_input_schema()
+    }
     async fn prepare_arguments(
         &self,
         context: ToolContext,
@@ -452,6 +455,9 @@ impl Tool for GuardedTool {
     }
     fn prepares_arguments(&self) -> bool {
         self.tool.prepares_arguments()
+    }
+    fn prepared_input_schema(&self) -> Option<Value> {
+        self.tool.prepared_input_schema()
     }
     async fn prepare_arguments(
         &self,

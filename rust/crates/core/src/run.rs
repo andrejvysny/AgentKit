@@ -42,8 +42,13 @@ fn normalize_literal_write_call(
     if encoding.as_str() != Some("angle-escape-v1") {
         return Err("content_encoding must be the advertised angle-escape-v1 encoding".into());
     }
-    match object.get_mut("content") {
-        Some(Value::String(content)) => {
+    let field = if object.contains_key("segments") {
+        "segments"
+    } else {
+        "content"
+    };
+    match object.get_mut(field) {
+        Some(Value::String(content)) if field == "content" => {
             let decoded = decode_angle_escaped_literal(content)?;
             object.insert("content".into(), Value::String(decoded));
         }
@@ -62,9 +67,7 @@ fn normalize_literal_write_call(
             }
         }
         _ => {
-            return Err(
-                "content must be a string or segment array when content_encoding is set".into(),
-            );
+            return Err("content or segments must be present when content_encoding is set".into());
         }
     }
     call.arguments_json = crate::envelope::stringify(&args);
