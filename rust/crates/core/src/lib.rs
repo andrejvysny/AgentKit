@@ -30,6 +30,7 @@ mod recommender;
 mod redaction;
 mod registry;
 mod run;
+mod text_write;
 mod tool_execution;
 mod tool_record;
 mod toolset;
@@ -171,6 +172,7 @@ pub use recommender::{
 };
 pub use registry::{RegistryError, ToolRegistry};
 pub use run::{RunEventGate, RunHandle, RunOptions, RunResult, Terminal, run_chat};
+pub use text_write::prepare_text_final_newline;
 pub use tokio_util::sync::CancellationToken;
 pub use tool_execution::dedupe as dedupe_tool_call_ids;
 pub use types::*;

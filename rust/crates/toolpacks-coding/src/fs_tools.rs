@@ -12,7 +12,7 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
-use agentkit_core::{Tool, ToolContext};
+use agentkit_core::{Tool, ToolContext, prepare_text_final_newline};
 
 use crate::apply_patch::{FileOp, Hunk, apply_hunks, parse_hunks, parse_patch};
 use crate::args::{as_record, opt_bool, opt_int, opt_root_dir, opt_string, req_string};
@@ -879,10 +879,20 @@ async fn prepare_write_arguments(
             "write_file arguments must be an object",
         )
     })?;
+    if object.contains_key("final_newline")
+        && (object.contains_key("segments") || object.contains_key("source_ranges"))
+    {
+        return Err(CodingError::new(
+            "invalid_arguments",
+            "final_newline is only for literal content; include the desired ending in the exact segments",
+        ));
+    }
     match (object.get("content"), object.get("segments")) {
         // The plain form, or the canonical form this preparer produced
         // before (a replay prepares again).
         (Some(Value::String(_)), None) => {
+            prepare_text_final_newline(object)
+                .map_err(|error| CodingError::new("invalid_arguments", error.message))?;
             if let Some(ranges) = object.get("source_ranges") {
                 validate_source_ranges(object["content"].as_str().unwrap_or_default(), ranges)?;
             }
@@ -1219,7 +1229,9 @@ pub fn write_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
          instead. To build a file from exact lines of files you read completely, send segments \
          instead of content; the approval preview shows the assembled file. For literal \
          tool-call markup, set content_encoding to angle-escape-v1 and replace every &, <, and > \
-         with &amp;, &lt;, and &gt; (& first); the host decodes it once. Returns the new sha256.",
+         with &amp;, &lt;, and &gt; (& first); the host decodes it once. For literal content, \
+         set final_newline to lf, crlf or none when the request specifies the ending. For segments, \
+         include the exact ending in the segments. Returns the new sha256.",
         format_size(env.limits.write_max_bytes),
     );
     let env = Arc::clone(env);
@@ -1279,6 +1291,11 @@ pub fn write_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
                         "type": "string",
                         "enum": ["angle-escape-v1"],
                         "description": "Set angle-escape-v1 to send literal tool-call markup: encode every ampersand, less-than sign and greater-than sign in the written characters as &amp;, &lt; and &gt;, ampersands first. The host decodes once and refuses malformed or unknown entities. Omit it for ordinary files.",
+                    },
+                    "final_newline": {
+                        "type": "string",
+                        "enum": ["lf", "crlf", "none"],
+                        "description": "Only with literal content. If requested, lf or crlf adds the specified ending when missing. A conflicting ending is refused. none requires no final newline. Omit to keep the literal bytes. With segments, put the exact ending in the segments.",
                     },
                 },
                 "required": ["file_path"],
@@ -1356,6 +1373,12 @@ pub fn write_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
                     return Err(CodingError::new(
                         "invalid_arguments",
                         "content_encoding was not normalized before write_file execution",
+                    ));
+                }
+                if input.contains_key("final_newline") {
+                    return Err(CodingError::new(
+                        "invalid_arguments",
+                        "final_newline was not prepared before write_file execution",
                     ));
                 }
                 if input.contains_key("segments") {

@@ -1154,6 +1154,7 @@ pub fn agentkit_core::openai_dialect() -> agentkit_core::Dialect
 pub fn agentkit_core::output_tools(alloc::rcs::arc::Arc<dyn agentkit_core::OutputStore>, alloc::rcs::arc::Arc<dyn agentkit_core::SessionTree>) -> alloc::vec::Vec<alloc::rcs::arc::Arc<dyn agentkit_core::Tool>>
 pub fn agentkit_core::plan_breakpoints(&agentkit_core::CacheCapability, &agentkit_core::BreakpointShape, agentkit_core::CacheTtl) -> alloc::vec::Vec<agentkit_core::Breakpoint>
 pub fn agentkit_core::policy_tool_choice(&agentkit_contracts::dto::ai_model_tool_profile::AiModelToolProfile, &agentkit_core::ToolChoice) -> (agentkit_core::ToolChoice, alloc::vec::Vec<agentkit_core::ProfileNote>)
+pub fn agentkit_core::prepare_text_final_newline(&mut serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<(), agentkit_core::CoreError>
 pub fn agentkit_core::present_history(&agentkit_core::Dialect, alloc::vec::Vec<agentkit_core::ChatMessage>) -> alloc::vec::Vec<agentkit_core::ChatMessage>
 pub fn agentkit_core::presented_description(&agentkit_core::ToolDefinition, agentkit_core::ExampleLane) -> alloc::string::String
 pub fn agentkit_core::read_output_definition() -> agentkit_core::ToolDefinition
