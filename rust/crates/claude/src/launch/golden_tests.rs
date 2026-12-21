@@ -1,7 +1,9 @@
 //! Byte-identity goldens for the host launch shapes (ADR 0055 acceptance
 //! 4): the bound Coding branch must leave every host-mode Coding and Chat
 //! launch exactly as it was. The digests below were captured on the tree
-//! before the bound branch existed.
+//! before the bound branch existed, then re-captured after its merge with
+//! caa5c77, which deliberately pins `plansDirectory` in every launch and
+//! asks before Bash in plan mode. Argv, env and fingerprints did not change.
 
 use std::path::PathBuf;
 
@@ -76,37 +78,37 @@ fn host_launch_shapes_are_byte_identical_to_before_the_bound_branch() {
     let expected: &[(&str, &str, &str)] = &[
         (
             "plainChat",
-            "974a32b050552b96030b18ef364b982b91df3a726bfa476c76706e91da42eda8",
+            "078df9d4bb45f3f9fa2e709b2bdd75f0ed2fdb05117c24af301c4f4a23c0da4e",
             "710f9c96e91319c582503c27df1bb106822006386f3a97502c491943f5534fee",
         ),
         (
             "ownedMcpChat",
-            "2f38a0520a133fb48ebdf76c727b9b242002c5d8eb23eb3333454c6d9d802090",
+            "2aeb8520f559d1002841a749bfe96109b161d9c34140c8d0d1d33a0b44de9691",
             "7b1d14a403ced353f99389607685c0447e98098457abb58f8dfcd0add8baede5",
         ),
         (
             "coding.ask",
-            "1cb9bbc9c7ed215fdb7c72c7bc6241a749fbd14529ca5f5dc9c74988bc5173bd",
+            "7c989d6e91f919ab1f8a1b0afe9c216fb969e2d603f202fe59f9f69d6d5c21c2",
             "e02104088a0c96092edda8951742dbda5184c5d02cdd515a1c19f65a7d5759c3",
         ),
         (
             "coding.autoEdit",
-            "d35842a22481eacd13cccb6785dc4cea34c37b556abc1295ae9d3c8dced22b01",
+            "920bebe9f855b1cd014eac5132debc7830fdabde24045030e33fb8628429b77a",
             "6223bc2e7fca980722f4a7e8d7fc25f177d2a39f7b46b3489b57595b2235acad",
         ),
         (
             "coding.fullAuto",
-            "5ecdb584a361c12ac93c90527263e6e09161496eb98dba98b7eb473a1b45c184",
+            "f1a881c0e6707c5057bf8d47c2722ed101cbb2c1124adcbd2d90f12acb57074f",
             "3b10d777472730e17f4331bc3822984b3a7251a1ea909ce080d097bdd6bfe0cb",
         ),
         (
             "coding.plan",
-            "6323bd4ae91a6252b0622fd171ec7d3cc9c59537e976864db021df0f0ac90ee9",
+            "79d3304e21f050d38e55fee5861bb01810a1b135785f271f71cc732839acfa36",
             "5986eec468227fe5ea403e9b95146f12542adcc2d091a42f33e0c0596a7b0999",
         ),
         (
             "coding.deny",
-            "55fc53a2fbe417599b3accf703af5454d594c10417c303bec2d92c96deecd70b",
+            "053fff6d262f62b8e0034d0b975b6718ae3de4dc13908632ab3ed156851cafaa",
             "6223bc2e7fca980722f4a7e8d7fc25f177d2a39f7b46b3489b57595b2235acad",
         ),
     ];

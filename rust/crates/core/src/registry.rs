@@ -29,6 +29,9 @@ pub struct RegistryError {
 struct Entry {
     tool: Arc<dyn Tool>,
     validator: agentkit_contracts::SchemaValidator,
+    /// The canonical argument shape after preparation, when it differs
+    /// from the model-facing schema ([`Tool::prepared_input_schema`]).
+    prepared: Option<agentkit_contracts::SchemaValidator>,
 }
 /// The session's frozen tool surface (roadmap 1.3): the definitions sent
 /// every turn, in manifest order, whatever the contributors answer now.
@@ -107,6 +110,21 @@ impl ToolRegistry {
                 &format!("Invalid inputSchema for tool \"{name}\": {cause}"),
             )
         })?;
+        let prepared = match tool.prepared_input_schema() {
+            Some(prepared) => {
+                let schema = prepare_schema(&prepared, name, 1, &mut 0)?;
+                Some(
+                    agentkit_contracts::compile_tool_schema(&schema).map_err(|cause| {
+                        error(
+                            "schema_invalid",
+                            name,
+                            &format!("Invalid prepared input schema for tool \"{name}\": {cause}"),
+                        )
+                    })?,
+                )
+            }
+            None => None,
+        };
         for (alias, canonical) in tool.arg_aliases() {
             self.aliases.add_for_tool(name, &alias, &canonical);
         }
@@ -117,7 +135,14 @@ impl ToolRegistry {
             self.declared.insert(name.clone(), toolset.to_owned());
         }
         self.order.push(name.clone());
-        self.tools.insert(name.clone(), Entry { tool, validator });
+        self.tools.insert(
+            name.clone(),
+            Entry {
+                tool,
+                validator,
+                prepared,
+            },
+        );
         Ok(())
     }
     /// Register `tool_search`, `tool_describe` and `tool_call`, bound to this
@@ -512,15 +537,27 @@ impl ToolRegistry {
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
         self.tools.get(name).map(|entry| entry.tool.clone())
     }
+    /// Schema errors for `args`, judged by the model-facing schema. A tool
+    /// with a prepared schema also accepts its canonical, prepared shape;
+    /// the errors reported are the model-facing ones.
     pub fn validate_input(&self, name: &str, args: &Value) -> Vec<String> {
         self.tools
             .get(name)
             .map(|entry| {
-                entry
+                let errors: Vec<String> = entry
                     .validator
                     .iter_errors(args)
                     .map(|err| format!("{}: {err}", err.instance_path))
-                    .collect()
+                    .collect();
+                if !errors.is_empty()
+                    && entry
+                        .prepared
+                        .as_ref()
+                        .is_some_and(|prepared| prepared.iter_errors(args).next().is_none())
+                {
+                    return Vec::new();
+                }
+                errors
             })
             .unwrap_or_default()
     }

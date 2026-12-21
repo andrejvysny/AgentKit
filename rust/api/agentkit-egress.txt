@@ -1,9 +1,11 @@
 pub mod agentkit_egress
 pub enum agentkit_egress::DenialReason
 pub agentkit_egress::DenialReason::BlockedAddress
+pub agentkit_egress::DenialReason::HostBudget
 pub agentkit_egress::DenialReason::Limit
 pub agentkit_egress::DenialReason::NotGranted
 pub agentkit_egress::DenialReason::SniMismatch
+pub agentkit_egress::DenialReason::TotalBudget
 impl agentkit_egress::DenialReason
 pub fn agentkit_egress::DenialReason::as_str(self) -> &'static str
 impl core::fmt::Display for agentkit_egress::DenialReason
@@ -32,6 +34,7 @@ pub agentkit_egress::DenialRecord::port: u16
 pub agentkit_egress::DenialRecord::reason: agentkit_egress::DenialReason
 pub agentkit_egress::DenialRecord::seq: u64
 pub struct agentkit_egress::EgressConfig
+pub agentkit_egress::EgressConfig::budget_window: core::time::Duration
 pub agentkit_egress::EgressConfig::connect_timeout: core::time::Duration
 pub agentkit_egress::EgressConfig::denial_buffer: usize
 pub agentkit_egress::EgressConfig::extra_blocked: alloc::vec::Vec<agentkit_egress::IpNet>
@@ -40,6 +43,8 @@ pub agentkit_egress::EgressConfig::head_timeout: core::time::Duration
 pub agentkit_egress::EgressConfig::max_bytes_per_tunnel: u64
 pub agentkit_egress::EgressConfig::max_pending: usize
 pub agentkit_egress::EgressConfig::max_tunnels: usize
+pub agentkit_egress::EgressConfig::max_upload_bytes_per_host: u64
+pub agentkit_egress::EgressConfig::max_upload_bytes_total: u64
 pub agentkit_egress::EgressConfig::tunnel_lifetime: core::time::Duration
 impl agentkit_egress::EgressConfig
 pub fn agentkit_egress::EgressConfig::validate(&self) -> core::result::Result<(), agentkit_egress::EgressError>
@@ -71,6 +76,7 @@ pub agentkit_egress::EgressStats::accept_errors: u64
 pub agentkit_egress::EgressStats::bad_requests: u64
 pub agentkit_egress::EgressStats::bytes_down: u64
 pub agentkit_egress::EgressStats::bytes_up: u64
+pub agentkit_egress::EgressStats::closed_budget: u64
 pub agentkit_egress::EgressStats::closed_bytes: u64
 pub agentkit_egress::EgressStats::closed_lifetime: u64
 pub agentkit_egress::EgressStats::closed_revoked: u64

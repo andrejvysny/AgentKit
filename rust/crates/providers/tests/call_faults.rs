@@ -1,6 +1,7 @@
 //! TU-09 and TU-12 on the chat-completions and Responses stream parsers: a
 //! call with bad JSON, an empty name or an empty id still reaches the run loop
-//! and gets a failure result; results of one turn follow in call order.
+//! and gets a failure result; results of one turn follow in call order. A
+//! malformed call refuses the rest of its batch too (core `run.rs`).
 //! The Anthropic parser has the same fixtures in OneMind (`stream_tests.rs`).
 use agentkit_core::*;
 use agentkit_providers::*;
@@ -275,7 +276,8 @@ async fn chat_completions_results_follow_call_order_with_a_failure_between() {
         })
         .collect();
     assert_eq!(ids, ["c1", "c2", "c3"]);
-    assert_eq!(data(&run, "run.tool.failed").len(), 1);
+    // One malformed call refuses its whole batch, so every call fails.
+    assert_eq!(data(&run, "run.tool.failed").len(), 3);
 }
 
 #[tokio::test]
@@ -301,5 +303,6 @@ async fn responses_results_follow_call_order_with_a_failure_between() {
         })
         .collect();
     assert_eq!(ids, ["c1", "c2", "c3"]);
-    assert_eq!(data(&run, "run.tool.failed").len(), 1);
+    // One malformed call refuses its whole batch, so every call fails.
+    assert_eq!(data(&run, "run.tool.failed").len(), 3);
 }

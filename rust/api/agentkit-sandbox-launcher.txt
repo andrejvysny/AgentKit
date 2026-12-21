@@ -3,8 +3,20 @@ pub enum agentkit_sandbox_launcher::ConfigError
 pub agentkit_sandbox_launcher::ConfigError::Invalid(alloc::string::String)
 pub agentkit_sandbox_launcher::ConfigError::Parse(serde_json::error::Error)
 pub agentkit_sandbox_launcher::ConfigError::Read(core::io::error::Error)
+pub enum agentkit_sandbox_launcher::OciRuntime
+pub agentkit_sandbox_launcher::OciRuntime::Crun
+pub agentkit_sandbox_launcher::OciRuntime::Runc
+pub agentkit_sandbox_launcher::OciRuntime::Runsc
+impl agentkit_sandbox_launcher::OciRuntime
+pub fn agentkit_sandbox_launcher::OciRuntime::name(self) -> &'static str
+pub enum agentkit_sandbox_launcher::OciRuntimeChoice
+pub agentkit_sandbox_launcher::OciRuntimeChoice::Auto
+pub agentkit_sandbox_launcher::OciRuntimeChoice::Fixed(agentkit_sandbox_launcher::OciRuntime)
+impl<'de> serde_core::de::Deserialize<'de> for agentkit_sandbox_launcher::OciRuntimeChoice
+pub fn agentkit_sandbox_launcher::OciRuntimeChoice::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub enum agentkit_sandbox_launcher::StartupError
 pub agentkit_sandbox_launcher::StartupError::Listen(core::io::error::Error)
+pub agentkit_sandbox_launcher::StartupError::Runtime(alloc::string::String)
 pub agentkit_sandbox_launcher::StartupError::Serve(core::io::error::Error)
 pub agentkit_sandbox_launcher::StartupError::SocketDir(alloc::string::String)
 pub agentkit_sandbox_launcher::StartupError::State(alloc::string::String)
@@ -17,6 +29,7 @@ pub agentkit_sandbox_launcher::Config::listen_socket: std::path::PathBuf
 pub agentkit_sandbox_launcher::Config::max_connections: usize
 pub agentkit_sandbox_launcher::Config::max_containers: usize
 pub agentkit_sandbox_launcher::Config::name_prefix: alloc::string::String
+pub agentkit_sandbox_launcher::Config::oci_runtime: core::option::Option<agentkit_sandbox_launcher::OciRuntimeChoice>
 pub agentkit_sandbox_launcher::Config::retained_images: alloc::vec::Vec<agentkit_sandbox_launcher::config::RetainedImage>
 pub agentkit_sandbox_launcher::Config::runtime_socket: std::path::PathBuf
 pub agentkit_sandbox_launcher::Config::server_gid: u32
