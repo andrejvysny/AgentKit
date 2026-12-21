@@ -138,6 +138,20 @@ async fn every_call_gets_exactly_one_result_in_call_order(
     driven
 }
 
+/// The mixed fixtures hold a truncated call, so the whole batch is refused
+/// (core `run.rs`): every call is answered as invalid JSON and no tool runs.
+/// The per-class outcomes of single calls are covered by core `tool_records`.
+fn assert_whole_batch_refused(driven: &Driven, ids: &[&str]) {
+    for id in ids {
+        assert_eq!(
+            record_of(&driven.run, id)["outcomeClass"],
+            "invalid_json",
+            "{id} is refused with its batch"
+        );
+    }
+    assert!(driven.received.lock().unwrap().is_empty(), "no tool ran");
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn chat_completions_answers_malformed_unnamed_and_unknown_calls_once_each() {
     let driven = every_call_gets_exactly_one_result_in_call_order(
@@ -147,22 +161,7 @@ async fn chat_completions_answers_malformed_unnamed_and_unknown_calls_once_each(
         &MIXED_IDS,
     )
     .await;
-    let class = |id: &str| record_of(&driven.run, id)["outcomeClass"].clone();
-    assert_eq!(class("call_alias"), "ok");
-    assert_eq!(class("call_truncated"), "invalid_json");
-    assert_eq!(class("call_noname"), "invalid_structure");
-    assert_eq!(class("call_unknown"), "unknown_tool");
-    // `ok_after_repair`: succeeded after an earlier failure of the same tool.
-    assert_eq!(class("call_last"), "ok_after_repair");
-    // Only the two well-formed calls reached the tool; the rest were answered
-    // by the pipeline without running anything.
-    assert_eq!(
-        *driven.received.lock().unwrap(),
-        [
-            json!({"file_path":"a.txt","limit":5}),
-            json!({"file_path":"c.txt"})
-        ]
-    );
+    assert_whole_batch_refused(&driven, &MIXED_IDS);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -175,18 +174,7 @@ async fn responses_answers_malformed_and_unnamed_calls_once_each() {
         &ids,
     )
     .await;
-    let class = |id: &str| record_of(&driven.run, id)["outcomeClass"].clone();
-    assert_eq!(class("call_alias"), "ok");
-    assert_eq!(class("call_truncated"), "invalid_json");
-    assert_eq!(class("call_noname"), "invalid_structure");
-    assert_eq!(class("call_last"), "ok_after_repair");
-    assert_eq!(
-        *driven.received.lock().unwrap(),
-        [
-            json!({"file_path":"a.txt","limit":5}),
-            json!({"file_path":"c.txt"})
-        ]
-    );
+    assert_whole_batch_refused(&driven, &ids);
 }
 
 /// The `function_call_output` the provider was sent back for `id`.
