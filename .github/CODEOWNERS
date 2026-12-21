@@ -1,0 +1,15 @@
+# Paths that decide whether a change is checked. A change here needs the
+# owner's review once the branch rule "require review from code owners" is on.
+/.github/                           @andrejvysny
+/.claude/                           @andrejvysny
+/CLAUDE.md                          @andrejvysny
+/REVIEW.md                          @andrejvysny
+/scripts/check.sh                   @andrejvysny
+/scripts/gates.mjs                  @andrejvysny
+/scripts/merge.mjs                  @andrejvysny
+/scripts/hooks/                     @andrejvysny
+/scripts/known-failures.json        @andrejvysny
+/scripts/release/                   @andrejvysny
+/rust/scripts/check-arch.mjs        @andrejvysny
+/rust/scripts/arch-allowlist.json   @andrejvysny
+/rust/rust-toolchain.toml           @andrejvysny
