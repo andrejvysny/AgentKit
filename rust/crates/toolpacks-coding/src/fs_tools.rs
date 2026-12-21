@@ -879,36 +879,43 @@ async fn prepare_write_arguments(
             "write_file arguments must be an object",
         )
     })?;
-    match object.get("content") {
-        Some(Value::String(_)) => {
+    match (object.get("content"), object.get("segments")) {
+        // The plain form, or the canonical form this preparer produced
+        // before (a replay prepares again).
+        (Some(Value::String(_)), None) => {
             if let Some(ranges) = object.get("source_ranges") {
                 validate_source_ranges(object["content"].as_str().unwrap_or_default(), ranges)?;
             }
             return Ok(input);
         }
-        Some(Value::Array(_)) => {}
+        (None, Some(Value::Array(_))) => {}
+        (Some(_), Some(_)) | (None, None) => {
+            return Err(CodingError::new(
+                "invalid_arguments",
+                "send exactly one of content and segments: content for plain text, or segments to copy line ranges from files you read",
+            ));
+        }
         _ => {
             return Err(CodingError::new(
                 "invalid_arguments",
-                "content must be a string or an array of text and source-line segments",
+                "content must be a string and segments a list of pieces",
             ));
         }
     }
     let parts = object
-        .get("content")
-        .and_then(Value::as_array)
-        .cloned()
-        .ok_or_else(|| CodingError::new("invalid_arguments", "content segments are invalid"))?;
-    if parts.is_empty() || parts.len() > 64 {
+        .remove("segments")
+        .and_then(|value| value.as_array().cloned())
+        .ok_or_else(|| CodingError::new("invalid_arguments", "segments are invalid"))?;
+    if parts.is_empty() || parts.len() > WRITE_SEGMENTS_MAX {
         return Err(CodingError::new(
             "invalid_arguments",
-            "content must contain 1 to 64 segments",
+            format!("segments must hold 1 to {WRITE_SEGMENTS_MAX} pieces"),
         ));
     }
     if object.contains_key("source_ranges") {
         return Err(CodingError::new(
             "invalid_arguments",
-            "source_ranges is host-normalized provenance; omit it when sending content segments",
+            "source_ranges is host-normalized provenance; omit it when sending segments",
         ));
     }
     let mut assembled = String::new();
@@ -917,7 +924,7 @@ async fn prepare_write_arguments(
         let segment = part.as_object().ok_or_else(|| {
             CodingError::new(
                 "invalid_arguments",
-                format!("content segment {} must be an object", index + 1),
+                format!("segment {} must be an object", index + 1),
             )
         })?;
         if segment.len() == 1
@@ -941,7 +948,7 @@ async fn prepare_write_arguments(
             .ok_or_else(|| {
                 CodingError::new(
                     "invalid_arguments",
-                    format!("content segment {} needs text or source_path", index + 1),
+                    format!("segment {} needs text or source_path", index + 1),
                 )
             })?;
         let start = segment
@@ -958,7 +965,7 @@ async fn prepare_write_arguments(
             .ok_or_else(|| {
                 CodingError::new("invalid_arguments", "end_line must be at least start_line")
             })? as usize;
-        if segment.len() != 3 || end.saturating_sub(start) >= 1000 {
+        if segment.len() != 3 || (end - start) as u64 >= SOURCE_SEGMENT_LINES_MAX {
             return Err(CodingError::new(
                 "invalid_arguments",
                 "source segments require only source_path, start_line and end_line, with at most 1000 lines",
@@ -974,7 +981,7 @@ async fn prepare_write_arguments(
         }
         let content_start_byte = assembled.len();
         assembled.push_str(&lines[start - 1..end].concat());
-        if source_ranges.len() >= 64 {
+        if source_ranges.len() >= WRITE_SEGMENTS_MAX {
             return Err(CodingError::new(
                 "invalid_arguments",
                 "too many source ranges",
@@ -1148,19 +1155,71 @@ async fn verify_prepared_sources(
     Ok(())
 }
 
+/// Highest line number a source segment may name.
+const SOURCE_LINE_MAX: u64 = 10_000_000;
+/// Most lines one source segment may copy.
+const SOURCE_SEGMENT_LINES_MAX: u64 = 1000;
+/// Most segments in one write, and most source ranges it records.
+const WRITE_SEGMENTS_MAX: usize = 64;
+
+/// One segment is literal text alone, or a whole source line range.
+fn segment_is_well_formed(segment: &Value) -> bool {
+    let Some(object) = segment.as_object() else {
+        return false;
+    };
+    if object.len() == 1 && object.get("text").is_some_and(Value::is_string) {
+        return true;
+    }
+    let line = |key: &str| object.get(key).and_then(Value::as_u64).filter(|v| *v > 0);
+    object.len() == 3
+        && object.get("source_path").is_some_and(Value::is_string)
+        && match (line("start_line"), line("end_line")) {
+            (Some(start), Some(end)) => end >= start && end - start < SOURCE_SEGMENT_LINES_MAX,
+            _ => false,
+        }
+}
+
+/// What the write preparer hands on: the assembled text and the host's
+/// provenance for each copied range. The model never sees this schema.
+fn prepared_write_schema(write_max_bytes: usize) -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "file_path": { "type": "string" },
+            "content": { "type": "string" },
+            "source_ranges": {
+                "type": "array",
+                "maxItems": WRITE_SEGMENTS_MAX,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "source_path": { "type": "string", "minLength": 1, "maxLength": 4096 },
+                        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                        "start_line": { "type": "integer", "minimum": 1, "maximum": SOURCE_LINE_MAX },
+                        "end_line": { "type": "integer", "minimum": 1, "maximum": SOURCE_LINE_MAX },
+                        "content_start_byte": { "type": "integer", "minimum": 0, "maximum": write_max_bytes },
+                        "content_end_byte": { "type": "integer", "minimum": 0, "maximum": write_max_bytes }
+                    },
+                    "required": ["source_path", "sha256", "start_line", "end_line", "content_start_byte", "content_end_byte"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["file_path", "content"],
+        "additionalProperties": false
+    })
+}
+
 pub fn write_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
     let description = format!(
-        "Create a text file or replace the whole content of an existing one inside the \
-         workspace; parent directories are created, .git is refused, and content is at most {}. \
-         Overwriting a file requires that you read it completely in this session first, and is \
-         refused with file_changed if the file changed since. To preserve exact text from a fully \
-         read file while composing a new file, content may be an array of text and source-line \
-         segments; source ranges are 1-based and inclusive. \
-         Approval previews show the assembled content. For literal tool-call markup in text, set \
-         content_encoding to angle-escape-v1 and replace every &, <, and > in each text value with \
-         &amp;, &lt;, and &gt; respectively (escape & first). Decoding is strict and \
-         happens once before preview and execution; unknown or bare ampersands are refused. Leave \
-         content_encoding unset for ordinary file content. Returns the new sha256.",
+        "Use this to create a text file or replace the whole of an existing one inside the \
+         workspace; parent directories are created, .git is refused, and the file is at most {}. \
+         Overwriting requires that you read the file completely in this session first, and is \
+         refused with file_changed if it changed since. To change part of a file use edit_file \
+         instead. To build a file from exact lines of files you read completely, send segments \
+         instead of content; the approval preview shows the assembled file. For literal \
+         tool-call markup, set content_encoding to angle-escape-v1 and replace every &, <, and > \
+         with &amp;, &lt;, and &gt; (& first); the host decodes it once. Returns the new sha256.",
         format_size(env.limits.write_max_bytes),
     );
     let env = Arc::clone(env);
@@ -1178,71 +1237,109 @@ pub fn write_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
                         "description": "File to write, relative to the workspace root.",
                     },
                     "content": {
-                        "description": "Full new file content, or ordered text/source-line segments. Source ranges must be from a complete read still visible in this chat.",
-                        "anyOf": [
-                            { "type": "string" },
-                            {
-                                "type": "array",
-                                "minItems": 1,
-                                "maxItems": 64,
-                                "items": {
-                                    "oneOf": [
-                                        {
-                                            "type": "object",
-                                            "properties": { "text": { "type": "string" } },
-                                            "required": ["text"],
-                                            "additionalProperties": false
-                                        },
-                                        {
-                                            "type": "object",
-                                            "properties": {
-                                                "source_path": { "type": "string", "minLength": 1, "maxLength": 4096 },
-                                                "start_line": { "type": "integer", "minimum": 1 },
-                                                "end_line": { "type": "integer", "minimum": 1 }
-                                            },
-                                            "required": ["source_path", "start_line", "end_line"],
-                                            "additionalProperties": false
-                                        }
-                                    ]
-                                }
-                            }
-                        ]
+                        "type": "string",
+                        "description": "The whole new file. Send this or segments, not both.",
+                    },
+                    "segments": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": WRITE_SEGMENTS_MAX,
+                        "description": "The new file as ordered pieces, in place of content: each piece is literal characters or a line range copied exactly from a file you read completely in this chat.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "text": {
+                                    "type": "string",
+                                    "description": "Literal text for this piece; a text piece has no other field.",
+                                },
+                                "source_path": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 4096,
+                                    "description": "File to copy lines from, relative to the workspace root.",
+                                },
+                                "start_line": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": SOURCE_LINE_MAX,
+                                    "description": "First line to copy, 1-based.",
+                                },
+                                "end_line": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": SOURCE_LINE_MAX,
+                                    "description": "Last line to copy, inclusive; at most 1000 lines from start_line.",
+                                },
+                            },
+                            "required": [],
+                            "additionalProperties": false,
+                        },
                     },
                     "content_encoding": {
                         "type": "string",
                         "enum": ["angle-escape-v1"],
-                        "description": "For literal tool-call markup in content or text segments, set angle-escape-v1 and encode every ampersand, less-than sign, and greater-than sign in each text string as &amp;, &lt;, and &gt; respectively, escaping ampersands first. The host decodes once; malformed or unknown entities are refused. Omit for ordinary content.",
-                    },
-                    "source_ranges": {
-                        "type": "array",
-                        "maxItems": 64,
-                        "description": "Host-normalized provenance for source-line segments. Do not supply this with content segments; it is verified against complete visible reads and current file bytes at execution.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "source_path": { "type": "string", "minLength": 1, "maxLength": 4096 },
-                                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-                                "start_line": { "type": "integer", "minimum": 1 },
-                                "end_line": { "type": "integer", "minimum": 1 },
-                                "content_start_byte": { "type": "integer", "minimum": 0 },
-                                "content_end_byte": { "type": "integer", "minimum": 0 }
-                            },
-                            "required": ["source_path", "sha256", "start_line", "end_line", "content_start_byte", "content_end_byte"],
-                            "additionalProperties": false
-                        }
+                        "description": "Set angle-escape-v1 to send literal tool-call markup: encode every ampersand, less-than sign and greater-than sign in the written characters as &amp;, &lt; and &gt;, ampersands first. The host decodes once and refuses malformed or unknown entities. Omit it for ordinary files.",
                     },
                 },
-                "required": ["file_path", "content"],
+                "required": ["file_path"],
                 "additionalProperties": false,
             }),
             timeout_ms: env.limits.tool_timeout_ms,
-            examples: vec![json!({
-                "file_path": "docs/notes.md",
-                "content": "# Notes\n\nFirst line.\n",
-            })],
-            constraints: vec![],
+            examples: vec![
+                json!({
+                    "file_path": "docs/notes.md",
+                    "content": "# Notes\n\nFirst line.\n",
+                }),
+                json!({
+                    "file_path": "src/client_v2.rs",
+                    "segments": [
+                        { "text": "// Copied from client.rs.\n" },
+                        { "source_path": "src/client.rs", "start_line": 1, "end_line": 40 }
+                    ],
+                }),
+            ],
+            constraints: vec![
+                ConstraintSpec {
+                    constraint: agentkit_core::ToolConstraint {
+                        code: "write_content_or_segments".to_owned(),
+                        params: vec!["content".to_owned(), "segments".to_owned()],
+                        rule: "exactly one of content and segments is given".to_owned(),
+                        teaching_error: "write_content_or_segments: send exactly one of content and segments. Why: each describes the whole new file. Next: send content for plain text, or segments to copy line ranges from files you read.".to_owned(),
+                        violating_example: json!({
+                            "file_path": "a.txt",
+                            "content": "a",
+                            "segments": [{ "text": "b" }],
+                        }),
+                    },
+                    violated: |input| input.contains_key("content") == input.contains_key("segments"),
+                },
+                ConstraintSpec {
+                    constraint: agentkit_core::ToolConstraint {
+                        code: "write_segment_shape".to_owned(),
+                        params: vec![
+                            "text".to_owned(),
+                            "source_path".to_owned(),
+                            "start_line".to_owned(),
+                            "end_line".to_owned(),
+                        ],
+                        rule: "each segment is text alone, or source_path, start_line and end_line together, with end_line at least start_line and at most 1000 lines".to_owned(),
+                        teaching_error: "write_segment_shape: a segment is either text alone or source_path, start_line and end_line together. Why: a piece is literal text or one copied line range of at most 1000 lines. Next: split mixed pieces into a text segment and a source segment, and keep end_line at least start_line.".to_owned(),
+                        violating_example: json!({
+                            "file_path": "a.txt",
+                            "segments": [{ "text": "a", "source_path": "b.txt" }],
+                        }),
+                    },
+                    violated: |input| {
+                        input
+                            .get("segments")
+                            .and_then(Value::as_array)
+                            .is_some_and(|segments| !segments.iter().all(segment_is_well_formed))
+                    },
+                },
+            ],
             aliases: &[],
         },
+        prepared_write_schema(env.limits.write_max_bytes),
         {
             let env = Arc::clone(&env);
             move |ctx: ToolContext, raw: Value| {
@@ -1259,6 +1356,12 @@ pub fn write_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
                     return Err(CodingError::new(
                         "invalid_arguments",
                         "content_encoding was not normalized before write_file execution",
+                    ));
+                }
+                if input.contains_key("segments") {
+                    return Err(CodingError::new(
+                        "invalid_arguments",
+                        "segments were not prepared before write_file execution",
                     ));
                 }
                 let content = match input.get("content") {
@@ -2099,7 +2202,7 @@ mod tests {
         let context = h.context_with_live_reads("text-only", vec![]);
         let raw = json!({
             "file_path":"text.txt",
-            "content":[{"text":"first\r\n"},{"text":"λ second\n"}]
+            "segments":[{"text":"first\r\n"},{"text":"λ second\n"}]
         });
         let once = h
             .write_file
@@ -2143,7 +2246,7 @@ mod tests {
         let context = h.context_with_live_reads("copy-call", vec![live_read]);
         let raw = json!({
             "file_path":"copy.txt",
-            "content":[
+            "segments":[
                 {"text":"prefix\r\n"},
                 {"source_path":"source.txt","start_line":2,"end_line":2},
                 {"text":"\r\nend\n"}
@@ -2173,6 +2276,92 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn write_file_takes_exactly_one_of_content_and_segments() {
+        let h = Harness::new(CodingLimits::default());
+        let context = h.context_with_live_reads("both-call", vec![]);
+        for args in [
+            json!({"file_path":"a.txt","content":"a","segments":[{"text":"b"}]}),
+            json!({"file_path":"a.txt"}),
+        ] {
+            let error = h
+                .write_file
+                .prepare_arguments(context.clone(), args.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "invalid_arguments", "{args}");
+            assert!(
+                error
+                    .message
+                    .contains("exactly one of content and segments")
+            );
+            assert_eq!(
+                h.write_file.check_constraints(&args).as_deref(),
+                Some("write_content_or_segments")
+            );
+        }
+        assert!(!h.root.join("a.txt").exists());
+        h.env.dispose().await;
+        h.remove();
+    }
+
+    #[tokio::test]
+    async fn write_file_segments_are_text_alone_or_one_line_range() {
+        let h = Harness::new(CodingLimits::default());
+        for segment in [
+            json!({"text":"a","source_path":"b.txt"}),
+            json!({"source_path":"b.txt","start_line":3,"end_line":2}),
+            json!({"source_path":"b.txt","start_line":1,"end_line":1001}),
+            json!({"source_path":"b.txt","start_line":1}),
+        ] {
+            let args = json!({"file_path":"a.txt","segments":[segment.clone()]});
+            assert_eq!(
+                h.write_file.check_constraints(&args).as_deref(),
+                Some("write_segment_shape"),
+                "{segment}"
+            );
+        }
+        let fine = json!({"file_path":"a.txt","segments":[
+            {"text":"a"},
+            {"source_path":"b.txt","start_line":1,"end_line":1000}
+        ]});
+        assert_eq!(h.write_file.check_constraints(&fine), None);
+        h.env.dispose().await;
+        h.remove();
+    }
+
+    #[tokio::test]
+    async fn write_file_refuses_segments_that_were_never_prepared() {
+        let h = Harness::new(CodingLimits::default());
+        let context = h.context_with_live_reads("raw-call", vec![]);
+        let result = h
+            .write_file
+            .execute(
+                context,
+                json!({"file_path":"a.txt","segments":[{"text":"a"}]}),
+            )
+            .await
+            .unwrap();
+        assert!(!result.ok);
+        assert!(Harness::text(&result).contains("segments were not prepared"));
+        assert!(!h.root.join("a.txt").exists());
+        h.env.dispose().await;
+        h.remove();
+    }
+
+    #[test]
+    fn write_file_offers_segments_and_keeps_provenance_host_side() {
+        let h = Harness::new(CodingLimits::default());
+        let offered = &h.write_file.definition().input_schema["properties"];
+        assert!(offered.get("segments").is_some());
+        assert!(offered.get("source_ranges").is_none());
+        assert_eq!(offered["content"]["type"], "string");
+        let prepared = h.write_file.prepared_input_schema().unwrap();
+        assert!(prepared["properties"].get("source_ranges").is_some());
+        assert!(prepared["properties"].get("segments").is_none());
+        h.remove();
+    }
+
+    #[tokio::test]
     async fn write_file_source_ranges_require_the_full_visible_read() {
         let h = Harness::new(CodingLimits::default());
         h.put("source.txt", b"one\ntwo\nthree\n");
@@ -2194,7 +2383,7 @@ mod tests {
                 context,
                 json!({
                     "file_path":"copy.txt",
-                    "content":[{"source_path":"source.txt","start_line":1,"end_line":1}]
+                    "segments":[{"source_path":"source.txt","start_line":1,"end_line":1}]
                 }),
             )
             .await
@@ -2229,7 +2418,7 @@ mod tests {
                 context.clone(),
                 json!({
                     "file_path":"copy.txt",
-                    "content":[{"source_path":"source.txt","start_line":1,"end_line":1}]
+                    "segments":[{"source_path":"source.txt","start_line":1,"end_line":1}]
                 }),
             )
             .await
