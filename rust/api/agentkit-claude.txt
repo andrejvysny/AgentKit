@@ -10,10 +10,15 @@ pub fn agentkit_claude::backend::ClaudeCodeBackend::encode_input(&self, &agentki
 pub fn agentkit_claude::backend::ClaudeCodeBackend::encode_input_with_images(&self, &agentkit_native::ports::TurnInput, &[agentkit_native::images::ResolvedImage]) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::new_frame_adapter(&self) -> alloc::boxed::Box<dyn agentkit_native::ports::StreamFrameAdapter>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::plan_turn(&self, &agentkit_native::target::NativeExecutionTarget, &agentkit_native::ports::TurnInput, core::option::Option<&agentkit_native::ports::McpEndpointSpec>) -> core::result::Result<agentkit_native::ports::LaunchPlan, agentkit_native::error::NativeRefusal>
+pub fn agentkit_claude::backend::ClaudeCodeBackend::plan_turn_with_limits(&self, &agentkit_native::target::NativeExecutionTarget, &agentkit_native::ports::TurnInput, core::option::Option<&agentkit_native::ports::McpEndpointSpec>, core::option::Option<&agentkit_native::broker::BrokerLimits>) -> core::result::Result<agentkit_native::ports::LaunchPlan, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::preflight<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_native::target::NativeExecutionTarget, &'life2 dyn agentkit_native::ports::ExecutableLocator, &'life3 tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::ports::PreflightReport, agentkit_native::error::NativeRefusal>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_claude::backend::ClaudeCodeBackend::terminal_outcome(&self, &agentkit_native::ports::ProcessExit, &[agentkit_native::events::NativeEvent], core::option::Option<&str>) -> agentkit_native::events::NativeTerminalOutcome
 pub fn agentkit_claude::backend::default_backend(core::option::Option<std::path::PathBuf>, impl core::convert::Into<std::path::PathBuf>) -> (agentkit_claude::backend::ClaudeCodeBackend, alloc::rcs::arc::Arc<dyn agentkit_native::ports::ExecutableLocator>)
 pub mod agentkit_claude::discovery
+pub enum agentkit_claude::discovery::QualifiedBy
+pub agentkit_claude::discovery::QualifiedBy::Exact
+pub agentkit_claude::discovery::QualifiedBy::SameMinor
+pub agentkit_claude::discovery::QualifiedBy::SameMinor::qualified_version: alloc::string::String
 pub struct agentkit_claude::discovery::ClaudeLocator
 impl agentkit_claude::discovery::ClaudeLocator
 pub fn agentkit_claude::discovery::ClaudeLocator::new(core::option::Option<std::path::PathBuf>) -> Self
@@ -34,6 +39,7 @@ pub fn agentkit_claude::discovery::ClaudeSupportMatrix::meets_qualified_floor(&s
 pub fn agentkit_claude::discovery::ClaudeSupportMatrix::record_qualification(agentkit_claude::discovery::QualificationEvidence)
 pub fn agentkit_claude::discovery::ClaudeSupportMatrix::recorded_qualification(&str) -> core::option::Option<agentkit_claude::discovery::QualificationEvidence>
 pub fn agentkit_claude::discovery::ClaudeSupportMatrix::recorded_qualification_for(&str, &str, &str) -> core::option::Option<agentkit_claude::discovery::QualificationEvidence>
+pub fn agentkit_claude::discovery::ClaudeSupportMatrix::recorded_qualification_match_for(&str, &str, &str) -> core::option::Option<agentkit_claude::discovery::QualificationMatch>
 pub fn agentkit_claude::discovery::ClaudeSupportMatrix::snapshot(core::option::Option<&str>) -> agentkit_native::capability::CapabilitySnapshot
 pub struct agentkit_claude::discovery::QualificationEvidence
 pub agentkit_claude::discovery::QualificationEvidence::cli_version: alloc::string::String
@@ -41,6 +47,9 @@ pub agentkit_claude::discovery::QualificationEvidence::os: alloc::string::String
 pub agentkit_claude::discovery::QualificationEvidence::profile: alloc::string::String
 pub agentkit_claude::discovery::QualificationEvidence::qualified_at: alloc::string::String
 pub agentkit_claude::discovery::QualificationEvidence::source: alloc::string::String
+pub struct agentkit_claude::discovery::QualificationMatch
+pub agentkit_claude::discovery::QualificationMatch::evidence: agentkit_claude::discovery::QualificationEvidence
+pub agentkit_claude::discovery::QualificationMatch::qualified_by: agentkit_claude::discovery::QualifiedBy
 pub struct agentkit_claude::discovery::QualificationRecord
 pub agentkit_claude::discovery::QualificationRecord::os: alloc::string::String
 pub agentkit_claude::discovery::QualificationRecord::profile: alloc::string::String
@@ -54,6 +63,7 @@ pub const agentkit_claude::discovery::GENERATION_FLOOR: (u32, u32, u32)
 pub const agentkit_claude::discovery::JSON_SCHEMA_FLOOR: (u32, u32, u32)
 pub const agentkit_claude::discovery::QUALIFIED_FLOOR: (u32, u32, u32)
 pub const agentkit_claude::discovery::RECORDED_QUALIFIED: &[&str]
+pub const agentkit_claude::discovery::SANDBOXED_CODING_PROFILE: &str
 pub fn agentkit_claude::discovery::managed_policy_conflict(&std::path::Path) -> core::option::Option<alloc::string::String>
 pub fn agentkit_claude::discovery::recheck_replaced(&agentkit_native::ports::ExecutableEvidence) -> core::result::Result<(), agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::discovery::system_managed_dirs() -> alloc::vec::Vec<std::path::PathBuf>
@@ -64,12 +74,15 @@ pub const agentkit_claude::launch::ChatLaunchProfiles::GENERATION_MAX_TURNS: u32
 pub const agentkit_claude::launch::ChatLaunchProfiles::MCP_MAX_TURNS: u32
 pub const agentkit_claude::launch::ChatLaunchProfiles::PLAIN_MAX_TURNS: u32
 pub const agentkit_claude::launch::BACKEND_ID: &str
+pub const agentkit_claude::launch::BOUND_DENIED_BUILTINS: &[&str]
 pub const agentkit_claude::launch::BROKER_MCP_REQUEST_BUDGET_MS: i64
 pub const agentkit_claude::launch::CLAUDE_MD_MAX_BYTES: u64
 pub const agentkit_claude::launch::CODING_MAX_TURNS: u32
 pub const agentkit_claude::launch::PRIVATE_RUN_DIR_PREFIX: &str
 pub fn agentkit_claude::launch::argv_template(&[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String>
+pub fn agentkit_claude::launch::bound_mcp_request_budget_ms(core::option::Option<&agentkit_native::broker::BrokerLimits>) -> i64
 pub fn agentkit_claude::launch::build_launch_plan(&agentkit_native::target::NativeExecutionTarget, &agentkit_native::ports::TurnInput, core::option::Option<&agentkit_native::ports::McpEndpointSpec>, std::path::PathBuf) -> core::result::Result<agentkit_native::ports::LaunchPlan, agentkit_native::error::NativeRefusal>
+pub fn agentkit_claude::launch::build_launch_plan_with_limits(&agentkit_native::target::NativeExecutionTarget, &agentkit_native::ports::TurnInput, core::option::Option<&agentkit_native::ports::McpEndpointSpec>, std::path::PathBuf, core::option::Option<&agentkit_native::broker::BrokerLimits>) -> core::result::Result<agentkit_native::ports::LaunchPlan, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::launch::coding_settings_json(&agentkit_native::target::CodingPolicy) -> alloc::string::String
 pub fn agentkit_claude::launch::config_identity(&agentkit_native::target::NativeExecutionTarget, &[alloc::string::String], &[(alloc::string::String, alloc::string::String)]) -> alloc::string::String
 pub fn agentkit_claude::launch::flag_set(&[alloc::string::String]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, core::option::Option<alloc::string::String>>
@@ -122,6 +135,10 @@ impl core::default::Default for agentkit_claude::transport::OwnedProcessSupervis
 pub fn agentkit_claude::transport::OwnedProcessSupervisor::default() -> Self
 impl core::ops::drop::Drop for agentkit_claude::transport::OwnedProcessSupervisor
 pub fn agentkit_claude::transport::OwnedProcessSupervisor::drop(&mut self)
+pub enum agentkit_claude::QualifiedBy
+pub agentkit_claude::QualifiedBy::Exact
+pub agentkit_claude::QualifiedBy::SameMinor
+pub agentkit_claude::QualifiedBy::SameMinor::qualified_version: alloc::string::String
 pub struct agentkit_claude::ChatLaunchProfiles
 impl agentkit_claude::launch::ChatLaunchProfiles
 pub const agentkit_claude::launch::ChatLaunchProfiles::GENERATION_MAX_TURNS: u32
@@ -137,6 +154,7 @@ pub fn agentkit_claude::backend::ClaudeCodeBackend::encode_input(&self, &agentki
 pub fn agentkit_claude::backend::ClaudeCodeBackend::encode_input_with_images(&self, &agentkit_native::ports::TurnInput, &[agentkit_native::images::ResolvedImage]) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::new_frame_adapter(&self) -> alloc::boxed::Box<dyn agentkit_native::ports::StreamFrameAdapter>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::plan_turn(&self, &agentkit_native::target::NativeExecutionTarget, &agentkit_native::ports::TurnInput, core::option::Option<&agentkit_native::ports::McpEndpointSpec>) -> core::result::Result<agentkit_native::ports::LaunchPlan, agentkit_native::error::NativeRefusal>
+pub fn agentkit_claude::backend::ClaudeCodeBackend::plan_turn_with_limits(&self, &agentkit_native::target::NativeExecutionTarget, &agentkit_native::ports::TurnInput, core::option::Option<&agentkit_native::ports::McpEndpointSpec>, core::option::Option<&agentkit_native::broker::BrokerLimits>) -> core::result::Result<agentkit_native::ports::LaunchPlan, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::backend::ClaudeCodeBackend::preflight<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_native::target::NativeExecutionTarget, &'life2 dyn agentkit_native::ports::ExecutableLocator, &'life3 tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::ports::PreflightReport, agentkit_native::error::NativeRefusal>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_claude::backend::ClaudeCodeBackend::terminal_outcome(&self, &agentkit_native::ports::ProcessExit, &[agentkit_native::events::NativeEvent], core::option::Option<&str>) -> agentkit_native::events::NativeTerminalOutcome
 pub struct agentkit_claude::ClaudeLocator
@@ -173,6 +191,7 @@ pub fn agentkit_claude::discovery::ClaudeSupportMatrix::meets_qualified_floor(&s
 pub fn agentkit_claude::discovery::ClaudeSupportMatrix::record_qualification(agentkit_claude::discovery::QualificationEvidence)
 pub fn agentkit_claude::discovery::ClaudeSupportMatrix::recorded_qualification(&str) -> core::option::Option<agentkit_claude::discovery::QualificationEvidence>
 pub fn agentkit_claude::discovery::ClaudeSupportMatrix::recorded_qualification_for(&str, &str, &str) -> core::option::Option<agentkit_claude::discovery::QualificationEvidence>
+pub fn agentkit_claude::discovery::ClaudeSupportMatrix::recorded_qualification_match_for(&str, &str, &str) -> core::option::Option<agentkit_claude::discovery::QualificationMatch>
 pub fn agentkit_claude::discovery::ClaudeSupportMatrix::snapshot(core::option::Option<&str>) -> agentkit_native::capability::CapabilitySnapshot
 pub struct agentkit_claude::OwnedProcessSupervisor
 impl agentkit_claude::transport::OwnedProcessSupervisor
@@ -193,11 +212,18 @@ pub agentkit_claude::QualificationEvidence::os: alloc::string::String
 pub agentkit_claude::QualificationEvidence::profile: alloc::string::String
 pub agentkit_claude::QualificationEvidence::qualified_at: alloc::string::String
 pub agentkit_claude::QualificationEvidence::source: alloc::string::String
+pub struct agentkit_claude::QualificationMatch
+pub agentkit_claude::QualificationMatch::evidence: agentkit_claude::discovery::QualificationEvidence
+pub agentkit_claude::QualificationMatch::qualified_by: agentkit_claude::discovery::QualifiedBy
+pub const agentkit_claude::BOUND_DENIED_BUILTINS: &[&str]
 pub const agentkit_claude::CLAUDE_MD_MAX_BYTES: u64
 pub const agentkit_claude::CODING_MAX_TURNS: u32
 pub const agentkit_claude::PRIVATE_RUN_DIR_PREFIX: &str
 pub const agentkit_claude::QUALIFIED_MIN_VERSION: (u32, u32, u32)
+pub const agentkit_claude::SANDBOXED_CODING_PROFILE: &str
+pub fn agentkit_claude::bound_mcp_request_budget_ms(core::option::Option<&agentkit_native::broker::BrokerLimits>) -> i64
 pub fn agentkit_claude::build_launch_plan(&agentkit_native::target::NativeExecutionTarget, &agentkit_native::ports::TurnInput, core::option::Option<&agentkit_native::ports::McpEndpointSpec>, std::path::PathBuf) -> core::result::Result<agentkit_native::ports::LaunchPlan, agentkit_native::error::NativeRefusal>
+pub fn agentkit_claude::build_launch_plan_with_limits(&agentkit_native::target::NativeExecutionTarget, &agentkit_native::ports::TurnInput, core::option::Option<&agentkit_native::ports::McpEndpointSpec>, std::path::PathBuf, core::option::Option<&agentkit_native::broker::BrokerLimits>) -> core::result::Result<agentkit_native::ports::LaunchPlan, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::claude_input_frame(&str) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::error::NativeRefusal>
 pub fn agentkit_claude::claude_terminal_outcome(&agentkit_native::ports::ProcessExit, &[agentkit_native::events::NativeEvent], core::option::Option<&str>) -> agentkit_native::events::NativeTerminalOutcome
 pub fn agentkit_claude::coding_settings_json(&agentkit_native::target::CodingPolicy) -> alloc::string::String

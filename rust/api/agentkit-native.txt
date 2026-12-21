@@ -107,6 +107,7 @@ pub agentkit_native::FailureClass::ProtocolViolation
 pub agentkit_native::FailureClass::QuotaExhausted
 pub agentkit_native::FailureClass::SpawnFailed
 pub agentkit_native::FailureClass::StartupTimeout
+pub agentkit_native::FailureClass::ToolSurfaceMismatch
 pub agentkit_native::FailureClass::TurnDeadline
 pub agentkit_native::FailureClass::UncertainOutcome
 pub agentkit_native::FailureClass::UnsupportedCapability
@@ -172,6 +173,7 @@ pub agentkit_native::NativeEvent::Init::mcp_servers: alloc::vec::Vec<agentkit_na
 pub agentkit_native::NativeEvent::Init::observed_auth: core::option::Option<agentkit_native::AuthMode>
 pub agentkit_native::NativeEvent::Init::observed_effort: core::option::Option<alloc::string::String>
 pub agentkit_native::NativeEvent::Init::observed_model: core::option::Option<alloc::string::String>
+pub agentkit_native::NativeEvent::Init::observed_tools: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub agentkit_native::NativeEvent::Init::observed_version: core::option::Option<alloc::string::String>
 pub agentkit_native::NativeEvent::Init::session_id: alloc::string::String
 pub agentkit_native::NativeEvent::MessageCompleted
@@ -358,8 +360,13 @@ pub agentkit_native::CapabilityViolation::detail: alloc::string::String
 pub struct agentkit_native::CodingPolicy
 pub agentkit_native::CodingPolicy::deny: alloc::vec::Vec<alloc::string::String>
 pub agentkit_native::CodingPolicy::permission_mode: agentkit_native::CodingPermissionMode
+pub agentkit_native::CodingPolicy::sandbox: core::option::Option<agentkit_native::CodingSandbox>
 pub agentkit_native::CodingPolicy::tools: alloc::vec::Vec<alloc::string::String>
 pub agentkit_native::CodingPolicy::workspace: alloc::string::String
+impl agentkit_native::CodingPolicy
+pub fn agentkit_native::CodingPolicy::is_bound(&self) -> bool
+pub struct agentkit_native::CodingSandbox
+pub agentkit_native::CodingSandbox::binding_identity: alloc::string::String
 pub struct agentkit_native::CommitContinuation
 pub agentkit_native::CommitContinuation::backend: alloc::string::String
 pub agentkit_native::CommitContinuation::committed_at: i64
@@ -588,6 +595,7 @@ pub const agentkit_native::CONTENT_SCHEMA_VERSION: &str
 pub const agentkit_native::CONTINUATION_SCOPE_PAYLOAD_KEY: &str
 pub const agentkit_native::EXECUTION_TARGET_PAYLOAD_KEY: &str
 pub const agentkit_native::EXECUTION_TARGET_SCHEMA_VERSION: u32
+pub const agentkit_native::GUEST_WORKSPACE_ROOT: &str
 pub const agentkit_native::MAX_ADVISOR_MODEL_LEN: usize
 pub const agentkit_native::MAX_IMAGE_BYTES: usize
 pub const agentkit_native::MAX_TURN_IMAGES: usize
@@ -615,6 +623,7 @@ pub fn agentkit_native::NativeBackend::encode_input(&self, &agentkit_native::Tur
 pub fn agentkit_native::NativeBackend::encode_input_with_images(&self, &agentkit_native::TurnInput, &[agentkit_native::ResolvedImage]) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_native::NativeRefusal>
 pub fn agentkit_native::NativeBackend::new_frame_adapter(&self) -> alloc::boxed::Box<dyn agentkit_native::StreamFrameAdapter>
 pub fn agentkit_native::NativeBackend::plan_turn(&self, &agentkit_native::NativeExecutionTarget, &agentkit_native::TurnInput, core::option::Option<&agentkit_native::McpEndpointSpec>) -> core::result::Result<agentkit_native::LaunchPlan, agentkit_native::NativeRefusal>
+pub fn agentkit_native::NativeBackend::plan_turn_with_limits(&self, &agentkit_native::NativeExecutionTarget, &agentkit_native::TurnInput, core::option::Option<&agentkit_native::McpEndpointSpec>, core::option::Option<&agentkit_native::BrokerLimits>) -> core::result::Result<agentkit_native::LaunchPlan, agentkit_native::NativeRefusal>
 pub fn agentkit_native::NativeBackend::preflight<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_native::NativeExecutionTarget, &'life2 dyn agentkit_native::ExecutableLocator, &'life3 tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_native::PreflightReport, agentkit_native::NativeRefusal>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_native::NativeBackend::terminal_outcome(&self, &agentkit_native::ProcessExit, &[agentkit_native::NativeEvent], core::option::Option<&str>) -> agentkit_native::NativeTerminalOutcome
 pub trait agentkit_native::NativeImageResolver: core::marker::Send + core::marker::Sync + core::fmt::Debug
@@ -655,6 +664,8 @@ pub async fn agentkit_native::collect_frames(&mut dyn agentkit_native::OwnedChil
 pub fn agentkit_native::decide(&agentkit_native::AdmissionSnapshot, agentkit_native::AdmissionClass, &agentkit_native::AdmissionPolicy, i64) -> agentkit_native::AdmissionVerdict
 pub fn agentkit_native::fingerprint(&serde_json::value::Value) -> alloc::string::String
 pub fn agentkit_native::is_valid_advisor_model(&str) -> bool
+pub fn agentkit_native::is_valid_binding_identity(&str) -> bool
+pub fn agentkit_native::is_valid_guest_workspace(&str) -> bool
 pub fn agentkit_native::parse_target(&serde_json::value::Value) -> core::result::Result<agentkit_native::ExecutionTarget, alloc::string::String>
 pub fn agentkit_native::pause_until(core::option::Option<f64>, i64, i64) -> i64
 pub fn agentkit_native::sha256_hex(&[u8]) -> alloc::string::String

@@ -51,6 +51,7 @@ pub agentkit_sandboxd::Config::generation: u64
 pub agentkit_sandboxd::Config::home_root: std::path::PathBuf
 pub agentkit_sandboxd::Config::image_digest: alloc::string::String
 pub agentkit_sandboxd::Config::mode: agentkit_sandboxd::ProcessMode
+pub agentkit_sandboxd::Config::ripgrep: std::path::PathBuf
 pub agentkit_sandboxd::Config::shell: std::path::PathBuf
 pub agentkit_sandboxd::Config::shim_addr: core::net::socket_addr::SocketAddr
 pub agentkit_sandboxd::Config::workspace_root: std::path::PathBuf

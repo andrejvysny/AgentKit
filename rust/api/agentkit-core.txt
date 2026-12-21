@@ -264,6 +264,9 @@ pub fn agentkit_core::AdvisorTool::definition(&self) -> &agentkit_core::ToolDefi
 pub fn agentkit_core::AdvisorTool::effect_context(&self) -> core::option::Option<serde_json::value::Value>
 pub fn agentkit_core::AdvisorTool::execute<'life0, 'async_trait>(&'life0 self, agentkit_core::ToolContext, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_core::ToolResult, agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_core::AdvisorTool::loading(&self) -> agentkit_core::ToolLoading
+pub fn agentkit_core::AdvisorTool::prepare_arguments<'life0, 'async_trait>(&'life0 self, agentkit_core::ToolContext, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<serde_json::value::Value, agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_core::AdvisorTool::prepared_input_schema(&self) -> core::option::Option<serde_json::value::Value>
+pub fn agentkit_core::AdvisorTool::prepares_arguments(&self) -> bool
 pub fn agentkit_core::AdvisorTool::record_schema_refusal<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_core::ToolContext, &'life2 serde_json::value::Value, &'life3 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_core::AdvisorTool::records_command_start(&self) -> bool
 pub fn agentkit_core::AdvisorTool::toolset(&self) -> core::option::Option<&str>
@@ -1067,6 +1070,9 @@ pub fn agentkit_core::Tool::definition(&self) -> &agentkit_core::ToolDefinition
 pub fn agentkit_core::Tool::effect_context(&self) -> core::option::Option<serde_json::value::Value>
 pub fn agentkit_core::Tool::execute<'life0, 'async_trait>(&'life0 self, agentkit_core::ToolContext, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_core::ToolResult, agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_core::Tool::loading(&self) -> agentkit_core::ToolLoading
+pub fn agentkit_core::Tool::prepare_arguments<'life0, 'async_trait>(&'life0 self, agentkit_core::ToolContext, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<serde_json::value::Value, agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_core::Tool::prepared_input_schema(&self) -> core::option::Option<serde_json::value::Value>
+pub fn agentkit_core::Tool::prepares_arguments(&self) -> bool
 pub fn agentkit_core::Tool::record_schema_refusal<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_core::ToolContext, &'life2 serde_json::value::Value, &'life3 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_core::Tool::records_command_start(&self) -> bool
 pub fn agentkit_core::Tool::toolset(&self) -> core::option::Option<&str>
@@ -1078,6 +1084,9 @@ pub fn agentkit_core::AdvisorTool::definition(&self) -> &agentkit_core::ToolDefi
 pub fn agentkit_core::AdvisorTool::effect_context(&self) -> core::option::Option<serde_json::value::Value>
 pub fn agentkit_core::AdvisorTool::execute<'life0, 'async_trait>(&'life0 self, agentkit_core::ToolContext, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_core::ToolResult, agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_core::AdvisorTool::loading(&self) -> agentkit_core::ToolLoading
+pub fn agentkit_core::AdvisorTool::prepare_arguments<'life0, 'async_trait>(&'life0 self, agentkit_core::ToolContext, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<serde_json::value::Value, agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_core::AdvisorTool::prepared_input_schema(&self) -> core::option::Option<serde_json::value::Value>
+pub fn agentkit_core::AdvisorTool::prepares_arguments(&self) -> bool
 pub fn agentkit_core::AdvisorTool::record_schema_refusal<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_core::ToolContext, &'life2 serde_json::value::Value, &'life3 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
 pub fn agentkit_core::AdvisorTool::records_command_start(&self) -> bool
 pub fn agentkit_core::AdvisorTool::toolset(&self) -> core::option::Option<&str>
