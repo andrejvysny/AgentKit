@@ -365,9 +365,10 @@ async fn anthropic_translated_call_equals_the_canonical_call_for_every_expressib
         for example in &definition.examples {
             let Some((wire_name, wire_args)) = dialect.wire_call(&name, example) else {
                 // The built-in form cannot say it (replace_all, timeout,
-                // include_ignored): shown as stored, never rewritten wider.
+                // include_ignored, write_file segments): shown as stored,
+                // never rewritten wider.
                 assert!(
-                    ["edit_file", "run_command", "list_dir"].contains(&name.as_str()),
+                    ["edit_file", "run_command", "list_dir", "write_file"].contains(&name.as_str()),
                     "{name} {example}"
                 );
                 canonical_only += 1;
