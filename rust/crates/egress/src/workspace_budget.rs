@@ -137,6 +137,12 @@ fn read_or_create(path: &Path) -> io::Result<u64> {
 /// Replace the eight-byte count atomically and sync both file and directory.
 /// A failed rename does not permit any bytes to be forwarded.
 fn write_used(path: &Path, used: u64) -> io::Result<()> {
+    write_snapshot(path, &used.to_le_bytes())
+}
+
+/// Both ledgers are protected by the same workspace lock.
+pub(super) fn write_snapshot(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    check_private_file_if_exists(path)?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".next");
@@ -151,7 +157,7 @@ fn write_used(path: &Path, used: u64) -> io::Result<()> {
         .write(true)
         .mode(0o600)
         .open(&temporary)?;
-    file.write_all(&used.to_le_bytes())?;
+    file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
     fs::rename(&temporary, path)?;
@@ -174,7 +180,7 @@ fn check_private_parent(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn check_private_file_if_exists(path: &Path) -> io::Result<()> {
+pub(super) fn check_private_file_if_exists(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
             let owner = agentkit_sys::effective_uid().map_err(io::Error::other)?;

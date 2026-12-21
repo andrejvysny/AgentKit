@@ -251,3 +251,22 @@ pub trait SandboxPatchSink: Send + Sync {
     /// Record `proposal` for the owner's decision.
     async fn propose(&self, proposal: PatchProposal) -> Result<PatchReceipt, PatchSinkError>;
 }
+
+/// Exact scope an owner approved for accepting a guest patch. Approval
+/// implementations must consume a matching grant atomically and once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatchAcceptanceScope {
+    pub session: String,
+    pub agent_id: AgentId,
+    pub host_base_commit: String,
+    pub sha256: Sha256,
+    pub files: Vec<String>,
+}
+
+/// Owner approval gate for accepting a patch into the host repository.
+#[async_trait]
+pub trait SandboxPatchAcceptance: Send + Sync {
+    /// Atomically consume the single-use grant for this exact scope.
+    /// Implementations return false when no fresh matching grant exists.
+    async fn consume(&self, scope: &PatchAcceptanceScope) -> bool;
+}

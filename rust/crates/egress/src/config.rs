@@ -45,7 +45,7 @@ pub struct EgressConfig {
     pub extra_blocked: Vec<IpNet>,
     /// Length of the fixed window the upload budgets count in, aligned to
     /// the injected clock's epoch. Between 1 s and 30 days. The counts are
-    /// kept in memory and start again when the proxy restarts.
+    /// durable when bound with a workspace ledger.
     pub budget_window: Duration,
     /// Bytes the guest may send upstream within one window, across every
     /// tunnel and host of this proxy (exfiltration bound, plan item 0.5).
@@ -76,8 +76,8 @@ impl Default for EgressConfig {
             denial_buffer: 256,
             extra_blocked: Vec::new(),
             budget_window: DAY,
-            max_upload_bytes_total: 16 << 30,
-            max_upload_bytes_per_host: 4 << 30,
+            max_upload_bytes_total: 16 << 20,
+            max_upload_bytes_per_host: 4 << 20,
         }
     }
 }

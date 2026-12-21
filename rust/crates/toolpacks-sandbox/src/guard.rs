@@ -156,9 +156,17 @@ impl SandboxPermissionGuard {
         let input = context.arguments.as_ref()?;
         let folder = binding.binding.folder.as_ref();
         let file = file_ref(input["file_path"].as_str()?, folder, Roots::Both).ok()?;
+        let path = guest_path(folder, &file);
+        let relative_path = path
+            .strip_prefix("/workspace/")
+            .or_else(|| path.strip_prefix("/home/agent/"))
+            .unwrap_or(file.path.as_str());
+        if agentkit_toolpacks_coding::is_sensitive_path(relative_path) {
+            return None;
+        }
         let service = &self.shared.service;
         let read = service.read_for_export(&binding.binding, &binding.agent_id, &file);
-        Some((guest_path(folder, &file), read.await.ok()?))
+        Some((path, read.await.ok()?))
     }
 
     /// Ask about the exact content of the file, or re-present the stored
@@ -281,7 +289,10 @@ impl SandboxPermissionGuard {
             asks.forget(run, &key);
         }
         let all = pending.iter().map(|request| request.id.clone()).collect();
-        let ids = asks.unshown(run, all);
+        // One answer can authorize exactly one destination. Keep the
+        // remaining requests pending for independent owner decisions.
+        let mut ids = asks.unshown(run, all);
+        ids.truncate(1);
         let shown: Vec<&NetworkRequest> = pending.iter().filter(|r| ids.contains(&r.id)).collect();
         if shown.is_empty() {
             return Ok(ToolGuardVerdict::Allowed);

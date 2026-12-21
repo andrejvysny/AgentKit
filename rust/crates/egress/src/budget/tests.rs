@@ -73,3 +73,37 @@ fn take_all_reserves_everything_or_nothing() {
     assert_eq!(ledger.take_all("c.test", 9, 0), Err(Spent::Total));
     assert_eq!(ledger.take_all("c.test", 8, 0), Ok(()));
 }
+
+#[test]
+fn upload_limits_survive_restart_and_clock_rollback() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace");
+    let open = || Ledger::new(HOUR, 15, 10).restore(Some(&path)).unwrap();
+    let mut first = open();
+    first.take_all("a.test", 9, HOUR_MS).unwrap();
+    drop(first);
+    let mut second = open();
+    assert_eq!(second.take("a.test", 10, 0), (1, Some(Spent::Host)));
+    assert_eq!(second.take("b.test", 7, HOUR_MS), (5, Some(Spent::Total)));
+    drop(second);
+    let mut third = open();
+    assert_eq!(third.exhausted("c.test", HOUR_MS), Some(Spent::Total));
+    assert_eq!(third.take_all("c.test", 10, 2 * HOUR_MS), Ok(()));
+    drop(third);
+    assert_eq!(open().exhausted("c.test", 2 * HOUR_MS), Some(Spent::Host));
+}
+
+#[test]
+fn corrupt_or_unwritable_upload_ledger_cannot_grant_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace");
+    let open = || Ledger::new(HOUR, 15, 10).restore(Some(&path));
+    let mut ledger = open().unwrap();
+    ledger.take_all("a.test", 3, 0).unwrap();
+    let snapshot = dir.path().join("workspace.uploads");
+    std::fs::write(&snapshot, b"truncated").unwrap();
+    assert!(open().is_err());
+    std::fs::create_dir(dir.path().join("workspace.uploads.next")).unwrap();
+    assert_eq!(ledger.take("a.test", 1, 0), (0, Some(Spent::Total)));
+    assert_eq!(ledger.take_all("a.test", 1, HOUR_MS), Err(Spent::Total));
+}

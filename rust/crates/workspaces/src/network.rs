@@ -352,6 +352,10 @@ pub struct OwnerGrants {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Denial {
+    /// An address rule rejected this destination even with a grant.
+    /// Preserve it for diagnostics without creating an approval request.
+    #[serde(default)]
+    pub blocked_address: bool,
     /// Requested host name or address.
     pub host: String,
     /// Requested port.

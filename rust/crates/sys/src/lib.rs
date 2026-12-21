@@ -10,6 +10,7 @@
 pub mod confine;
 pub mod dir;
 pub mod fs;
+pub mod net;
 pub mod private_fs;
 pub mod process;
 pub mod procinfo;
@@ -31,6 +32,7 @@ pub use fs::{
     open_file_at_nofollow, open_parent_dir, remove_dir_at, rename_at, symlink_at,
     try_lock_exclusive, unlink_at, unlock_exclusive,
 };
+pub use net::interface_addresses;
 pub use private_fs::{create_private_dir, create_private_file};
 pub use process::{
     ChildExit, KillProbe, ProcessGroup, Signal, SignalOutcome, SysError, effective_uid, kill_probe,

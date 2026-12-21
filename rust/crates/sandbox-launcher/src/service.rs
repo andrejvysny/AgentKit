@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use agentkit_sandbox_proto::launcher::{Reply, Request};
 
-use crate::config::{Config, OciRuntime};
+use crate::config::Config;
 use crate::dirs::SocketDirs;
 use crate::error::{ServiceError, bounded};
 use crate::locks::WorkspaceLocks;
@@ -49,9 +49,6 @@ pub(crate) struct Service {
     /// The runtime on the socket, read before the first create. Only a
     /// successful answer is kept.
     engine: tokio::sync::OnceCell<Engine>,
-    /// The OCI runtime new containers get, once chosen
-    /// ([`Service::oci_runtime`]). Only a successful choice is kept.
-    oci: tokio::sync::OnceCell<Option<OciRuntime>>,
 }
 
 /// One container of a workspace, as the launcher reads it.
@@ -108,7 +105,6 @@ impl Service {
             trust,
             creating: tokio::sync::Mutex::new(()),
             engine: tokio::sync::OnceCell::new(),
-            oci: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -260,6 +256,9 @@ impl Service {
 
     async fn usage(&self, ws: &str) -> Result<Reply, ServiceError> {
         let ws = WorkspaceId::parse(ws)?;
+        // Usage gates the container workspace quota. Its cached /system/df
+        // snapshot could predate writes made since the last query.
+        self.usage.invalidate().await;
         let sizes = self.usage.sizes(self.runtime.as_ref()).await?;
         let size = |name: String| match sizes.get(&name) {
             None => Ok(0),

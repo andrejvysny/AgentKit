@@ -38,6 +38,10 @@ pub(super) fn sections(bytes: &[u8], format: ObjectFormat) -> Result<Vec<PatchFi
     let mut lines = Lines::split(bytes)
         .ok_or_else(|| grammar("", "the last line does not end with a newline"))?;
     let mut files = Vec::new();
+    // Bound the old and new trees independently. Both sides of a
+    // reversible patch can contain inflated literals or delta results.
+    let mut remaining_old = super::PATCH_BINARY_MAX_BYTES;
+    let mut remaining_new = super::PATCH_BINARY_MAX_BYTES;
     while let Some(line) = lines.next() {
         if line.starts_with(b"diff --cc ") || line.starts_with(b"diff --combined ") {
             return Err(grammar("", "combined diffs are refused"));
@@ -51,6 +55,16 @@ pub(super) fn sections(bytes: &[u8], format: ObjectFormat) -> Result<Vec<PatchFi
         let path = diff_git_path(rest)?;
         let headers = headers(&mut lines, &path, format)?;
         let (sides, content) = content(&mut lines, &path)?;
+        if let PatchContent::Binary { old_size, new_size } = &content {
+            for (remaining, size) in [
+                (&mut remaining_old, old_size),
+                (&mut remaining_new, new_size),
+            ] {
+                *remaining = remaining
+                    .checked_sub(size.unwrap_or_default())
+                    .ok_or_else(|| too_large(&path, "binary results exceed 64 MiB in aggregate"))?;
+            }
+        }
         files.push(file(path, headers, sides, content)?);
     }
     debug_assert!(lines.done());
@@ -422,20 +436,33 @@ fn flags(
     new_mode: Option<TreeMode>,
     change: PatchChange,
 ) -> Vec<PatchFlag> {
-    let parts: Vec<&str> = path.split('/').collect();
+    let folded = path.to_ascii_lowercase();
+    let parts: Vec<&str> = folded.split('/').collect();
     let leaf = parts.last().copied().unwrap_or("");
     let dirs = &parts[..parts.len().saturating_sub(1)];
     let mut flags = Vec::new();
     if matches!(leaf, ".gitmodules" | ".gitattributes") {
         flags.push(PatchFlag::GitMetadata);
     }
-    if dirs
-        .iter()
-        .any(|dir| matches!(*dir, ".github" | ".husky" | ".claude"))
-    {
+    if dirs.iter().any(|dir| {
+        matches!(
+            *dir,
+            ".github" | ".husky" | ".claude" | ".gitlab" | ".vscode" | ".cargo" | ".devcontainer"
+        )
+    }) || matches!(
+        leaf,
+        "package.json"
+            | "makefile"
+            | "gnumakefile"
+            | "build.rs"
+            | ".gitlab-ci.yml"
+            | "setup.py"
+            | "pyproject.toml"
+            | ".npmrc"
+    ) {
         flags.push(PatchFlag::Automation);
     }
-    if matches!(leaf, "CLAUDE.md" | ".envrc") {
+    if matches!(leaf, "claude.md" | "agents.md" | ".mcp.json" | ".envrc") {
         flags.push(PatchFlag::AgentInstructions);
     }
     if change != PatchChange::Deleted

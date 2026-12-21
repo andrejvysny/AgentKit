@@ -9,6 +9,9 @@ pub enum EgressError {
     /// A bound in [`crate::EgressConfig`] is unusable.
     #[error("invalid egress config: {0}")]
     InvalidConfig(&'static str),
+    /// Host interface addresses could not be enumerated for egress policy.
+    #[error("cannot enumerate host interface addresses: {0}")]
+    HostInterfaces(#[source] io::Error),
     /// The socket path exists already, or binding failed otherwise.
     #[error("cannot bind the egress socket: {0}")]
     Bind(#[source] io::Error),

@@ -1,4 +1,115 @@
 pub mod agentkit_toolpacks_sandbox
+pub mod agentkit_toolpacks_sandbox::git
+pub enum agentkit_toolpacks_sandbox::git::ExportOutcome
+pub agentkit_toolpacks_sandbox::git::ExportOutcome::NoChanges
+pub agentkit_toolpacks_sandbox::git::ExportOutcome::Proposed
+pub agentkit_toolpacks_sandbox::git::ExportOutcome::Proposed::proposal: alloc::boxed::Box<agentkit_toolpacks_sandbox::PatchProposal>
+pub agentkit_toolpacks_sandbox::git::ExportOutcome::Proposed::receipt: agentkit_toolpacks_sandbox::PatchReceipt
+pub enum agentkit_toolpacks_sandbox::git::GitFlowError
+pub agentkit_toolpacks_sandbox::git::GitFlowError::CloneBaseMissing
+pub agentkit_toolpacks_sandbox::git::GitFlowError::CloneBaseMissing::detail: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::GitFlowError::CloneRefused
+pub agentkit_toolpacks_sandbox::git::GitFlowError::CloneRefused::detail: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::GitFlowError::CloneRefused::path: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::GitFlowError::CloneTooLarge
+pub agentkit_toolpacks_sandbox::git::GitFlowError::CloneTooLarge::detail: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::GitFlowError::CloneTreeMismatch
+pub agentkit_toolpacks_sandbox::git::GitFlowError::CloneTreeMismatch::expected: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::GitFlowError::CloneTreeMismatch::found: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::GitFlowError::GitConfig
+pub agentkit_toolpacks_sandbox::git::GitFlowError::GitConfig::detail: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::GitFlowError::GitFailed
+pub agentkit_toolpacks_sandbox::git::GitFlowError::GitFailed::command: &'static str
+pub agentkit_toolpacks_sandbox::git::GitFlowError::GitFailed::detail: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::GitFlowError::GitTimeout
+pub agentkit_toolpacks_sandbox::git::GitFlowError::GitTimeout::command: &'static str
+pub agentkit_toolpacks_sandbox::git::GitFlowError::PatchApprovalRequired
+pub agentkit_toolpacks_sandbox::git::GitFlowError::PatchApprovalRequired::detail: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::GitFlowError::PatchRefused(agentkit_workspaces::patch::PatchRefusal)
+pub agentkit_toolpacks_sandbox::git::GitFlowError::PatchTreeMismatch
+pub agentkit_toolpacks_sandbox::git::GitFlowError::PatchTreeMismatch::detail: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::GitFlowError::RefConflict
+pub agentkit_toolpacks_sandbox::git::GitFlowError::RefConflict::name: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::GitFlowError::Sandbox(agentkit_workspaces::error::SandboxError)
+pub agentkit_toolpacks_sandbox::git::GitFlowError::Sink(agentkit_toolpacks_sandbox::PatchSinkError)
+pub agentkit_toolpacks_sandbox::git::GitFlowError::Uncertain
+pub agentkit_toolpacks_sandbox::git::GitFlowError::Uncertain::operation: alloc::string::String
+impl agentkit_toolpacks_sandbox::git::GitFlowError
+pub fn agentkit_toolpacks_sandbox::git::GitFlowError::code(&self) -> &'static str
+pub struct agentkit_toolpacks_sandbox::git::AcceptedBranch
+pub agentkit_toolpacks_sandbox::git::AcceptedBranch::branch: alloc::string::String
+pub agentkit_toolpacks_sandbox::git::AcceptedBranch::commit: agentkit_workspaces::git::tree::ObjectId
+pub agentkit_toolpacks_sandbox::git::AcceptedBranch::record: agentkit_workspaces::clone::CloneRecord
+pub struct agentkit_toolpacks_sandbox::git::AppliedPatch
+pub agentkit_toolpacks_sandbox::git::AppliedPatch::commit: agentkit_workspaces::git::tree::ObjectId
+pub agentkit_toolpacks_sandbox::git::AppliedPatch::tree: agentkit_workspaces::git::tree::ObjectId
+pub agentkit_toolpacks_sandbox::git::AppliedPatch::validated: agentkit_workspaces::patch::ValidatedPatch
+pub struct agentkit_toolpacks_sandbox::git::ApplyRequest<'a>
+pub agentkit_toolpacks_sandbox::git::ApplyRequest::host_base_commit: &'a agentkit_workspaces::git::tree::ObjectId
+pub agentkit_toolpacks_sandbox::git::ApplyRequest::new_tree: &'a agentkit_workspaces::git::tree::ObjectId
+pub agentkit_toolpacks_sandbox::git::ApplyRequest::operation_id: &'a str
+pub agentkit_toolpacks_sandbox::git::ApplyRequest::patch: &'a [u8]
+pub agentkit_toolpacks_sandbox::git::ApplyRequest::time_secs: i64
+pub struct agentkit_toolpacks_sandbox::git::CloneIn<'a>
+pub agentkit_toolpacks_sandbox::git::CloneIn::base: &'a agentkit_toolpacks_sandbox::RepoBase
+pub agentkit_toolpacks_sandbox::git::CloneIn::binding: &'a agentkit_workspaces::service::types::Binding
+pub agentkit_toolpacks_sandbox::git::CloneIn::commit: &'a agentkit_workspaces::service::types::OpContext
+pub agentkit_toolpacks_sandbox::git::CloneIn::session: &'a agentkit_toolpacks_sandbox::git::SessionName
+pub agentkit_toolpacks_sandbox::git::CloneIn::unpack: &'a agentkit_workspaces::service::types::OpContext
+pub struct agentkit_toolpacks_sandbox::git::CloneReport
+pub agentkit_toolpacks_sandbox::git::CloneReport::left_out: alloc::vec::Vec<alloc::string::String>
+pub agentkit_toolpacks_sandbox::git::CloneReport::record: agentkit_workspaces::clone::CloneRecord
+pub agentkit_toolpacks_sandbox::git::CloneReport::recorded: bool
+pub agentkit_toolpacks_sandbox::git::CloneReport::tracked_secrets: alloc::vec::Vec<alloc::string::String>
+pub struct agentkit_toolpacks_sandbox::git::ExportIn<'a>
+pub agentkit_toolpacks_sandbox::git::ExportIn::binding: &'a agentkit_workspaces::service::types::Binding
+pub agentkit_toolpacks_sandbox::git::ExportIn::pin: &'a agentkit_workspaces::service::types::OpContext
+pub agentkit_toolpacks_sandbox::git::ExportIn::produce: &'a agentkit_workspaces::service::types::OpContext
+pub agentkit_toolpacks_sandbox::git::ExportIn::session: &'a agentkit_toolpacks_sandbox::git::SessionName
+pub struct agentkit_toolpacks_sandbox::git::GitFlow
+impl agentkit_toolpacks_sandbox::git::GitFlow
+pub async fn agentkit_toolpacks_sandbox::git::GitFlow::accept_branch(&self, &agentkit_workspaces::service::types::Binding, &str, &agentkit_toolpacks_sandbox::PatchProposal, u32, i64) -> core::result::Result<agentkit_toolpacks_sandbox::git::AcceptedBranch, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub async fn agentkit_toolpacks_sandbox::git::GitFlow::clone_in(&self, agentkit_toolpacks_sandbox::git::CloneIn<'_>) -> core::result::Result<agentkit_toolpacks_sandbox::git::CloneReport, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub async fn agentkit_toolpacks_sandbox::git::GitFlow::export(&self, agentkit_toolpacks_sandbox::git::ExportIn<'_>, &dyn agentkit_toolpacks_sandbox::SandboxPatchSink) -> core::result::Result<agentkit_toolpacks_sandbox::git::ExportOutcome, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub fn agentkit_toolpacks_sandbox::git::GitFlow::new(alloc::rcs::arc::Arc<agentkit_workspaces::service::WorkspaceService>, alloc::rcs::arc::Arc<dyn agentkit_toolpacks_sandbox::SandboxRepoSource>, agentkit_toolpacks_sandbox::git::GitPatchApplier, impl core::convert::Into<std::path::PathBuf>) -> core::result::Result<Self, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub fn agentkit_toolpacks_sandbox::git::GitFlow::new_with_acceptance(alloc::rcs::arc::Arc<agentkit_workspaces::service::WorkspaceService>, alloc::rcs::arc::Arc<dyn agentkit_toolpacks_sandbox::SandboxRepoSource>, agentkit_toolpacks_sandbox::git::GitPatchApplier, impl core::convert::Into<std::path::PathBuf>, alloc::rcs::arc::Arc<dyn agentkit_toolpacks_sandbox::SandboxPatchAcceptance>) -> core::result::Result<Self, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub struct agentkit_toolpacks_sandbox::git::GitPatchApplier
+impl agentkit_toolpacks_sandbox::git::GitPatchApplier
+pub async fn agentkit_toolpacks_sandbox::git::GitPatchApplier::advance_base(&self, &agentkit_toolpacks_sandbox::git::SessionName, &agentkit_workspaces::git::tree::ObjectId, &agentkit_workspaces::git::tree::ObjectId) -> core::result::Result<(), agentkit_toolpacks_sandbox::git::GitFlowError>
+pub async fn agentkit_toolpacks_sandbox::git::GitPatchApplier::apply(&self, agentkit_toolpacks_sandbox::git::ApplyRequest<'_>) -> core::result::Result<agentkit_toolpacks_sandbox::git::AppliedPatch, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub async fn agentkit_toolpacks_sandbox::git::GitPatchApplier::create_branch(&self, &agentkit_toolpacks_sandbox::git::SessionName, u32, &agentkit_workspaces::git::tree::ObjectId) -> core::result::Result<alloc::string::String, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub async fn agentkit_toolpacks_sandbox::git::GitPatchApplier::end_session(&self, &agentkit_toolpacks_sandbox::git::SessionName) -> core::result::Result<(), agentkit_toolpacks_sandbox::git::GitFlowError>
+pub fn agentkit_toolpacks_sandbox::git::GitPatchApplier::new(agentkit_toolpacks_sandbox::git::HardenedGit, impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<std::path::PathBuf>) -> core::result::Result<Self, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub async fn agentkit_toolpacks_sandbox::git::GitPatchApplier::pin_base(&self, &agentkit_toolpacks_sandbox::git::SessionName, &agentkit_workspaces::git::tree::ObjectId) -> core::result::Result<(), agentkit_toolpacks_sandbox::git::GitFlowError>
+pub async fn agentkit_toolpacks_sandbox::git::GitPatchApplier::pinned_base(&self, &agentkit_toolpacks_sandbox::git::SessionName) -> core::result::Result<core::option::Option<agentkit_workspaces::git::tree::ObjectId>, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub struct agentkit_toolpacks_sandbox::git::GitRepoSource
+impl agentkit_toolpacks_sandbox::git::GitRepoSource
+pub fn agentkit_toolpacks_sandbox::git::GitRepoSource::new(agentkit_toolpacks_sandbox::git::HardenedGit, impl core::convert::Into<std::path::PathBuf>) -> core::result::Result<Self, agentkit_toolpacks_sandbox::git::GitFlowError>
+impl agentkit_toolpacks_sandbox::SandboxRepoSource for agentkit_toolpacks_sandbox::git::GitRepoSource
+pub fn agentkit_toolpacks_sandbox::git::GitRepoSource::blobs<'life0, 'life1, 'async_trait>(&'life0 self, agentkit_workspaces::git::tree::ObjectFormat, &'life1 [agentkit_workspaces::git::tree::ObjectId]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<alloc::vec::Vec<u8>>, agentkit_toolpacks_sandbox::git::GitFlowError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_toolpacks_sandbox::git::GitRepoSource::list<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_toolpacks_sandbox::RepoBase) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_toolpacks_sandbox::RepoListing, agentkit_toolpacks_sandbox::git::GitFlowError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub struct agentkit_toolpacks_sandbox::git::HardenedGit
+impl agentkit_toolpacks_sandbox::git::HardenedGit
+pub fn agentkit_toolpacks_sandbox::git::HardenedGit::locate() -> core::result::Result<Self, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub fn agentkit_toolpacks_sandbox::git::HardenedGit::new(impl core::convert::Into<std::path::PathBuf>) -> core::result::Result<Self, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub fn agentkit_toolpacks_sandbox::git::HardenedGit::path(&self) -> &std::path::Path
+pub fn agentkit_toolpacks_sandbox::git::HardenedGit::with_timeout(self, core::time::Duration) -> Self
+pub struct agentkit_toolpacks_sandbox::git::SessionName(_)
+impl agentkit_toolpacks_sandbox::git::SessionName
+pub fn agentkit_toolpacks_sandbox::git::SessionName::as_str(&self) -> &str
+pub fn agentkit_toolpacks_sandbox::git::SessionName::base_ref(&self) -> alloc::string::String
+pub fn agentkit_toolpacks_sandbox::git::SessionName::branch_ref(&self, u32) -> alloc::string::String
+pub fn agentkit_toolpacks_sandbox::git::SessionName::parse(&str) -> core::result::Result<Self, agentkit_toolpacks_sandbox::git::GitFlowError>
+pub const agentkit_toolpacks_sandbox::git::APPLIED_BLOB_MAX_BYTES: u64
+pub const agentkit_toolpacks_sandbox::git::CLONE_CONTENT_MAX_BYTES: u64
+pub const agentkit_toolpacks_sandbox::git::CLONE_ENTRIES_MAX: usize
+pub const agentkit_toolpacks_sandbox::git::CLONE_FILE_MAX_BYTES: u64
+pub const agentkit_toolpacks_sandbox::git::EXPORT_AUTHOR_EMAIL: &str
+pub const agentkit_toolpacks_sandbox::git::EXPORT_AUTHOR_NAME: &str
+pub const agentkit_toolpacks_sandbox::git::GIT_CALL_TIMEOUT: core::time::Duration
+pub const agentkit_toolpacks_sandbox::git::GIT_HARDENING_ARGS: &[&str]
+pub const agentkit_toolpacks_sandbox::git::GIT_HARDENING_ENV: &[(&str, &str)]
+pub fn agentkit_toolpacks_sandbox::git::operation_segment(&str) -> alloc::string::String
 pub enum agentkit_toolpacks_sandbox::ExportKind
 pub agentkit_toolpacks_sandbox::ExportKind::Artifact
 pub agentkit_toolpacks_sandbox::ExportKind::File
@@ -11,6 +122,16 @@ pub agentkit_toolpacks_sandbox::ExportSinkError::Refused
 pub agentkit_toolpacks_sandbox::ExportSinkError::Refused::reason: alloc::string::String
 impl agentkit_toolpacks_sandbox::ExportSinkError
 pub fn agentkit_toolpacks_sandbox::ExportSinkError::code(&self) -> &'static str
+pub enum agentkit_toolpacks_sandbox::PatchSinkError
+pub agentkit_toolpacks_sandbox::PatchSinkError::Failed
+pub agentkit_toolpacks_sandbox::PatchSinkError::Failed::reason: alloc::string::String
+pub agentkit_toolpacks_sandbox::PatchSinkError::Refused
+pub agentkit_toolpacks_sandbox::PatchSinkError::Refused::reason: alloc::string::String
+impl agentkit_toolpacks_sandbox::PatchSinkError
+pub fn agentkit_toolpacks_sandbox::PatchSinkError::code(&self) -> &'static str
+pub enum agentkit_toolpacks_sandbox::RepoBase
+pub agentkit_toolpacks_sandbox::RepoBase::Commit(agentkit_workspaces::git::tree::ObjectId)
+pub agentkit_toolpacks_sandbox::RepoBase::Head
 pub enum agentkit_toolpacks_sandbox::SandboxMode
 pub agentkit_toolpacks_sandbox::SandboxMode::AskBeforeChanges
 pub agentkit_toolpacks_sandbox::SandboxMode::EditAutomatically
@@ -36,6 +157,33 @@ pub agentkit_toolpacks_sandbox::ExportContext::workspace_key: agentkit_workspace
 pub struct agentkit_toolpacks_sandbox::ExportReceipt
 pub agentkit_toolpacks_sandbox::ExportReceipt::file_id: alloc::string::String
 pub agentkit_toolpacks_sandbox::ExportReceipt::kind: agentkit_toolpacks_sandbox::ExportKind
+pub struct agentkit_toolpacks_sandbox::PatchAcceptanceScope
+pub agentkit_toolpacks_sandbox::PatchAcceptanceScope::agent_id: agentkit_workspaces::ids::AgentId
+pub agentkit_toolpacks_sandbox::PatchAcceptanceScope::files: alloc::vec::Vec<alloc::string::String>
+pub agentkit_toolpacks_sandbox::PatchAcceptanceScope::host_base_commit: alloc::string::String
+pub agentkit_toolpacks_sandbox::PatchAcceptanceScope::session: alloc::string::String
+pub agentkit_toolpacks_sandbox::PatchAcceptanceScope::sha256: agentkit_workspaces::ids::Sha256
+pub struct agentkit_toolpacks_sandbox::PatchProposal
+pub agentkit_toolpacks_sandbox::PatchProposal::agent_id: agentkit_workspaces::ids::AgentId
+pub agentkit_toolpacks_sandbox::PatchProposal::export_base_tree: agentkit_workspaces::git::tree::ObjectId
+pub agentkit_toolpacks_sandbox::PatchProposal::files: alloc::vec::Vec<agentkit_workspaces::patch::PatchFile>
+pub agentkit_toolpacks_sandbox::PatchProposal::host_base_commit: agentkit_workspaces::git::tree::ObjectId
+pub agentkit_toolpacks_sandbox::PatchProposal::new_tree: agentkit_workspaces::git::tree::ObjectId
+pub agentkit_toolpacks_sandbox::PatchProposal::operation_id: alloc::string::String
+pub agentkit_toolpacks_sandbox::PatchProposal::patch: alloc::vec::Vec<u8>
+pub agentkit_toolpacks_sandbox::PatchProposal::session: agentkit_toolpacks_sandbox::git::SessionName
+pub agentkit_toolpacks_sandbox::PatchProposal::sha256: agentkit_workspaces::ids::Sha256
+pub agentkit_toolpacks_sandbox::PatchProposal::workspace_key: agentkit_workspaces::workspace::WorkspaceKey
+pub struct agentkit_toolpacks_sandbox::PatchReceipt
+pub agentkit_toolpacks_sandbox::PatchReceipt::proposal_id: alloc::string::String
+pub struct agentkit_toolpacks_sandbox::RepoEntry
+pub agentkit_toolpacks_sandbox::RepoEntry::entry: agentkit_workspaces::git::tree::TreeEntry
+pub agentkit_toolpacks_sandbox::RepoEntry::size: core::option::Option<u64>
+pub struct agentkit_toolpacks_sandbox::RepoListing
+pub agentkit_toolpacks_sandbox::RepoListing::commit: agentkit_workspaces::git::tree::ObjectId
+pub agentkit_toolpacks_sandbox::RepoListing::entries: alloc::vec::Vec<agentkit_toolpacks_sandbox::RepoEntry>
+pub agentkit_toolpacks_sandbox::RepoListing::format: agentkit_workspaces::git::tree::ObjectFormat
+pub agentkit_toolpacks_sandbox::RepoListing::tree: agentkit_workspaces::git::tree::ObjectId
 pub struct agentkit_toolpacks_sandbox::SandboxBinding
 pub agentkit_toolpacks_sandbox::SandboxBinding::agent_id: agentkit_workspaces::ids::AgentId
 pub agentkit_toolpacks_sandbox::SandboxBinding::binding: agentkit_workspaces::service::types::Binding
@@ -65,8 +213,18 @@ pub fn agentkit_toolpacks_sandbox::SandboxToolPack::namespace(&self) -> &str
 pub fn agentkit_toolpacks_sandbox::SandboxToolPack::toolsets(&self) -> alloc::vec::Vec<agentkit_core::toolset::Toolset>
 pub const agentkit_toolpacks_sandbox::SANDBOX_NAMESPACE: &str
 pub const agentkit_toolpacks_sandbox::SANDBOX_TOOLSET: &str
-pub const agentkit_toolpacks_sandbox::SANDBOX_TOOL_NAMES: [&str; 6]
+pub const agentkit_toolpacks_sandbox::SANDBOX_TOOL_NAMES: [&str; 9]
 pub trait agentkit_toolpacks_sandbox::SandboxBindingResolver: core::marker::Send + core::marker::Sync
 pub fn agentkit_toolpacks_sandbox::SandboxBindingResolver::binding<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_governance::contribution::ToolContributionContext) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = agentkit_governance::error::GovernanceResult<core::option::Option<agentkit_toolpacks_sandbox::SandboxBinding>>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub trait agentkit_toolpacks_sandbox::SandboxExportSink: core::marker::Send + core::marker::Sync
 pub fn agentkit_toolpacks_sandbox::SandboxExportSink::export<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_toolpacks_sandbox::ExportContext, agentkit_workspaces::service::types::ExportFile, &'life2 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_toolpacks_sandbox::ExportReceipt, agentkit_toolpacks_sandbox::ExportSinkError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub trait agentkit_toolpacks_sandbox::SandboxPatchAcceptance: core::marker::Send + core::marker::Sync
+pub fn agentkit_toolpacks_sandbox::SandboxPatchAcceptance::consume<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_toolpacks_sandbox::PatchAcceptanceScope) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = bool> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub trait agentkit_toolpacks_sandbox::SandboxPatchSink: core::marker::Send + core::marker::Sync
+pub fn agentkit_toolpacks_sandbox::SandboxPatchSink::propose<'life0, 'async_trait>(&'life0 self, agentkit_toolpacks_sandbox::PatchProposal) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_toolpacks_sandbox::PatchReceipt, agentkit_toolpacks_sandbox::PatchSinkError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait agentkit_toolpacks_sandbox::SandboxRepoSource: core::marker::Send + core::marker::Sync
+pub fn agentkit_toolpacks_sandbox::SandboxRepoSource::blobs<'life0, 'life1, 'async_trait>(&'life0 self, agentkit_workspaces::git::tree::ObjectFormat, &'life1 [agentkit_workspaces::git::tree::ObjectId]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<alloc::vec::Vec<u8>>, agentkit_toolpacks_sandbox::git::GitFlowError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_toolpacks_sandbox::SandboxRepoSource::list<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_toolpacks_sandbox::RepoBase) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_toolpacks_sandbox::RepoListing, agentkit_toolpacks_sandbox::git::GitFlowError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+impl agentkit_toolpacks_sandbox::SandboxRepoSource for agentkit_toolpacks_sandbox::git::GitRepoSource
+pub fn agentkit_toolpacks_sandbox::git::GitRepoSource::blobs<'life0, 'life1, 'async_trait>(&'life0 self, agentkit_workspaces::git::tree::ObjectFormat, &'life1 [agentkit_workspaces::git::tree::ObjectId]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<alloc::vec::Vec<u8>>, agentkit_toolpacks_sandbox::git::GitFlowError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_toolpacks_sandbox::git::GitRepoSource::list<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_toolpacks_sandbox::RepoBase) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_toolpacks_sandbox::RepoListing, agentkit_toolpacks_sandbox::git::GitFlowError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait

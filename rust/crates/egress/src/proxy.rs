@@ -125,12 +125,24 @@ impl EgressProxy {
     /// private to the workspace and must survive machine generations.
     pub fn bind_with_ledger(
         path: &Path,
-        config: EgressConfig,
+        mut config: EgressConfig,
         ports: EgressPorts,
         ledger: Option<&Path>,
     ) -> Result<Self, EgressError> {
+        let host_addresses =
+            agentkit_sys::interface_addresses().map_err(EgressError::HostInterfaces)?;
+        config
+            .extra_blocked
+            .extend(host_addresses.into_iter().map(crate::net::IpNet::host));
         config.validate()?;
         let budget = Budget::new(config.max_bytes_total, ledger)?;
+        let uploads = Ledger::new(
+            config.budget_window,
+            config.max_upload_bytes_total,
+            config.max_upload_bytes_per_host,
+        )
+        .restore(ledger)
+        .map_err(EgressError::BudgetLedger)?;
         let listener = UnixListener::bind(path).map_err(EgressError::Bind)?;
         let socket_id = match fs::symlink_metadata(path) {
             Ok(meta) => (meta.dev(), meta.ino()),
@@ -148,11 +160,7 @@ impl EgressProxy {
             operation: Mutex::new(None),
             counters: Counters::default(),
             budget,
-            ledger: Mutex::new(Ledger::new(
-                config.budget_window,
-                config.max_upload_bytes_total,
-                config.max_upload_bytes_per_host,
-            )),
+            ledger: Mutex::new(uploads),
             cancel: CancellationToken::new(),
             config,
             ports,
@@ -206,6 +214,12 @@ impl EgressProxy {
     /// The socket path.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Signal the accept loop and active tunnels to stop immediately.
+    /// The owner may still await their completion with `shutdown`.
+    pub fn cancel(&self) {
+        self.shared.cancel.cancel();
     }
 
     /// Stop accepting, close every connection and tunnel, wait for them to

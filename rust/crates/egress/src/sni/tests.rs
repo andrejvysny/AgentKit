@@ -97,7 +97,7 @@ fn the_name_is_found_among_other_extensions() {
     let extensions = [
         (0x002b, vec![2, 3, 4]),
         named("pypi.org"),
-        (0xfe0d, vec![0, 1, 2, 3]),
+        (0x002d, vec![0, 1, 2, 3]),
     ];
     assert_eq!(
         server_name(&record(&extensions)),
@@ -106,6 +106,16 @@ fn the_name_is_found_among_other_extensions() {
     assert_eq!(server_name(&record(&[(0x002b, vec![2, 3, 4])])), Ok(None));
     assert_eq!(server_name(&record(&[])), Ok(None));
     assert_eq!(server_name(&record_of(&hello_body(None))), Ok(None));
+}
+
+#[test]
+fn encrypted_client_hello_extensions_are_refused() {
+    for kind in [0xfe0d, 0xffce] {
+        assert_eq!(
+            server_name(&record(&[named("pypi.org"), (kind, vec![])])),
+            Err(Malformed)
+        );
+    }
 }
 
 #[test]

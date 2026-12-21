@@ -10,15 +10,17 @@
 //! The window is fixed and aligned to the injected clock's epoch
 //! milliseconds (`now / window`), so a guest can send up to twice a budget
 //! across a window boundary. A clock that goes backwards never resets the
-//! counts; only a later window does. The counts live in the proxy's memory
-//! and start from zero when the proxy (the machine) restarts.
+//! counts; only a later window does. Persisted proxies save reservations
+//! under the workspace lock before allowing the corresponding bytes.
 //!
 //! Bytes are reserved before they are written, under one lock for both
 //! budgets, so neither is ever exceeded. Hosts are keyed by their
 //! normalised name (or IP literal text) without the port.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Duration;
+mod snapshot;
 
 use crate::denials::DenialReason;
 
@@ -52,6 +54,8 @@ pub(crate) struct Ledger {
     total_used: u64,
     /// Only hosts that carried bytes this window; cleared with the window.
     host_used: HashMap<String, u64>,
+    path: Option<PathBuf>,
+    failed: bool,
 }
 
 impl Ledger {
@@ -64,6 +68,8 @@ impl Ledger {
             window: None,
             total_used: 0,
             host_used: HashMap::new(),
+            path: None,
+            failed: false,
         }
     }
 
@@ -78,7 +84,14 @@ impl Ledger {
     }
 
     fn left(&self, host: &str) -> (u64, u64) {
-        let host_used = self.host_used.get(host).copied().unwrap_or(0);
+        if self.failed {
+            return (0, 0);
+        }
+        let key = agentkit_kernel::sha256_hex(host);
+        if self.host_used.len() >= snapshot::MAX_HOSTS && !self.host_used.contains_key(&key) {
+            return (0, 0);
+        }
+        let host_used = self.host_used.get(&key).copied().unwrap_or(0);
         (
             self.host_limit.saturating_sub(host_used),
             self.total_limit.saturating_sub(self.total_used),
@@ -104,7 +117,14 @@ impl Ledger {
         let granted = want.min(host_left).min(total_left);
         if granted > 0 {
             self.total_used += granted;
-            *self.host_used.entry(host.to_owned()).or_insert(0) += granted;
+            *self
+                .host_used
+                .entry(agentkit_kernel::sha256_hex(host))
+                .or_insert(0) += granted;
+            if self.save().is_err() {
+                self.failed = true;
+                return (0, Some(Spent::Total));
+            }
         }
         if granted == want {
             return (granted, None);

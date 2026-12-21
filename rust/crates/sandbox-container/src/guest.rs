@@ -240,8 +240,14 @@ impl Machine {
                     .map_err(|broken| self.violation(broken))?;
                 if state.is_terminal() {
                     self.restore_current(id, previous);
-                } else if let OperationKind::Exec { timeout_ms, .. } = &op.kind {
-                    self.set_deadline(id, dispatched_ms, *timeout_ms);
+                } else {
+                    let timeout_ms = match &op.kind {
+                        OperationKind::Exec { timeout_ms, .. } => *timeout_ms,
+                        OperationKind::WriteFile { .. } | OperationKind::Unpack { .. } => {
+                            u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)
+                        }
+                    };
+                    self.set_deadline(id, dispatched_ms, timeout_ms);
                 }
                 Ok(DispatchAck { state, existing })
             }
@@ -317,14 +323,15 @@ impl Machine {
         })
     }
 
-    /// An exec the guest still reports running after its timeout and the
-    /// grace: ask it to cancel (best effort, its answer awaited at most
+    /// An operation the guest still reports running after its host timeout
+    /// and grace: ask it to cancel (best effort, its answer awaited at most
     /// [`OVERDUE_CANCEL_WAIT`]), then close the channel as a protocol
     /// violation, also when the caller stops waiting during the cancel. The
     /// service's observe fails, so it makes the operation uncertain and
     /// stops the machine instead of waiting on the guest's word for ever.
     async fn past_deadline(&self, op: &str) -> SandboxError {
-        const OVERDUE: Broken = "an exec was still reported running past its timeout and grace";
+        const OVERDUE: Broken =
+            "an operation was still reported running past its timeout and grace";
         let closing = self.close_on_drop(OVERDUE);
         let cancel = Request::Cancel { op: op.to_owned() };
         let wait = self.request_timeout.min(OVERDUE_CANCEL_WAIT);

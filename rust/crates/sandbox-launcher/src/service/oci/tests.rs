@@ -23,7 +23,7 @@ const RUNSC_FIXED: OciRuntimeChoice = OciRuntimeChoice::Fixed(OciRuntime::Runsc)
 fn runsc_is_chosen_only_when_listed() {
     for choice in [RUNSC_FIXED, OciRuntimeChoice::Auto] {
         for created in [false, true] {
-            let listed = info(Some(RuntimeArgs::NotShown));
+            let listed = info(Some(shown(&["--host-uds=open", "--oci-seccomp"])));
             assert_eq!(
                 choose(choice, &listed, created),
                 Ok(Some(OciRuntime::Runsc))
@@ -64,6 +64,11 @@ fn runsc_arguments_that_open_host_sockets_are_refused_not_passed_over() {
         shown(&["--host-uds=OPEN"]),
         shown(&["--host-uds", "--oci-seccomp"]),
         shown(&["--host-uds"]),
+        shown(&["--host-uds=open"]),
+        shown(&["--host-uds=open", "--ignore-cgroups", "--oci-seccomp"]),
+        shown(&["--oci-seccomp"]),
+        shown(&[]),
+        RuntimeArgs::NotShown,
         RuntimeArgs::Unreadable,
     ] {
         for choice in [RUNSC_FIXED, OciRuntimeChoice::Auto] {
@@ -77,12 +82,7 @@ fn runsc_arguments_that_open_host_sockets_are_refused_not_passed_over() {
 fn runsc_arguments_that_keep_host_sockets_out_are_accepted() {
     for args in [
         shown(&["--host-uds=open", "--oci-seccomp"]),
-        shown(&["-host-uds", "open"]),
-        shown(&["--host-uds=none"]),
-        shown(&[]),
-        shown(&["--platform=systrap", "host-uds=all"]),
-        shown(&["--host-uds-extra=all", "--host-uds=open"]),
-        RuntimeArgs::NotShown,
+        shown(&["--oci-seccomp", "--host-uds=open"]),
     ] {
         assert_eq!(
             choose(RUNSC_FIXED, &info(Some(args.clone())), false),

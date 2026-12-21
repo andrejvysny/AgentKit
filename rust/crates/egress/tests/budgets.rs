@@ -191,11 +191,11 @@ fn budget_config_is_validated() {
     let defaults = EgressConfig::default();
     assert_eq!(defaults.validate().ok(), Some(()));
     assert_eq!(defaults.budget_window, Duration::from_secs(24 * 60 * 60));
-    assert_eq!(defaults.max_upload_bytes_total, 16 << 30);
-    assert_eq!(defaults.max_upload_bytes_per_host, 4 << 30);
+    assert_eq!(defaults.max_upload_bytes_total, 16 << 20);
+    assert_eq!(defaults.max_upload_bytes_per_host, 4 << 20);
     assert!(
-        defaults.max_upload_bytes_per_host >= defaults.max_bytes_per_tunnel,
-        "one full tunnel fits a host's budget"
+        defaults.max_upload_bytes_per_host < defaults.max_bytes_per_tunnel,
+        "large downloads must not imply a large upload allowance"
     );
     let bad = [
         EgressConfig {

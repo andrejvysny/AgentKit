@@ -176,7 +176,13 @@ fn command_text(outcome: &OperationOutcome, state: OperationState, interrupted: 
     let output = String::from_utf8_lossy(&outcome.output);
     let output = output.trim_end_matches('\n');
     if !output.is_empty() {
-        lines.push(output.to_owned());
+        // Guest text is untrusted. Escaping all controls (including line
+        // breaks), bidi marks and zero-width characters prevents it from
+        // impersonating the host annotations below.
+        lines.push(format!(
+            "[guest output] {} [/guest output]",
+            agentkit_workspaces::escape_path(output)
+        ));
     }
     if outcome.replayed {
         lines.push(

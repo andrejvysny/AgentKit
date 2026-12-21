@@ -417,6 +417,7 @@ pub fn agentkit_workspaces::ComputerBinding::binding(&self) -> &agentkit_workspa
 pub async fn agentkit_workspaces::ComputerBinding::discard(&self, &agentkit_workspaces::WorkspaceService, &agentkit_workspaces::WorkspaceId) -> core::result::Result<(), agentkit_workspaces::SandboxError>
 pub struct agentkit_workspaces::Denial
 pub agentkit_workspaces::Denial::at: i64
+pub agentkit_workspaces::Denial::blocked_address: bool
 pub agentkit_workspaces::Denial::host: alloc::string::String
 pub agentkit_workspaces::Denial::operation_id: core::option::Option<agentkit_workspaces::OperationId>
 pub agentkit_workspaces::Denial::port: u16

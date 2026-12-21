@@ -14,6 +14,8 @@ use sha2::Digest;
 
 use super::error::GitFlowError;
 
+const SPOOL_MAX_BYTES: u64 = 1024 * 1024 * 1024 + 128 * 1024 * 1024;
+
 /// A spool file below the scratch root, removed when the last handle to it
 /// is dropped.
 #[derive(Debug)]
@@ -54,11 +56,14 @@ impl SpoolWriter {
         let mut last = None;
         for attempt in 0..64u32 {
             let path = root.join(format!("clone-{segment}-{attempt}.tar"));
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
             {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&path) {
                 Ok(file) => {
                     return Ok(Self {
                         spool: Spool { path },
@@ -79,6 +84,12 @@ impl SpoolWriter {
     }
 
     fn put(&mut self, bytes: &[u8]) -> Result<(), GitFlowError> {
+        if self.size.saturating_add(bytes.len() as u64) > SPOOL_MAX_BYTES {
+            return Err(GitFlowError::GitFailed {
+                command: "copy-in spool",
+                detail: "archive exceeds the 1.125 GiB spool limit".to_owned(),
+            });
+        }
         self.out.write_all(bytes).map_err(io)?;
         self.hash.update(bytes);
         self.size += bytes.len() as u64;

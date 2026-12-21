@@ -34,9 +34,9 @@ use crate::registry::{Admission, Registry};
 ///   proves it stopped and moves to the next one. An exec the guest still
 ///   reports running past its `timeout_ms` plus 30 s (the egress ports'
 ///   clock) is cancelled and makes the machine unreachable too.
-/// - Storage usage comes from the guest only when it measured everything;
-///   otherwise from the launcher's volume sizes, and an error (never 0)
-///   when the launcher cannot answer either.
+/// - Container storage usage comes from the launcher's volume sizes,
+///   measured outside the workload. MicroVM usage keeps the guest walk and
+///   falls back to launcher disk sizes when that walk is incomplete.
 /// - `fence`, `ensure_machine` and `stop_machine` run to the end in their own task
 ///   even when the caller stops waiting, so a started container is never
 ///   left half connected and a stop is never abandoned.
@@ -313,16 +313,33 @@ impl Inner {
         }
     }
 
-    /// Usage from the live guest when it measured everything, else from
-    /// the launcher's volume sizes (measured by the runtime, outside the
-    /// workload's reach). After an incomplete guest answer every launcher
-    /// failure is an error: the figure gates the quota check.
+    /// Container usage always comes from launcher volume sizes, measured
+    /// outside the workload's reach. MicroVMs retain guest accounting and
+    /// fall back to the launcher when it is incomplete. A live workspace
+    /// that the launcher cannot measure fails closed.
     pub(crate) async fn usage(&self, ws: &WorkspaceId) -> Result<StorageUsage, SandboxError> {
         let quota_bytes = self
             .config
             .microvm_disk_bytes
             .unwrap_or_else(|| self.registry.quota_bytes(ws));
-        let live = self.registry.live(ws).filter(|m| m.unreachable().is_none());
+        let registered = self.registry.live(ws);
+        let has_registered = registered.is_some();
+        let live = registered.filter(|m| m.unreachable().is_none());
+        if self.config.microvm_disk_bytes.is_none() {
+            let used_bytes = match self.launcher.usage(ws.as_str()).await {
+                Ok((workspace, home)) => workspace.saturating_add(home),
+                Err(LauncherFailure::Refused(error))
+                    if error.code == LauncherErrorCode::NotFound && !has_registered =>
+                {
+                    0
+                }
+                Err(failure) => return Err(mapping::launcher(failure, None)),
+            };
+            return Ok(StorageUsage {
+                used_bytes,
+                quota_bytes,
+            });
+        }
         let mut guest_incomplete = false;
         if let Some(machine) = live {
             match machine.usage().await {

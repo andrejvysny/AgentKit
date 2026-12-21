@@ -158,8 +158,8 @@ impl SandboxBackend for ContainerBackend {
         machine.with_egress(|proxy| proxy.set_policy(targets))
     }
 
-    /// The proxy's denials after `cursor`, keeping only those a grant
-    /// could answer (see [`owner_request`]): a full tunnel table, an SNI
+    /// The proxy's denials after `cursor`, keeping address blocks for
+    /// diagnostics and ungranted hosts for owner approval: a full tunnel table, an SNI
     /// mismatch or a spent byte budget is not a request for a new host.
     /// They stay in the proxy's own denial log. The cursor is
     /// the proxy's latest sequence, so a skipped refusal is never read
@@ -179,8 +179,9 @@ impl SandboxBackend for ContainerBackend {
             // spent byte budget is a refusal of something already decided,
             // not a new host to ask about: a grant cannot fix it. The match
             // is exhaustive so a new reason must be classified here.
-            .filter(|record| owner_request(record.reason))
+            .filter(|record| report_denial(record.reason))
             .map(|record| Denial {
+                blocked_address: record.reason == DenialReason::BlockedAddress,
                 host: record.host,
                 port: record.port,
                 operation_id: record.operation_id.map(OperationId::new),
@@ -234,10 +235,9 @@ impl SandboxBackend for ContainerBackend {
     }
 }
 
-/// Whether a proxy denial is a request for a host the owner could grant.
-/// Every other reason refuses something a grant cannot change, so it must
-/// never reach the owner card as a grant prompt.
-fn owner_request(reason: DenialReason) -> bool {
+/// Address blocks stay visible to backend diagnostics. The service suppresses
+/// them when constructing approval requests.
+fn report_denial(reason: DenialReason) -> bool {
     match reason {
         DenialReason::NotGranted | DenialReason::BlockedAddress => true,
         DenialReason::Limit
@@ -252,16 +252,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_an_ungranted_host_becomes_an_owner_request() {
-        assert!(owner_request(DenialReason::NotGranted));
-        assert!(owner_request(DenialReason::BlockedAddress));
+    fn only_an_ungranted_host_becomes_an_report_denial() {
+        assert!(report_denial(DenialReason::NotGranted));
+        assert!(report_denial(DenialReason::BlockedAddress));
         for reason in [
             DenialReason::Limit,
             DenialReason::SniMismatch,
             DenialReason::HostBudget,
             DenialReason::TotalBudget,
         ] {
-            assert!(!owner_request(reason), "{reason} must not prompt a grant");
+            assert!(!report_denial(reason), "{reason} must not prompt a grant");
         }
     }
 

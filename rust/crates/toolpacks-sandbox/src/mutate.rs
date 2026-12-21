@@ -140,6 +140,9 @@ pub(crate) async fn approve_shown(
         staged.shared.asks.unshow(run, &requests);
         return vec![];
     }
+    if requests.len() != 1 {
+        return vec!["a network approval must name exactly one destination".to_owned()];
+    }
     grant_requests(staged, admitted, &requests).await
 }
 

@@ -3,23 +3,15 @@
 //! guest reports is read.
 //!
 //! - `runc`, `crun` or unset: used as configured, with no check.
-//! - `runsc`: `GET /info` must list a runtime named `runsc`. Where it shows
-//!   that runtime's arguments, a `--host-uds` value other than `none` or
-//!   `open` is refused (`create` and `all` would let the workload reach
-//!   host sockets beyond the machine's two), and so are arguments the
-//!   launcher cannot read. Where it does not show them, the first
-//!   handshake is the only check (a machine that never connects).
+//! - `runsc`: every create re-reads `GET /info`; its complete argument
+//!   vector must be shown and must be exactly the vetted security flags.
 //! - `auto`: `runsc` when it passes those checks, otherwise no runtime
 //!   field. A `runsc` with refused arguments is refused, never passed over.
 //!   Once a container was created under runsc (recorded in the state
 //!   directory), `auto` without runsc refuses rather than fall back.
 //!
 //! A failed `GET /info` is not "runsc absent": nothing is chosen and the
-//! create is refused. Only a successful choice is kept, for the life of
-//! the process. A refused one is asked again at the next create, so a
-//! fixed host needs no launcher restart. The `--host-uds` check therefore
-//! runs once per process, as ADR 0057 §3 places it at start: re-registering
-//! runsc with other arguments needs a launcher restart to be checked. The
+//! create is refused. Runtime arguments are checked at each create. The
 //! per-container inspect below still checks the runtime name on every
 //! create, but not the arguments.
 //!
@@ -73,10 +65,7 @@ impl Service {
     /// [`ServiceError::OciRuntime`]; a container runtime that does not
     /// answer is [`ServiceError::Runtime`].
     pub(crate) async fn oci_runtime(&self) -> Result<Option<OciRuntime>, ServiceError> {
-        self.oci
-            .get_or_try_init(|| self.choose_runtime())
-            .await
-            .copied()
+        self.choose_runtime().await
     }
 
     async fn choose_runtime(&self) -> Result<Option<OciRuntime>, ServiceError> {
@@ -212,7 +201,9 @@ fn choose(
 /// cannot reach its sockets never handshakes.
 fn check_runsc_args(args: &RuntimeArgs) -> Result<(), String> {
     let args = match args {
-        RuntimeArgs::NotShown => return Ok(()),
+        RuntimeArgs::NotShown => return Err(
+            "the container runtime does not show runsc's arguments; refusing an unverifiable runtime".to_owned(),
+        ),
         RuntimeArgs::Unreadable => {
             return Err(
                 "the container runtime shows runsc's arguments in a form the launcher cannot read"
@@ -221,44 +212,19 @@ fn check_runsc_args(args: &RuntimeArgs) -> Result<(), String> {
         }
         RuntimeArgs::Shown(args) => args,
     };
-    let values = host_uds_values(args)?;
-    if let Some(value) = values
-        .iter()
-        .find(|value| !matches!(value.as_str(), "none" | "open"))
+    // Docker reports the runtime argv verbatim. Keep this vector exact so
+    // duplicate flags, positional args, and less restrictive hidden flags
+    // cannot be silently accepted.
+    if args.as_slice() == ["--host-uds=open", "--oci-seccomp"]
+        || args.as_slice() == ["--oci-seccomp", "--host-uds=open"]
     {
-        return Err(format!(
-            "runsc is registered with --host-uds={}; only none or open keep host sockets out of reach",
-            bounded(value)
-        ));
+        Ok(())
+    } else {
+        Err(format!(
+            "runsc runtime arguments are not the vetted set: {}",
+            bounded(&args.join(" "))
+        ))
     }
-    if !values.iter().any(|value| value == "open") {
-        log(
-            "runsc is registered without --host-uds=open; its machines will not reach their sockets",
-        );
-    }
-    Ok(())
-}
-
-/// Every value given to runsc's `host-uds` flag, in either Go flag form
-/// (`-` or `--`, `=value` or the next argument). A flag without a value is
-/// refused.
-fn host_uds_values(args: &[String]) -> Result<Vec<String>, String> {
-    let mut values = Vec::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        let Some(flag) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
-            continue;
-        };
-        if let Some(value) = flag.strip_prefix("host-uds=") {
-            values.push(value.to_owned());
-        } else if flag == "host-uds" {
-            match rest.next() {
-                Some(value) => values.push(value.clone()),
-                None => return Err("runsc's --host-uds flag has no value".to_owned()),
-            }
-        }
-    }
-    Ok(values)
 }
 
 /// A runtime name fit for the owner's banner: short, and only characters

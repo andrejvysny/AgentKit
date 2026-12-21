@@ -136,6 +136,16 @@ async fn prepare(
         .ok_or_else(|| Refusal::new("invalid_arguments", "file_path must be a string"))?;
     let file = file_ref(text, folder, Roots::Both)?;
     let path = guest_path(folder, &file);
+    let relative_path = path
+        .strip_prefix("/workspace/")
+        .or_else(|| path.strip_prefix("/home/agent/"))
+        .unwrap_or(file.path.as_str());
+    if agentkit_toolpacks_coding::is_sensitive_path(relative_path) {
+        return Err(Refusal::new(
+            "export_sensitive_path",
+            "exports of credential or secret files are blocked by sandbox policy",
+        ));
+    }
     let title = export_title(input, &path)?;
     let admitted = admit(staged, ToolKind::ExportFile, context, input).await?;
     Ok(Prepared {
