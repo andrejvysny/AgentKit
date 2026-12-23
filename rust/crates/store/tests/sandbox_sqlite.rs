@@ -199,15 +199,12 @@ async fn restart_keeps_network_revokes_and_owner_rejections() {
     assert!(port(reopened.list_active_grants(&ws.id).await).is_empty());
     let observed = port(
         reopened
-            .record_denial(
-                &DenialRecord {
-                    id: RequestId::new("must-not-replace-rejection"),
-                    seen_at: 400,
-                    attempts: 2,
-                    ..denial
-                }
-                .into(),
-            )
+            .record_denial(&DenialRecord {
+                id: RequestId::new("must-not-replace-rejection"),
+                seen_at: 400,
+                attempts: 2,
+                ..denial
+            })
             .await,
     );
     assert_eq!(

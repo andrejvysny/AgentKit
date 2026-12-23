@@ -215,11 +215,16 @@ fn check_owned_private_file(file: &File) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     #[test]
     fn ledger_survives_reopen_and_excludes_a_second_proxy() {
         let directory = tempfile::tempdir().expect("directory");
+        // `tempdir` follows the umask; the ledger only accepts mode 0700.
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
+            .expect("private directory");
         let path = directory.path().join("budget");
         let first = Budget::new(10, Some(&path)).expect("first owner");
         assert_eq!(first.take(7), 7);

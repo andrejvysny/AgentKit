@@ -202,6 +202,13 @@ pub(crate) static SANDBOX: &[Spec] = &[
         "Do not repeat the export; tell the user why it was refused.",
     ),
     s(
+        "export_sensitive_path",
+        C::GuardRefused,
+        false,
+        "Sandbox policy blocks exports of credential or secret files.",
+        "Do not export this file or copy its content elsewhere; tell the user it was blocked.",
+    ),
+    s(
         "export_failed",
         C::ToolError,
         false,

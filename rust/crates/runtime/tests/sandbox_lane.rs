@@ -242,7 +242,10 @@ impl World {
 
 /// The model read the command's receipt, the write and the file.
 fn assert_run_write_read_shown(shown: &str) {
-    assert!(shown.contains("hi\\n[exit code 0]"), "{shown}");
+    assert!(
+        shown.contains("[guest output] hi [/guest output]\\n[exit code 0]"),
+        "{shown}"
+    );
     assert!(
         shown.contains("Wrote 5 bytes to /workspace/a.txt."),
         "{shown}"
