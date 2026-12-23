@@ -829,6 +829,8 @@ async fn resume_re_dispatches_a_failed_assignment() {
     .await;
 
     h.child.fail.store(false, Ordering::SeqCst);
+    // Held, so the resumed turn cannot settle before the checks below.
+    h.hold(true);
     let resumed = h
         .subagents
         .resume(&child.child_chat_id, "r1")
@@ -838,10 +840,20 @@ async fn resume_re_dispatches_a_failed_assignment() {
         resumed.turn_task_id, child.turn_task_id,
         "resume dispatches a fresh turn"
     );
-    // The reactivated row is RUNNING the moment resume returns: a parent
-    // that polls right after resuming must see a live child, not the stale
-    // `failed` status the row carried before re-dispatch.
-    assert_eq!(resumed.status, "running", "resume must flip the row live");
+    // The reactivated row is LIVE the moment resume returns: a parent that
+    // polls right after resuming must see a live child, not the stale
+    // `failed` status the row carried before re-dispatch. Live is `queued`
+    // until a worker claims the turn, `running` after.
+    assert!(
+        matches!(resumed.status.as_str(), "queued" | "running"),
+        "resume must flip the row live: {resumed:?}"
+    );
+    wait_until(
+        || async { h.status(&child.child_chat_id).await.status == "running" },
+        "resumed child running",
+    )
+    .await;
+    h.release();
     wait_until(
         || async { h.status(&child.child_chat_id).await.status == "completed" },
         "resumed child completed",
