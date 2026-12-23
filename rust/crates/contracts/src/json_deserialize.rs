@@ -1,4 +1,5 @@
 //! Preserve arbitrary user objects while decoding typed contracts.
+use crate::javascript::JsonText;
 use crate::{Nullable, Optional, parse_javascript_json};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
@@ -13,7 +14,7 @@ pub trait JsonDeserialize: Sized {
 pub fn deserialize_preserving<'de, T: JsonDeserialize, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<T, D::Error> {
-    let raw = Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
+    let raw = JsonText::deserialize(deserializer)?;
     let value = parse_javascript_json(raw.get()).map_err(serde::de::Error::custom)?;
     T::from_json(value).map_err(serde::de::Error::custom)
 }

@@ -2,7 +2,47 @@
 use serde_json::{Number, Value};
 use std::str::FromStr;
 
-struct RawObject(Vec<(String, Box<serde_json::value::RawValue>)>);
+/// The name serde_json recognizes as a request for a value's source text.
+const RAW_VALUE: &str = "$serde_json::private::RawValue";
+
+/// The source text of one JSON value.
+///
+/// It is captured like serde_json's `RawValue`, which since 1.0.157 refuses text
+/// with an object whose first key is `RAW_VALUE` (RUSTSEC-2026-0650). JavaScript
+/// reads such an object as ordinary data, and so must this crate. The text is
+/// only ever parsed again by `parse_javascript_json`, which bounds the depth and
+/// gives the key no meaning.
+pub(crate) struct JsonText(String);
+
+impl JsonText {
+    pub(crate) fn get(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for JsonText {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TextVisitor;
+        impl<'de> serde::de::Visitor<'de> for TextVisitor {
+            type Value = JsonText;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any valid JSON value")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Self::Value, M::Error> {
+                if map.next_key::<String>()?.as_deref() != Some(RAW_VALUE) {
+                    return Err(serde::de::Error::custom("unexpected raw value"));
+                }
+                map.next_value().map(JsonText)
+            }
+        }
+        deserializer.deserialize_newtype_struct(RAW_VALUE, TextVisitor)
+    }
+}
+
+struct RawObject(Vec<(String, JsonText)>);
 
 impl<'de> serde::Deserialize<'de> for RawObject {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -37,11 +77,11 @@ pub fn javascript_number(value: &Value) -> Option<f64> {
 /// Parse JSON as JavaScript does for numbers. Unpaired UTF-16 surrogates remain
 /// the separately approved native UTF-8 compatibility exception.
 pub fn parse_javascript_json(input: &str) -> Result<Value, serde_json::Error> {
-    let raw: Box<serde_json::value::RawValue> = serde_json::from_str(input)?;
+    let raw: JsonText = serde_json::from_str(input)?;
     from_raw(&raw, 0)
 }
 
-fn from_raw(raw: &serde_json::value::RawValue, depth: usize) -> Result<Value, serde_json::Error> {
+fn from_raw(raw: &JsonText, depth: usize) -> Result<Value, serde_json::Error> {
     if depth > 128 {
         return Err(serde_json::Error::io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -62,7 +102,7 @@ fn from_raw(raw: &serde_json::value::RawValue, depth: usize) -> Result<Value, se
                 .map(Value::Object)
         }
         b'[' => {
-            let items: Vec<Box<serde_json::value::RawValue>> = serde_json::from_str(text)?;
+            let items: Vec<JsonText> = serde_json::from_str(text)?;
             items
                 .iter()
                 .map(|raw| from_raw(raw, depth + 1))
