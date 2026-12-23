@@ -208,10 +208,10 @@ fn leading_json(text: &str) -> Option<Value> {
     agentkit_contracts::parse_javascript_json(text)
         .ok()
         .or_else(|| {
-            let mut values = serde_json::Deserializer::from_str(text)
-                .into_iter::<Box<serde_json::value::RawValue>>();
-            let raw = values.next()?.ok()?;
-            agentkit_contracts::parse_javascript_json(raw.get()).ok()
+            let mut values =
+                serde_json::Deserializer::from_str(text).into_iter::<serde::de::IgnoredAny>();
+            values.next()?.ok()?;
+            agentkit_contracts::parse_javascript_json(&text[..values.byte_offset()]).ok()
         })
 }
 

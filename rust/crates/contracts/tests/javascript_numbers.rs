@@ -80,6 +80,25 @@ fn private_serde_number_key_remains_an_ordinary_json_object() {
     }
 }
 
+/// RUSTSEC-2026-0650: serde_json read the text under the marker as more JSON,
+/// each layer with a fresh depth limit, until the stack overflowed.
+#[test]
+fn text_under_the_raw_value_marker_is_never_read_as_json() {
+    let key = "$serde_json::private::RawValue";
+    let nested = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+    let input = json!({ key: nested, "after": 1 }).to_string();
+    let value = parse_javascript_json(&input).unwrap();
+    assert_eq!(value[key], nested);
+    assert_eq!(value["after"], 1);
+
+    let mut input = "1".to_owned();
+    for _ in 0..200 {
+        input = format!("{{\"{key}\":{input}}}");
+    }
+    let error = parse_javascript_json(&input).unwrap_err();
+    assert!(error.to_string().contains("recursion limit"), "{error}");
+}
+
 #[test]
 fn normalized_usage_counters_reject_values_above_safe_integer() {
     use agentkit_contracts::AiRunUsageEventData;
