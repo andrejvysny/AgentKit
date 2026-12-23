@@ -6,6 +6,7 @@ pub agentkit_egress::DenialReason::Limit
 pub agentkit_egress::DenialReason::NotGranted
 pub agentkit_egress::DenialReason::SniMismatch
 pub agentkit_egress::DenialReason::TotalBudget
+pub agentkit_egress::DenialReason::WorkspaceBudget
 impl agentkit_egress::DenialReason
 pub fn agentkit_egress::DenialReason::as_str(self) -> &'static str
 impl core::fmt::Display for agentkit_egress::DenialReason
