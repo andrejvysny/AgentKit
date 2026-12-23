@@ -24,6 +24,12 @@ pub struct EgressConfig {
     /// head itself is not counted). Never exceeded; the tunnel closes when
     /// it is reached.
     pub max_bytes_per_tunnel: u64,
+    /// Bytes this workspace's proxy forwards within one `budget_window`,
+    /// both directions of every tunnel together. When spent, new tunnels
+    /// are refused (`503`, denial `workspace_budget`) and open ones closed
+    /// with the same denial, until the next window. When the proxy is bound
+    /// with a durable ledger, spent bytes survive proxy restarts.
+    pub max_bytes_total: u64,
     /// Time to receive a complete request head, and separately the TLS
     /// ClientHello of a CONNECT tunnel; also bounds writing a refusal back.
     pub head_timeout: Duration,
@@ -40,9 +46,10 @@ pub struct EgressConfig {
     /// its addresses (mapped, NAT64, 6to4). Refused like any other blocked
     /// address: `502`, denial `blocked_address`. Empty by default.
     pub extra_blocked: Vec<IpNet>,
-    /// Length of the fixed window the upload budgets count in, aligned to
-    /// the injected clock's epoch. Between 1 s and 30 days. The counts are
-    /// kept in memory and start again when the proxy restarts.
+    /// Length of the fixed window `max_bytes_total` and the upload budgets
+    /// count in, aligned to the injected clock's epoch. Between 1 s and 30
+    /// days. The counts are durable when bound with a workspace ledger; a
+    /// changed length keeps them at least until their old window ends.
     pub budget_window: Duration,
     /// Bytes the guest may send upstream within one window, across every
     /// tunnel and host of this proxy (exfiltration bound, plan item 0.5).
@@ -66,14 +73,15 @@ impl Default for EgressConfig {
             max_pending: 32,
             tunnel_lifetime: Duration::from_secs(10 * 60),
             max_bytes_per_tunnel: 1 << 30,
+            max_bytes_total: 1 << 34,
             head_timeout: Duration::from_secs(10),
             head_max_bytes: 8 * 1024,
             connect_timeout: Duration::from_secs(10),
             denial_buffer: 256,
             extra_blocked: Vec::new(),
             budget_window: DAY,
-            max_upload_bytes_total: 16 << 30,
-            max_upload_bytes_per_host: 4 << 30,
+            max_upload_bytes_total: 16 << 20,
+            max_upload_bytes_per_host: 4 << 20,
         }
     }
 }
@@ -113,6 +121,10 @@ impl EgressConfig {
             (
                 self.max_bytes_per_tunnel > 0,
                 "max_bytes_per_tunnel must be at least 1",
+            ),
+            (
+                self.max_bytes_total > 0,
+                "max_bytes_total must be at least 1",
             ),
             (
                 !self.head_timeout.is_zero(),

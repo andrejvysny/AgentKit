@@ -179,7 +179,8 @@
         "export_not_approved",
         "export_stale",
         "export_refused",
-        "export_failed"
+        "export_failed",
+        "export_sensitive_path"
       ]
     },
     {
@@ -218,7 +219,8 @@
         "export_not_approved",
         "export_stale",
         "export_refused",
-        "export_failed"
+        "export_failed",
+        "export_sensitive_path"
       ]
     },
     {

@@ -17,9 +17,11 @@ pub use preset::{NetworkPreset, NetworkPresetError, PRESET_PORT, PresetGrant};
 pub const HOST_MAX_BYTES: usize = 253;
 const LABEL_MAX_BYTES: usize = 63;
 
-/// Grants every new workspace gets, shown and revocable like any other.
-/// Debian mirrors and git hosts are deliberately absent (D-25).
-pub const DEFAULT_GRANTS: [(&str, u16); 3] = [
+/// New workspaces start offline unless the owner explicitly opts in.
+pub const DEFAULT_GRANTS: [(&str, u16); 0] = [];
+
+/// Registry endpoints for an explicitly authorized development workspace.
+const DEVELOPMENT_GRANTS: [(&str, u16); 3] = [
     ("pypi.org", 443),
     ("files.pythonhosted.org", 443),
     ("registry.npmjs.org", 443),
@@ -201,18 +203,55 @@ impl NetworkGrant {
     }
 }
 
-/// The default grants for a new workspace, ids minted through `runtime`.
+/// Owner-selected network preset for new workspaces. Changing a preset
+/// does not authorize or migrate any existing workspace.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkProfile {
+    /// No initial grants for sensitive data.
+    Sensitive,
+    /// No initial grants for ordinary tasks.
+    #[default]
+    Standard,
+    /// Explicit opt-in to package registry access.
+    Development,
+}
+
+impl NetworkProfile {
+    /// Initial destinations for a host to put into ServiceConfig.default_grants.
+    pub fn targets(self) -> Vec<HostPort> {
+        let pairs: &[(&str, u16)] = match self {
+            Self::Sensitive | Self::Standard => &DEFAULT_GRANTS,
+            Self::Development => &DEVELOPMENT_GRANTS,
+        };
+        pairs
+            .iter()
+            .map(|(host, port)| HostPort::new(host, *port).expect("valid registry"))
+            .collect()
+    }
+}
+
+/// Default grants for callers creating a workspace directly.
 pub fn default_grants(
     workspace_id: &WorkspaceId,
     runtime: &dyn Runtime,
     now: i64,
 ) -> Vec<NetworkGrant> {
-    DEFAULT_GRANTS
-        .iter()
-        .map(|(host, port)| NetworkGrant {
+    grants_for(NetworkProfile::default(), workspace_id, runtime, now)
+}
+
+fn grants_for(
+    profile: NetworkProfile,
+    workspace_id: &WorkspaceId,
+    runtime: &dyn Runtime,
+    now: i64,
+) -> Vec<NetworkGrant> {
+    profile
+        .targets()
+        .into_iter()
+        .map(|target| NetworkGrant {
             id: GrantId::mint(runtime),
             workspace_id: workspace_id.clone(),
-            target: HostPort::new(host, *port).expect("default grants are valid"),
+            target,
             source: GrantSource::Default,
             granted_at: now,
             revoked_at: None,
@@ -313,6 +352,10 @@ pub struct OwnerGrants {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Denial {
+    /// An address rule rejected this destination even with a grant.
+    /// Preserve it for diagnostics without creating an approval request.
+    #[serde(default)]
+    pub blocked_address: bool,
     /// Requested host name or address.
     pub host: String,
     /// Requested port.

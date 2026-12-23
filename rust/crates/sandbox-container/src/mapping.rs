@@ -60,7 +60,7 @@ pub(crate) enum Payload {
 }
 
 /// The guest request of `op`, and the data stream of a write or unpack.
-pub(crate) fn dispatch_request(op: &OperationRequest) -> (Request, Option<Payload>) {
+pub(crate) fn dispatch_request(op: &OperationRequest, permit: u64) -> (Request, Option<Payload>) {
     let id = op.id.as_str().to_owned();
     let args_sha256 = op.args_sha256.as_str().to_owned();
     match &op.kind {
@@ -73,6 +73,8 @@ pub(crate) fn dispatch_request(op: &OperationRequest) -> (Request, Option<Payloa
             let exec = ExecRequest {
                 op: id,
                 args_sha256,
+                fence_epoch: op.fence_epoch,
+                permit,
                 command: command.clone(),
                 cwd: cwd.as_str().to_owned(),
                 timeout_ms: *timeout_ms,
@@ -92,6 +94,8 @@ pub(crate) fn dispatch_request(op: &OperationRequest) -> (Request, Option<Payloa
             let write = WriteRequest {
                 op: id,
                 args_sha256,
+                fence_epoch: op.fence_epoch,
+                permit,
                 root: root(*tree),
                 path: path.as_str().to_owned(),
                 sha256: sha256.as_str().to_owned(),
@@ -113,6 +117,8 @@ pub(crate) fn dispatch_request(op: &OperationRequest) -> (Request, Option<Payloa
             let unpack = UnpackRequest {
                 op: id,
                 args_sha256,
+                fence_epoch: op.fence_epoch,
+                permit,
                 root: root(*tree),
                 path: path.as_str().to_owned(),
                 sha256: sha256.as_str().to_owned(),
@@ -170,6 +176,7 @@ pub(crate) fn code_name(code: GuestErrorCode) -> &'static str {
         GuestErrorCode::InvalidRequest => "invalid_request",
         GuestErrorCode::ProtocolMismatch => "protocol_mismatch",
         GuestErrorCode::GenerationMismatch => "generation_mismatch",
+        GuestErrorCode::StaleEpoch { .. } => "stale_epoch",
         GuestErrorCode::NoSpace => "no_space",
         GuestErrorCode::Busy => "busy",
         GuestErrorCode::Internal => "internal",
@@ -231,6 +238,9 @@ pub(crate) fn launcher(failure: LauncherFailure, requested: Option<Generation>) 
             };
         }
         LauncherFailure::Refused(error) => error,
+        LauncherFailure::Fenced { requested, current } => {
+            return SandboxError::StaleEpoch { requested, current };
+        }
     };
     let text = message(&error);
     match error.code {

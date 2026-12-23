@@ -39,6 +39,7 @@ fn ensure(id: u64) -> Vec<u8> {
     let request = Request::Ensure {
         workspace_id: "ws-1".into(),
         generation: 1,
+        fence_epoch: 1,
         image_digest: DIGEST.into(),
         tier: Tier {
             cpus_milli: 2000,
@@ -73,6 +74,26 @@ async fn replies(stream: UnixStream, count: usize) -> BTreeMap<u64, Reply> {
         }
     }
     out
+}
+
+#[tokio::test]
+async fn legacy_launcher_tags_are_refused_before_any_effect() {
+    let (_tmp, root) = scratch();
+    let config = test_config(&root);
+    let mut client = listen(&config).await;
+    // A v1/v2 `stop` can omit if_epoch. The v3 server must reject its old
+    // tag before dispatch, rather than treating the missing field as None.
+    let legacy_stop =
+        r#"{"id":11,"body":{"type":"stop","workspace_id":"ws-1","generation":1,"grace_ms":0}}"#;
+    client
+        .write_all(&Frame::Control(legacy_stop.into()).encode().unwrap())
+        .await
+        .unwrap();
+    let got = replies(client, 1).await;
+    match &got[&11] {
+        Reply::Error(error) => assert_eq!(error.code, LauncherErrorCode::InvalidRequest),
+        other => panic!("legacy stop unexpectedly accepted: {other:?}"),
+    }
 }
 
 #[tokio::test]

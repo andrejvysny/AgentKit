@@ -156,12 +156,14 @@ describe("runAgentLoop hooks", () => {
         "b:step1",
         "a:model1",
         "b:model1",
+        // Both calls are reads, so they run as one batch: every call is gated
+        // before any runs, and the results are reported in call order.
         "a:before:c1",
         "b:before:c1",
-        "a:result:c1",
-        "b:result:c1",
         "a:before:c2",
         "b:before:c2",
+        "a:result:c1",
+        "b:result:c1",
         "a:result:c2",
         "b:result:c2",
         "a:step2",

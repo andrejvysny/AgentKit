@@ -21,6 +21,7 @@ use tokio::net::UnixStream;
 use tokio::task::JoinHandle;
 
 pub const GENERATION: u64 = 7;
+pub const FENCE_EPOCH: u64 = 1;
 pub const DIGEST: &str = "sha256:test-image";
 pub const CHANNEL_TOKEN: &str = "test-channel-token";
 pub const LOG_LIMIT: OutputLimit = OutputLimit {
@@ -123,6 +124,12 @@ pub async fn start(guest: &Guest) -> Host {
 }
 
 pub async fn start_in(guest: &Guest, mode: ProcessMode) -> Host {
+    let mut host = start_unfenced(guest, mode).await;
+    host.fence(FENCE_EPOCH).await;
+    host
+}
+
+pub async fn start_unfenced(guest: &Guest, mode: ProcessMode) -> Host {
     let mut host = connect(guest, mode);
     let reply = host
         .request(Request::Hello {
@@ -145,6 +152,8 @@ pub async fn start_in(guest: &Guest, mode: ProcessMode) -> Host {
 
 pub fn exec_request(op: &str, command: &str) -> ExecRequest {
     ExecRequest {
+        fence_epoch: FENCE_EPOCH,
+        permit: 0,
         op: op.to_owned(),
         args_sha256: sha256_hex(command.as_bytes()),
         command: command.to_owned(),
@@ -244,7 +253,22 @@ impl Host {
         self.reply_to(id).await
     }
 
-    pub async fn exec(&mut self, req: ExecRequest) -> Reply {
+    pub async fn fence(&mut self, fence_epoch: u64) {
+        assert_eq!(
+            self.request(Request::Fence { fence_epoch }).await,
+            Reply::Fenced { fence_epoch }
+        );
+    }
+
+    pub async fn permit(&mut self, fence_epoch: u64) -> u64 {
+        match self.request(Request::Permit { fence_epoch }).await {
+            Reply::Permit { permit } => permit,
+            reply => panic!("expected a permit, got {reply:?}"),
+        }
+    }
+
+    pub async fn exec(&mut self, mut req: ExecRequest) -> Reply {
+        req.permit = self.permit(req.fence_epoch).await;
         self.request(Request::Exec(req)).await
     }
 
@@ -310,7 +334,8 @@ impl Host {
         self.finish(&op).await
     }
 
-    pub async fn write(&mut self, req: WriteRequest, bytes: &[u8]) -> Reply {
+    pub async fn write(&mut self, mut req: WriteRequest, bytes: &[u8]) -> Reply {
+        req.permit = self.permit(req.fence_epoch).await;
         let id = self.send(Request::Write(req)).await;
         self.send_data(id, bytes).await;
         self.reply_to(id).await
@@ -354,6 +379,8 @@ pub fn write_request(
     claimed: &[u8],
 ) -> WriteRequest {
     WriteRequest {
+        fence_epoch: FENCE_EPOCH,
+        permit: 0,
         op: op.to_owned(),
         args_sha256: sha256_hex(&[path.as_bytes(), bytes].concat()),
         root,

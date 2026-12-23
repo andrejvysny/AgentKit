@@ -107,6 +107,10 @@ pub struct VmLauncherConfig {
     pub workspace_disk_bytes: u64,
     /// Size of each home disk, created sparse (default 4 GiB).
     pub home_disk_bytes: u64,
+    /// Logical bytes across all retained and active home and workspace disks.
+    pub aggregate_disk_bytes: u64,
+    /// Host free space that may not be promised to growing guest disks.
+    pub recovery_reserve_bytes: u64,
     /// Most helpers running at once, across workspaces (default 4). An
     /// `ensure` beyond it is refused (`runtime_failed`) and records nothing.
     pub max_machines: usize,
@@ -148,6 +152,8 @@ impl VmLauncherConfig {
             retained_images: Vec::new(),
             workspace_disk_bytes: 20 * GIB,
             home_disk_bytes: 4 * GIB,
+            aggregate_disk_bytes: 256 * GIB,
+            recovery_reserve_bytes: 512 * MIB,
             max_machines: 4,
             tiers: BTreeMap::from([("default".to_owned(), tier)]),
             connect_timeout: Duration::from_secs(60),
@@ -201,6 +207,14 @@ impl VmLauncherConfig {
             (
                 in_mib_range(self.home_disk_bytes, HOME_DISK_MIN),
                 "home_disk_bytes must be a whole number of MiB between 256 MiB and 16 TiB",
+            ),
+            (
+                self.aggregate_disk_bytes
+                    >= self
+                        .workspace_disk_bytes
+                        .saturating_add(self.home_disk_bytes)
+                    && self.recovery_reserve_bytes >= 64 * MIB,
+                "storage needs room for both disks and at least 64 MiB recovery reserve",
             ),
             (
                 (1..=MACHINES_MAX).contains(&self.max_machines),

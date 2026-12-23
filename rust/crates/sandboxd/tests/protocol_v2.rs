@@ -1,4 +1,4 @@
-//! Protocol 2 over the channel: version negotiation, `find`, `search`
+//! Filesystem protocol features over the channel: version negotiation, `find`, `search`
 //! (with the image's ripgrep), the compare-and-swap write, the file mode
 //! of a read and `unpack`.
 
@@ -7,14 +7,15 @@ mod support;
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use agentkit_sandbox_proto::guest::{
     EXIT_STALE, EXIT_UNPACK_REFUSED, EXIT_UNPACK_TOO_LARGE, FindRequest, GuestErrorCode,
-    OperationState, PathRoot, Reply, Request, SEARCH_MAX_BYTES, SearchData, SearchMode,
-    SearchRequest, SearchStatus, UNPACK_STREAM_MAX_BYTES, UnpackRequest,
+    OperationState, PERMIT_TTL_MS, PathRoot, Reply, Request, SEARCH_MAX_BYTES, SearchData,
+    SearchMode, SearchRequest, SearchStatus, UNPACK_STREAM_MAX_BYTES, UnpackRequest,
 };
 use agentkit_sandbox_proto::tar::TarBuilder;
-use agentkit_sandbox_proto::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
+use agentkit_sandbox_proto::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, encode_data};
 use agentkit_sandboxd::ProcessMode;
 use support::{
     GENERATION, Guest, Host, assert_new, connect, failed, path_exists, read_request, sha256_hex,
@@ -46,19 +47,19 @@ async fn hello(host: &mut Host, protocol: u32, max_protocol: Option<u32>) -> Rep
 #[tokio::test]
 async fn the_guest_answers_the_highest_version_both_speak() {
     let guest = Guest::new(ENV);
-    // A host of protocol 1 offers exactly 1 and gets 1.
+    // Older versions cannot perform fenced mutations.
     let mut host = connect(&guest, ProcessMode::Embedded);
     match hello(&mut host, 1, None).await {
-        Reply::Hello { protocol, .. } => assert_eq!(protocol, 1),
-        other => panic!("expected hello, got {other:?}"),
+        Reply::Error(error) => assert_eq!(error.code, GuestErrorCode::ProtocolMismatch),
+        other => panic!("protocol 1 must be refused, got {other:?}"),
     }
-    // An offer of 1..=2 gets 2.
+    // An offer of v3 through v3 gets v3.
     let mut host = connect(&guest, ProcessMode::Embedded);
     match hello(&mut host, MIN_PROTOCOL_VERSION, Some(PROTOCOL_VERSION)).await {
         Reply::Hello { protocol, .. } => assert_eq!(protocol, PROTOCOL_VERSION),
         other => panic!("expected hello, got {other:?}"),
     }
-    // An offer of 1..=9 still gets 2: the guest speaks no newer version.
+    // An offer below v3 through v9 negotiates v3.
     let mut host = connect(&guest, ProcessMode::Embedded);
     match hello(&mut host, 1, Some(9)).await {
         Reply::Hello { protocol, .. } => assert_eq!(protocol, PROTOCOL_VERSION),
@@ -67,7 +68,7 @@ async fn the_guest_answers_the_highest_version_both_speak() {
     // Nothing in common, or an inverted range: refused.
     for (low, high) in [
         (PROTOCOL_VERSION + 1, Some(PROTOCOL_VERSION + 3)),
-        (2, Some(1)),
+        (2, Some(2)),
         (0, None),
     ] {
         let mut host = connect(&guest, ProcessMode::Embedded);
@@ -412,6 +413,8 @@ fn unpack_request(op: &str, path: &str, archive: &[u8]) -> UnpackRequest {
     UnpackRequest {
         op: op.to_owned(),
         args_sha256: sha256_hex(&[path.as_bytes(), archive].concat()),
+        fence_epoch: 1,
+        permit: 1,
         root: WS,
         path: path.to_owned(),
         sha256: sha256_hex(archive),
@@ -419,10 +422,100 @@ fn unpack_request(op: &str, path: &str, archive: &[u8]) -> UnpackRequest {
     }
 }
 
-async fn unpack(host: &mut Host, req: UnpackRequest, bytes: &[u8]) -> Reply {
+async fn unpack(host: &mut Host, mut req: UnpackRequest, bytes: &[u8]) -> Reply {
+    req.permit = host.permit(req.fence_epoch).await;
     let id = host.send(Request::Unpack(req)).await;
     host.send_data(id, bytes).await;
     host.reply_to(id).await
+}
+
+#[tokio::test]
+async fn unpack_without_a_dispatch_permit_is_rejected_before_staging() {
+    let guest = Guest::new(ENV);
+    let mut host = start(&guest).await;
+    let mut req = unpack_request("unfenced-unpack", "clones/proj", b"");
+    req.permit = 0;
+    let id = host.send(Request::Unpack(req)).await;
+    host.send_data(id, b"").await;
+    assert!(matches!(
+        host.reply_to(id).await,
+        Reply::Error(error) if matches!(error.code, GuestErrorCode::StaleEpoch { current: 1 })
+    ));
+    assert!(!guest.workspace.join("clones").exists());
+}
+
+#[tokio::test]
+async fn takeover_invalidates_an_issued_unpack_permit_before_staging() {
+    let guest = Guest::new(ENV);
+    let mut host = start(&guest).await;
+    let archive = TarBuilder::new().file("a", false, b"a").finish();
+    let mut req = unpack_request("old-unpack", "clones/proj", &archive);
+    req.permit = host.permit(req.fence_epoch).await;
+    host.fence(2).await;
+    let id = host.send(Request::Unpack(req)).await;
+    host.send_data(id, &archive).await;
+    assert!(matches!(
+        host.reply_to(id).await,
+        Reply::Error(error) if matches!(error.code, GuestErrorCode::StaleEpoch { current: 2 })
+    ));
+    assert!(!guest.workspace.join("clones").exists());
+}
+
+/// Send `archive` in two halves, `between` them after the first one was
+/// staged; answers the receipt.
+async fn unpack_in_halves(
+    guest: &Guest,
+    host: &mut Host,
+    op: &str,
+    archive: &[u8],
+    between: impl AsyncFnOnce(&mut Host),
+) -> OperationState {
+    let mut req = unpack_request(op, "proj", archive);
+    req.permit = host.permit(req.fence_epoch).await;
+    let id = host.send(Request::Unpack(req)).await;
+    let (first, rest) = archive.split_at(archive.len() / 2);
+    host.send_frame(&encode_data(id, 0, first).unwrap()).await;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let staged = |entry: std::io::Result<std::fs::DirEntry>| entry.unwrap().path().join("a");
+    while !std::fs::read_dir(&guest.workspace)
+        .unwrap()
+        .any(|entry| path_exists(&staged(entry)))
+    {
+        assert!(Instant::now() < deadline, "nothing was staged");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    between(host).await;
+    host.send_frame(&encode_data(id, 1, rest).unwrap()).await;
+    host.send_frame(&encode_data(id, 2, b"").unwrap()).await;
+    assert_new(&host.reply_to(id).await);
+    host.finish(op).await.state
+}
+
+#[tokio::test]
+async fn an_unpack_admitted_in_time_may_outlast_its_permit_but_not_its_epoch() {
+    let guest = Guest::new(ENV);
+    let mut host = start(&guest).await;
+    let archive = TarBuilder::new()
+        .file("a", false, b"a")
+        .file("b", false, &[b'b'; 4096])
+        .finish();
+
+    let state = unpack_in_halves(&guest, &mut host, "overtaken", &archive, async |host| {
+        host.fence(2).await;
+    })
+    .await;
+    assert_eq!(state, failed(1));
+    assert_eq!(std::fs::read_dir(&guest.workspace).unwrap().count(), 0);
+
+    let guest = Guest::new(ENV);
+    let mut host = start(&guest).await;
+    let state = unpack_in_halves(&guest, &mut host, "slow", &archive, async |_| {
+        tokio::time::sleep(Duration::from_millis(PERMIT_TTL_MS + 50)).await;
+    })
+    .await;
+    assert_eq!(state, OperationState::Succeeded { exit: 0 });
+    let landed = std::fs::read(guest.workspace.join("proj/b")).unwrap();
+    assert_eq!(landed, [b'b'; 4096]);
 }
 
 /// Unpack `archive` at `path` as a new operation; answers the receipt.

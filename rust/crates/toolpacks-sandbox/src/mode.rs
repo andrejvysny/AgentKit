@@ -24,7 +24,7 @@ pub enum SandboxMode {
     AskBeforeChanges,
     /// Same table as `AskBeforeChanges` inside a sandbox.
     EditAutomatically,
-    /// Exports run without approval (D-29); new hosts still ask.
+    /// Local edits run automatically. Exports and new hosts still ask.
     FullAccess,
 }
 
@@ -56,7 +56,7 @@ impl SandboxMode {
 
     /// True when an export needs the owner's approval of its content.
     pub fn export_needs_approval(self) -> bool {
-        self != SandboxMode::FullAccess
+        true
     }
 
     /// The final refusal, as `(code, message)`, of a tool this mode does not
@@ -129,6 +129,6 @@ mod tests {
         assert_eq!(SandboxMode::CHAT, SandboxMode::AskBeforeChanges);
         assert!(!SandboxMode::Plan.may_change());
         assert!(SandboxMode::EditAutomatically.export_needs_approval());
-        assert!(!SandboxMode::FullAccess.export_needs_approval());
+        assert!(SandboxMode::FullAccess.export_needs_approval());
     }
 }

@@ -304,7 +304,7 @@ async fn reads_and_status_on_a_never_used_binding_create_nothing() {
         (ws.kind, ws.image_digest.as_str()),
         (WorkspaceKind::ProjectChats, IMAGE)
     );
-    assert_eq!(status.grants.len(), 3);
+    assert!(status.grants.is_empty());
     assert!(status.storage.is_some() && status.pending_requests.is_empty());
 }
 

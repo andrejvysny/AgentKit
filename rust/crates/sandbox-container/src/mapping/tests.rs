@@ -123,6 +123,20 @@ fn launcher_refusals_map_to_port_errors() {
     }
     let down = launcher(LauncherFailure::Unreachable("refused".into()), None);
     assert_eq!(down.code(), "sandbox_unavailable");
+    let fenced = launcher(
+        LauncherFailure::Fenced {
+            requested: 2,
+            current: 4,
+        },
+        three,
+    );
+    assert_eq!(
+        fenced,
+        SandboxError::StaleEpoch {
+            requested: 2,
+            current: 4
+        }
+    );
 }
 
 #[test]

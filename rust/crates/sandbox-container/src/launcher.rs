@@ -31,6 +31,8 @@ pub(crate) enum LauncherFailure {
     Unreachable(String),
     /// The launcher answered with a refusal.
     Refused(LauncherError),
+    /// An ensure or conditional stop was refused before it could access the machine.
+    Fenced { requested: u64, current: u64 },
 }
 
 /// The answer to `ensure`.
@@ -65,12 +67,14 @@ impl LauncherClient {
         &self,
         workspace_id: &str,
         generation: u64,
+        fence_epoch: u64,
         image_digest: &str,
         tier: Tier,
     ) -> Result<Ensured, LauncherFailure> {
         let request = Request::Ensure {
             workspace_id: workspace_id.to_owned(),
             generation,
+            fence_epoch,
             image_digest: image_digest.to_owned(),
             tier,
         };
@@ -89,25 +93,65 @@ impl LauncherClient {
                     token,
                 })
             }
+            Reply::Fenced { current } if current > fence_epoch => Err(LauncherFailure::Fenced {
+                requested: fence_epoch,
+                current,
+            }),
             other => Err(unexpected("ensure", &other)),
         }
     }
 
-    /// Stop and remove the container of `generation`.
+    /// Raise the durable floor and return its current value.
+    pub(crate) async fn fence(
+        &self,
+        workspace_id: &str,
+        fence_epoch: u64,
+    ) -> Result<u64, LauncherFailure> {
+        let request = Request::Fence {
+            workspace_id: workspace_id.to_owned(),
+            fence_epoch,
+        };
+        match self.call(request).await? {
+            Reply::Fenced { current } if current >= fence_epoch => Ok(current),
+            other => Err(unexpected("fence", &other)),
+        }
+    }
+
+    /// The generation the launcher reports running for this workspace.
+    pub(crate) async fn running(&self, workspace_id: &str) -> Result<Option<u64>, LauncherFailure> {
+        let request = Request::Inspect {
+            workspace_id: workspace_id.to_owned(),
+        };
+        match self.call(request).await? {
+            Reply::Inspected { running, .. } => Ok(running),
+            other => Err(unexpected("inspect", &other)),
+        }
+    }
+
+    /// Stop and remove the container of `generation`, conditional on the
+    /// durable epoch when one is supplied.
     pub(crate) async fn stop(
         &self,
         workspace_id: &str,
         generation: u64,
         grace_ms: u64,
+        if_epoch: Option<u64>,
     ) -> Result<Stopped, LauncherFailure> {
         let request = Request::Stop {
             workspace_id: workspace_id.to_owned(),
             generation,
             grace_ms,
+            if_epoch,
         };
-        match self.call(request).await? {
-            Reply::Stopped { proven, reason } => Ok(Stopped { proven, reason }),
-            other => Err(unexpected("stop", &other)),
+        match (if_epoch, self.call(request).await?) {
+            (_, Reply::Stopped { proven, reason }) => Ok(Stopped { proven, reason }),
+            (Some(requested), Reply::Fenced { current }) if current > requested => {
+                Err(LauncherFailure::Fenced { requested, current })
+            }
+            (Some(requested), Reply::Fenced { current }) => Err(LauncherFailure::Unreachable(
+                format!("conditional stop for epoch {requested} was refused at epoch {current}"),
+            )),
+            (_, other) => Err(unexpected("stop", &other)),
         }
     }
 
@@ -219,6 +263,7 @@ async fn read_reply(stream: &mut UnixStream) -> Result<Reply, LauncherFailure> {
 fn unexpected(what: &str, reply: &Reply) -> LauncherFailure {
     let name = match reply {
         Reply::Ensured { .. } => "ensured",
+        Reply::Fenced { .. } => "fenced",
         Reply::Stopped { .. } => "stopped",
         Reply::Inspected { .. } => "inspected",
         Reply::Usage { .. } => "usage",

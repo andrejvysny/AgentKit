@@ -22,6 +22,7 @@ pub(crate) struct Written {
 
 fn state_name(state: OperationState) -> &'static str {
     match state {
+        OperationState::NotDispatched => "not_dispatched",
         OperationState::Accepted => "accepted",
         OperationState::Running => "running",
         OperationState::Succeeded { .. } => "succeeded",
@@ -141,9 +142,23 @@ fn uncertain(
     done
 }
 
+fn refused_dispatch(outcome: &OperationOutcome, limits: &ToolLimits) -> ToolResult {
+    let refusal = crate::envelope::Refusal::new(
+        "sandbox_stale_epoch",
+        "the workspace writer changed or its permit expired before dispatch",
+    );
+    let mut result = crate::envelope::not_started(&refusal, limits);
+    if let Some(Value::Object(data)) = &mut result.data {
+        data.insert("state".into(), json!("not_dispatched"));
+        data.insert("operationId".into(), json!(outcome.operation_id.as_str()));
+    }
+    result
+}
+
 /// The outcome of `sandbox_run`.
 pub(crate) fn command(outcome: &OperationOutcome, limits: &ToolLimits) -> ToolResult {
     match &outcome.settlement {
+        Settlement::Settled(OperationState::NotDispatched) => refused_dispatch(outcome, limits),
         Settlement::Settled(state) => finished(outcome, *state, false, limits),
         Settlement::Interrupted(state) => finished(outcome, *state, true, limits),
         Settlement::Uncertain { reason, fenced } => {
@@ -161,7 +176,13 @@ fn command_text(outcome: &OperationOutcome, state: OperationState, interrupted: 
     let output = String::from_utf8_lossy(&outcome.output);
     let output = output.trim_end_matches('\n');
     if !output.is_empty() {
-        lines.push(output.to_owned());
+        // Guest text is untrusted: every line is marked, and hidden
+        // characters are escaped, so none can pass for the host
+        // annotations below.
+        lines.push(format!(
+            "[guest output]\n{}\n[/guest output]",
+            crate::card::guest_block(output)
+        ));
     }
     if outcome.replayed {
         lines.push(
@@ -224,6 +245,9 @@ pub(crate) fn write(
     let state = match &outcome.settlement {
         Settlement::Uncertain { reason, fenced } => {
             return uncertain("write", outcome, reason, *fenced, limits);
+        }
+        Settlement::Settled(OperationState::NotDispatched) => {
+            return refused_dispatch(outcome, limits);
         }
         Settlement::Settled(state) | Settlement::Interrupted(state) => *state,
     };

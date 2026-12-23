@@ -1,6 +1,5 @@
-//! Guest protocol 2 through the adapter: a protocol 1 guest is refused
-//! what protocol 2 adds (`sandbox_image_outdated`) before anything is
-//! sent; a stale compare-and-swap write is an accepted operation; found
+//! Guest protocol 3 through the adapter: older guests are refused during
+//! handshake; a stale compare-and-swap write is an accepted operation; found
 //! paths are untrusted; and the launcher's description fills the
 //! descriptor, or leaves the weakest boundary, unverified.
 
@@ -40,6 +39,8 @@ fn op(m: &MachineHandle, id: &str, kind: OperationKind) -> OperationRequest {
         id: OperationId::new(id),
         workspace_id: m.workspace_id.clone(),
         generation: m.generation,
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(id.as_bytes()),
         kind,
     }
@@ -105,7 +106,7 @@ fn guest(
     Arc::new(move |id, peer, request| {
         seen.lock().unwrap().push(kind(request));
         match request {
-            Request::Hello { .. } if protocol == 2 => hello(id, peer, DIGEST),
+            Request::Hello { .. } if protocol == 3 => hello(id, peer, DIGEST),
             Request::Hello { .. } => hello_at(id, peer, DIGEST, protocol),
             other => rest(id, other),
         }
@@ -113,47 +114,60 @@ fn guest(
 }
 
 #[tokio::test]
-async fn a_protocol_one_guest_is_refused_what_protocol_two_adds_before_anything_is_sent() {
+async fn a_pre_protocol_three_guest_is_refused_during_handshake() {
     let dir = tempfile::tempdir().unwrap();
     let seen = Seen::default();
-    let script = guest(1, seen.clone(), |id, _| {
+    let script = guest(2, seen.clone(), |id, _| {
         Action::Send(vec![reply(id, Reply::Conflict)])
     });
     let (_launcher, backend) =
         backend_with(dir.path(), starter(script), |_| {}, EgressPorts::system());
-    let m = backend.ensure_machine(&spec("ws-1", 1)).await.unwrap();
-    assert_eq!(backend.guest_protocol(&m).await, Ok(1));
-    let outdated = SandboxError::ImageOutdated {
-        protocol: 1,
-        required: 2,
-    };
-    assert_eq!(backend.find(&m, &find()).await, Err(outdated.clone()));
-    assert_eq!(backend.search(&m, &search()).await, Err(outdated.clone()));
-    let cas = op(&m, "op-cas", cas_write(Some(Sha256::of(b"old"))));
-    assert_eq!(backend.dispatch(&m, &cas).await, Err(outdated.clone()));
-    let tree = op(&m, "op-tree", unpack());
-    assert_eq!(backend.dispatch(&m, &tree).await, Err(outdated.clone()));
-    assert_eq!(outdated.code(), "sandbox_image_outdated");
+    assert!(backend.ensure_machine(&spec("ws-1", 1)).await.is_err());
     assert_eq!(*seen.lock().unwrap(), vec!["hello".to_owned()]);
+}
 
-    // What protocol 1 has still goes through.
-    let plain = op(&m, "op-plain", cas_write(None));
-    assert_eq!(
-        backend.dispatch(&m, &plain).await,
-        Err(SandboxError::OperationConflict(OperationId::new(
-            "op-plain"
-        )))
+#[tokio::test]
+async fn v3_search_and_fenced_unpack_reach_the_guest() {
+    let dir = tempfile::tempdir().unwrap();
+    let seen = Seen::default();
+    let script = guest(3, seen.clone(), |id, request| match request {
+        Request::Search(_) => Action::Send(support::guest::reply_with(
+            id,
+            Reply::Searched(agentkit_sandbox_proto::guest::SearchData {
+                status: SearchStatus::NoMatch,
+                len: 0,
+                truncated: false,
+            }),
+            &[],
+        )),
+        Request::Unpack(tree) if tree.fence_epoch == 1 && tree.permit > 0 => {
+            Action::Send(vec![reply(id, Reply::Conflict)])
+        }
+        _ => Action::Close,
+    });
+    let (_launcher, backend) =
+        backend_with(dir.path(), starter(script), |_| {}, EgressPorts::system());
+    let m = backend.ensure_machine(&spec("ws-1", 1)).await.unwrap();
+    assert!(
+        backend
+            .search(&m, &search())
+            .await
+            .unwrap()
+            .output
+            .is_empty()
     );
+    let tree = op(&m, "op-tree", unpack());
     assert_eq!(
-        seen.lock().unwrap().last().map(String::as_str),
-        Some("write")
+        backend.dispatch(&m, &tree).await,
+        Err(SandboxError::OperationConflict(tree.id))
     );
+    assert_eq!(*seen.lock().unwrap(), ["hello", "search", "unpack"]);
 }
 
 #[tokio::test]
 async fn a_stale_compare_and_swap_write_is_an_accepted_operation() {
     let dir = tempfile::tempdir().unwrap();
-    let script = guest(2, Seen::default(), |id, request| {
+    let script = guest(3, Seen::default(), |id, request| {
         let code = match request {
             Request::Write(write) if write.expected_sha256.is_some() => GuestErrorCode::Stale,
             _ => GuestErrorCode::Internal,
@@ -169,7 +183,7 @@ async fn a_stale_compare_and_swap_write_is_an_accepted_operation() {
     let (_launcher, backend) =
         backend_with(dir.path(), starter(script), |_| {}, EgressPorts::system());
     let m = backend.ensure_machine(&spec("ws-1", 1)).await.unwrap();
-    assert_eq!(backend.guest_protocol(&m).await, Ok(2));
+    assert_eq!(backend.guest_protocol(&m).await, Ok(3));
     let cas = op(&m, "op-cas", cas_write(Some(Sha256::of(b"old"))));
     let ack = backend.dispatch(&m, &cas).await.unwrap();
     assert!(!ack.existing);
@@ -182,7 +196,7 @@ async fn a_stale_compare_and_swap_write_is_an_accepted_operation() {
 #[tokio::test]
 async fn found_paths_outside_the_directory_make_the_machine_unreachable() {
     let dir = tempfile::tempdir().unwrap();
-    let script = guest(2, Seen::default(), |id, request| match request {
+    let script = guest(3, Seen::default(), |id, request| match request {
         Request::Find(find) if find.pattern == "*.rs" => Action::Send(vec![reply(
             id,
             Reply::Found {
@@ -225,7 +239,7 @@ async fn found_paths_outside_the_directory_make_the_machine_unreachable() {
 #[tokio::test]
 async fn the_launcher_description_fills_the_descriptor_once_checked() {
     let dir = tempfile::tempdir().unwrap();
-    let script = guest(2, Seen::default(), |_, _| Action::Close);
+    let script = guest(3, Seen::default(), |_, _| Action::Close);
     let pinned = |config: &mut agentkit_sandbox_container::ContainerBackendConfig| {
         config.image_digest = Some(DIGEST.to_owned());
     };

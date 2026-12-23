@@ -55,6 +55,7 @@ pub fn agentkit_sys::dir::read_dir_names(&std::fs::File, usize) -> core::io::err
 pub fn agentkit_sys::dir::stat_at_nofollow(&std::fs::File, &str) -> core::io::error::Result<agentkit_sys::dir::EntryStat>
 pub fn agentkit_sys::dir::sync_dir(&std::fs::File) -> core::io::error::Result<()>
 pub mod agentkit_sys::fs
+pub fn agentkit_sys::fs::available_bytes(&std::fs::File) -> core::io::error::Result<u64>
 pub fn agentkit_sys::fs::create_new_file_at(&std::fs::File, &str, u32) -> core::io::error::Result<std::fs::File>
 pub fn agentkit_sys::fs::dir_real_path(&std::fs::File) -> core::io::error::Result<core::option::Option<std::path::PathBuf>>
 pub fn agentkit_sys::fs::link_at(&std::fs::File, &str, &str) -> core::io::error::Result<()>
@@ -68,6 +69,8 @@ pub fn agentkit_sys::fs::symlink_at(&str, &std::fs::File, &str) -> core::io::err
 pub fn agentkit_sys::fs::try_lock_exclusive(&std::fs::File) -> core::result::Result<bool, agentkit_sys::process::SysError>
 pub fn agentkit_sys::fs::unlink_at(&std::fs::File, &str) -> core::io::error::Result<()>
 pub fn agentkit_sys::fs::unlock_exclusive(&std::fs::File) -> core::result::Result<(), agentkit_sys::process::SysError>
+pub mod agentkit_sys::net
+pub fn agentkit_sys::net::interface_addresses() -> core::io::error::Result<alloc::vec::Vec<core::net::ip_addr::IpAddr>>
 pub mod agentkit_sys::private_fs
 pub fn agentkit_sys::private_fs::create_private_dir(&std::path::Path) -> core::io::error::Result<()>
 pub fn agentkit_sys::private_fs::create_private_file(&std::path::Path) -> core::io::error::Result<std::fs::File>
@@ -272,6 +275,7 @@ pub fn agentkit_sys::create_private_file(&std::path::Path) -> core::io::error::R
 pub fn agentkit_sys::descendants(u32) -> core::io::error::Result<alloc::vec::Vec<u32>>
 pub fn agentkit_sys::dir_real_path(&std::fs::File) -> core::io::error::Result<core::option::Option<std::path::PathBuf>>
 pub fn agentkit_sys::effective_uid() -> core::result::Result<u32, agentkit_sys::process::SysError>
+pub fn agentkit_sys::interface_addresses() -> core::io::error::Result<alloc::vec::Vec<core::net::ip_addr::IpAddr>>
 pub fn agentkit_sys::is_init() -> bool
 pub fn agentkit_sys::is_kernel_thread(u32) -> core::io::error::Result<bool>
 pub fn agentkit_sys::kill_all_processes(agentkit_sys::process::Signal) -> core::io::error::Result<agentkit_sys::process::SignalOutcome>

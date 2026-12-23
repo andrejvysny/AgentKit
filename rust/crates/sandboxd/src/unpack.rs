@@ -51,7 +51,8 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 use crate::conn::error_reply;
-use crate::optable::{Admission, OpKind, failed};
+use crate::fence::{Authorization, Dispatch, Floor};
+use crate::optable::{OpKind, failed};
 use crate::paths::{FsError, components, open_root, walk};
 use crate::server::Server;
 use crate::write::{FRAME_IDLE, StreamCheck, drain, hex};
@@ -76,6 +77,8 @@ enum Failure {
     Exists,
     /// A file operation failed.
     Fs(FsError),
+    /// The dispatch was fenced before a filesystem effect.
+    Superseded,
 }
 
 impl Failure {
@@ -84,7 +87,7 @@ impl Failure {
             Self::Archive(error) if error.is_too_large() => EXIT_UNPACK_TOO_LARGE,
             Self::Archive(_) => EXIT_UNPACK_REFUSED,
             Self::Fs(FsError::NoSpace) => EXIT_NO_SPACE,
-            Self::Stream(_) | Self::Digest | Self::Exists | Self::Fs(_) => 1,
+            Self::Stream(_) | Self::Digest | Self::Exists | Self::Fs(_) | Self::Superseded => 1,
         }
     }
 }
@@ -101,24 +104,36 @@ pub(crate) async fn handle_unpack(
         server.out.reply(id, reply).await;
         return;
     }
-    let entry = match server.ops.admit(&req.op, &req.args_sha256, OpKind::Write) {
-        Admission::New(entry) => entry,
-        Admission::Existing(state) => {
-            drain(&mut frames).await;
-            let reply = Reply::Accepted {
-                state,
-                existing: true,
+    let prepared = {
+        let (shared, request) = (server.clone(), req.clone());
+        tokio::task::spawn_blocking(move || {
+            let dispatch = Dispatch {
+                op: &request.op,
+                args_sha256: &request.args_sha256,
+                epoch: request.fence_epoch,
+                permit: request.permit,
             };
+            shared.begin_effect(dispatch, OpKind::Write, |authorization, floor| {
+                prepare(
+                    shared.root(request.root),
+                    &request.path,
+                    authorization,
+                    floor,
+                )
+            })
+        })
+        .await
+        .unwrap_or_else(|_| Err(error_reply(GuestErrorCode::Internal, "unpack task failed")))
+    };
+    let (entry, authorization, prepared) = match prepared {
+        Ok(prepared) => prepared,
+        Err(reply) => {
+            drain(&mut frames).await;
             server.out.reply(id, reply).await;
             return;
         }
-        Admission::Conflict => {
-            drain(&mut frames).await;
-            server.out.reply(id, Reply::Conflict).await;
-            return;
-        }
     };
-    let reply = match commit(&server, id, &req, &mut frames).await {
+    let reply = match commit(&server, authorization, id, &req, &mut frames, prepared).await {
         Ok(()) => {
             entry.finish(OperationState::Succeeded { exit: 0 });
             accepted()
@@ -171,16 +186,12 @@ struct Staging {
 
 async fn commit(
     server: &Arc<Server>,
+    authorization: Authorization,
     id: u64,
     req: &UnpackRequest,
     frames: &mut mpsc::Receiver<DataFrame>,
+    prepared: Result<(Staging, Writer), FsError>,
 ) -> Result<(), Failure> {
-    let prepared = {
-        let (root, path) = (server.root(req.root).to_path_buf(), req.path.clone());
-        tokio::task::spawn_blocking(move || prepare(&root, &path))
-            .await
-            .unwrap_or_else(|_| Err(FsError::Io(io::Error::other("unpack task failed"))))
-    };
     let (staging, writer) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
@@ -188,14 +199,18 @@ async fn commit(
             return Err(Failure::Fs(error));
         }
     };
-    let received = receive(id, req.size, frames, writer).await;
+    let received = receive(server, authorization, id, req.size, frames, writer).await;
     let sha256 = req.sha256.clone();
+    let shared = server.clone();
     tokio::task::spawn_blocking(move || {
         let result = received.and_then(|digest| {
             if digest != sha256 {
                 return Err(Failure::Digest);
             }
-            publish(&staging)
+            shared
+                .fence
+                .effect_in_epoch(authorization, || publish(&staging))
+                .map_err(|_| Failure::Superseded)?
         });
         if result.is_err() {
             let _ = remove_tree(&staging.parent, &staging.name);
@@ -212,7 +227,13 @@ async fn commit(
 
 /// Reach the target's parent (making missing parents), check the target
 /// is absent and create the staging directory. Blocking.
-fn prepare(root: &Path, path: &str) -> Result<(Staging, Writer), FsError> {
+fn prepare(
+    root: &Path,
+    path: &str,
+    authorization: Authorization,
+    floor: &Floor,
+) -> Result<(Staging, Writer), FsError> {
+    floor.check(authorization).map_err(FsError::from)?;
     let names = components(path)?;
     let Some((leaf, parents)) = names.split_last() else {
         return Err(FsError::Invalid);
@@ -245,6 +266,8 @@ fn absent(dir: &File, leaf: &str) -> Result<(), FsError> {
 /// checking their framing, until the terminator; answers the SHA-256 hex
 /// digest of the stream.
 async fn receive(
+    server: &Arc<Server>,
+    authorization: Authorization,
     id: u64,
     size: u64,
     frames: &mut mpsc::Receiver<DataFrame>,
@@ -271,15 +294,21 @@ async fn receive(
                 hasher.update(&frame.bytes);
                 if let Some((mut reader, mut writer)) = state.take() {
                     let bytes = frame.bytes;
+                    let shared = server.clone();
                     let pushed = tokio::task::spawn_blocking(move || {
-                        let result = reader.push(&bytes, &mut writer);
+                        let result = shared
+                            .fence
+                            .effect_in_epoch(authorization, || reader.push(&bytes, &mut writer));
+                        let result = result
+                            .map_err(|_| Failure::Superseded)
+                            .and_then(|result| result.map_err(from_tar));
                         (reader, writer, result)
                     })
                     .await;
                     match pushed {
                         Ok((reader, writer, result)) => {
                             if let Err(error) = result {
-                                failure = Some(from_tar(error));
+                                failure = Some(error);
                             }
                             state = Some((reader, writer));
                         }

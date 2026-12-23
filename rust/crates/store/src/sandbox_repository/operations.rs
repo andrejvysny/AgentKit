@@ -132,18 +132,7 @@ pub(super) fn update(
         }
         .into());
     }
-    if !op.phase.can_transition_to(&update.phase) {
-        return Err(RepositoryError::OperationTransition {
-            operation_id: id.clone(),
-            from: op.phase,
-            to: update.phase,
-        }
-        .into());
-    }
-    op.phase = update.phase;
-    op.ended_at = update.ended_at.or(op.ended_at);
-    op.log_path = update.log_path.clone().or(op.log_path);
-    op.truncated |= update.truncated;
+    op.apply_update(update)?;
     let (phase, receipt) = phase_columns(&op.phase)?;
     db.execute(
         "UPDATE sandbox_operation SET phase=?1, receipt=?2, ended_at=?3, log_path=?4, truncated=?5 \

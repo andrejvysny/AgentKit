@@ -12,7 +12,8 @@ use agentkit_sandbox_container::ContainerBackendConfig;
 use agentkit_sandbox_proto::guest::{OperationState, Reply, Request};
 use agentkit_workspaces::{
     Denial, EXEC_TIMEOUT_DEFAULT_MS, Generation, HostPort, NetworkPolicy, OperationId,
-    OperationKind, OperationRequest, OutputLimit, RelPath, SandboxBackend, Sha256, WorkspaceId,
+    OperationKind, OperationRequest, OutputLimit, RelPath, SandboxBackend, SandboxError, Sha256,
+    WorkspaceId,
 };
 use support::guest::{Action, Script, hello, reply, starter};
 use support::{DIGEST, backend_with, local_ports, spec};
@@ -55,6 +56,8 @@ fn exec(id: &str) -> OperationRequest {
         id: OperationId::new(id),
         workspace_id: WorkspaceId::new("ws-1"),
         generation: Generation(1),
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(b"curl"),
         kind: OperationKind::Exec {
             command: "curl".to_owned(),
@@ -141,4 +144,29 @@ async fn a_live_policy_change_applies_to_new_connections() {
     let batch = backend.drain_denials(&m, 0).await.unwrap();
     assert_eq!(batch.denials.len(), 1);
     assert_eq!(batch.denials[0].operation_id, None, "no operation ran");
+}
+
+#[tokio::test]
+async fn live_network_is_refused_without_a_durable_budget_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let (launcher, backend) = backend_with(
+        dir.path(),
+        starter(running_guest()),
+        |config| config.network_budget_dir = None,
+        local_ports(holding_upstream().await),
+    );
+    let m = backend
+        .ensure_machine(&spec("ws-offline", 1))
+        .await
+        .unwrap();
+    let policy = NetworkPolicy {
+        grants: vec![HostPort::new("pypi.org", 443).unwrap()],
+    };
+    assert!(matches!(
+        backend.apply_network_policy(&m, &policy).await,
+        Err(SandboxError::Unavailable { .. })
+    ));
+    let socket = launcher.machine_dir("ws-offline", 1).join("egress.sock");
+    let (_refused, head) = connect(&socket, "pypi.org:443").await;
+    assert!(head.starts_with("HTTP/1.1 403"), "{head}");
 }

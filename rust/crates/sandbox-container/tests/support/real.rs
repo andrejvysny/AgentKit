@@ -17,6 +17,7 @@ use agentkit_workspaces::{
 
 pub const LAUNCHER_SOCKET: &str = "AGENTKIT_SANDBOX_LAUNCHER_SOCKET";
 pub const SOCKET_DIR: &str = "AGENTKIT_SANDBOX_SOCKET_DIR";
+pub const NETWORK_BUDGET_DIR: &str = "AGENTKIT_SANDBOX_NETWORK_BUDGET_DIR";
 pub const IMAGE_DIGEST: &str = "AGENTKIT_SANDBOX_IMAGE_DIGEST";
 /// Highest generation any test starts; cleanup's one stop of it covers
 /// every lower one (the launcher stops all generations at or below).
@@ -39,6 +40,7 @@ pub fn launcher_socket() -> PathBuf {
 /// The adapter over the environment's launcher, tuned by `tune`.
 pub fn backend(tune: impl FnOnce(&mut ContainerBackendConfig)) -> ContainerBackend {
     let mut config = ContainerBackendConfig::new(launcher_socket(), PathBuf::from(var(SOCKET_DIR)));
+    config.network_budget_dir = Some(PathBuf::from(var(NETWORK_BUDGET_DIR)));
     tune(&mut config);
     ContainerBackend::new(config, EgressPorts::system()).expect("a valid backend config")
 }
@@ -134,6 +136,7 @@ pub fn spec(ws: &WorkspaceId, grants: &[(&str, u16)]) -> MachineSpec {
     MachineSpec {
         workspace_id: ws.clone(),
         generation: Generation(1),
+        fence_epoch: 1,
         image_digest: image_digest(),
         limits: ResourceLimits::DEFAULT,
         network: NetworkPolicy { grants },
@@ -145,6 +148,8 @@ pub fn exec(m: &MachineHandle, id: &str, command: &str, timeout_ms: u64) -> Oper
         id: OperationId::new(id),
         workspace_id: m.workspace_id.clone(),
         generation: m.generation,
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(command.as_bytes()),
         kind: OperationKind::Exec {
             command: command.to_owned(),

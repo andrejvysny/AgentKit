@@ -176,6 +176,7 @@ fn spec(ws: &WorkspaceId, generation: u64, digest: &str, grants: &[(&str, u16)])
     MachineSpec {
         workspace_id: ws.clone(),
         generation: Generation(generation),
+        fence_epoch: 1,
         image_digest: digest.to_owned(),
         limits: ResourceLimits::DEFAULT,
         network: NetworkPolicy { grants },
@@ -223,6 +224,7 @@ async fn start_rig_with(
         launcher.listen_socket().to_path_buf(),
         launcher.socket_root().to_path_buf(),
     );
+    adapter.network_budget_dir = Some(data_root.join("network-budgets"));
     adapter.image_digest = Some(launcher.image_digest().to_owned());
     adapter.microvm_disk_bytes = Some(disk_bytes);
     tune_adapter(&mut adapter);
@@ -320,6 +322,8 @@ fn exec(m: &MachineHandle, name: &str, command: &str, timeout_ms: u64) -> Operat
         id: OperationId::new(format!("op-{name}")),
         workspace_id: m.workspace_id.clone(),
         generation: m.generation,
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(command.as_bytes()),
         kind: OperationKind::Exec {
             command: command.to_owned(),

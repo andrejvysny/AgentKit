@@ -6,12 +6,15 @@ pub agentkit_egress::DenialReason::Limit
 pub agentkit_egress::DenialReason::NotGranted
 pub agentkit_egress::DenialReason::SniMismatch
 pub agentkit_egress::DenialReason::TotalBudget
+pub agentkit_egress::DenialReason::WorkspaceBudget
 impl agentkit_egress::DenialReason
 pub fn agentkit_egress::DenialReason::as_str(self) -> &'static str
 impl core::fmt::Display for agentkit_egress::DenialReason
 pub fn agentkit_egress::DenialReason::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum agentkit_egress::EgressError
 pub agentkit_egress::EgressError::Bind(core::io::error::Error)
+pub agentkit_egress::EgressError::BudgetLedger(core::io::error::Error)
+pub agentkit_egress::EgressError::HostInterfaces(core::io::error::Error)
 pub agentkit_egress::EgressError::InvalidConfig(&'static str)
 pub agentkit_egress::EgressError::Permissions(core::io::error::Error)
 pub enum agentkit_egress::TargetError
@@ -41,6 +44,7 @@ pub agentkit_egress::EgressConfig::extra_blocked: alloc::vec::Vec<agentkit_egres
 pub agentkit_egress::EgressConfig::head_max_bytes: usize
 pub agentkit_egress::EgressConfig::head_timeout: core::time::Duration
 pub agentkit_egress::EgressConfig::max_bytes_per_tunnel: u64
+pub agentkit_egress::EgressConfig::max_bytes_total: u64
 pub agentkit_egress::EgressConfig::max_pending: usize
 pub agentkit_egress::EgressConfig::max_tunnels: usize
 pub agentkit_egress::EgressConfig::max_upload_bytes_per_host: u64
@@ -61,6 +65,8 @@ pub fn agentkit_egress::EgressPorts::fmt(&self, &mut core::fmt::Formatter<'_>) -
 pub struct agentkit_egress::EgressProxy
 impl agentkit_egress::EgressProxy
 pub fn agentkit_egress::EgressProxy::bind(&std::path::Path, agentkit_egress::EgressConfig, agentkit_egress::EgressPorts) -> core::result::Result<Self, agentkit_egress::EgressError>
+pub fn agentkit_egress::EgressProxy::bind_with_ledger(&std::path::Path, agentkit_egress::EgressConfig, agentkit_egress::EgressPorts, core::option::Option<&std::path::Path>) -> core::result::Result<Self, agentkit_egress::EgressError>
+pub fn agentkit_egress::EgressProxy::cancel(&self)
 pub fn agentkit_egress::EgressProxy::drain(&self, u64) -> agentkit_egress::DenialBatch
 pub fn agentkit_egress::EgressProxy::path(&self) -> &std::path::Path
 pub fn agentkit_egress::EgressProxy::set_current_operation(&self, core::option::Option<alloc::string::String>)
@@ -98,6 +104,8 @@ pub fn agentkit_egress::IpNet::fmt(&self, &mut core::fmt::Formatter<'_>) -> core
 pub struct agentkit_egress::SystemResolver
 impl agentkit_egress::Resolver for agentkit_egress::SystemResolver
 pub fn agentkit_egress::SystemResolver::resolve<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::io::error::Result<alloc::vec::Vec<core::net::ip_addr::IpAddr>>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+impl core::default::Default for agentkit_egress::SystemResolver
+pub fn agentkit_egress::SystemResolver::default() -> Self
 pub struct agentkit_egress::Target
 impl agentkit_egress::Target
 pub fn agentkit_egress::Target::host(&self) -> &str

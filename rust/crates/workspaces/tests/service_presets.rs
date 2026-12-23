@@ -144,7 +144,8 @@ async fn a_preset_grants_exactly_its_hosts_live() {
 /// preset whose hosts are already default grants returns those grants.
 #[tokio::test]
 async fn granting_a_preset_again_changes_nothing() {
-    let world = World::new();
+    let mut world = World::new();
+    world.config.default_grants = agentkit_workspaces::NetworkProfile::Development.targets();
     let (svc, _) = world.service();
     let binding = home("a1");
     svc.exec(&ctx("op-0", "a1"), &binding, exec(TRUE))

@@ -8,8 +8,8 @@ use agentkit_testkit::conformance::workspace_repository;
 use agentkit_workspaces::{
     AgentId, DenialRecord, Generation, GrantId, GrantSource, HostPort, LeaseAcquire, LeaseHolder,
     Member, MemberRole, NetworkGrant, NewWorkspace, Operation, OperationId, OperationKindTag,
-    OperationPhase, RequestId, RequestState, Sha256, WorkspaceId, WorkspaceKey, WorkspaceKind,
-    WorkspaceRepository, WorkspaceState,
+    OperationPhase, RequestDecision, RequestId, RequestState, Sha256, WorkspaceId, WorkspaceKey,
+    WorkspaceKind, WorkspaceRepository, WorkspaceState,
 };
 use std::path::{Path, PathBuf};
 
@@ -168,6 +168,49 @@ async fn reopening_the_file_keeps_every_record() {
         LeaseAcquire::Acquired(lease) => assert!(lease.fencing > before),
         held => panic!("expected the lease, got {held:?}"),
     }
+}
+
+#[tokio::test]
+async fn restart_keeps_network_revokes_and_owner_rejections() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (store, path) = file_store(directory.path());
+    let repo = SqliteWorkspaceRepository::new(store.clone());
+    let ws = port(repo.create_or_get_workspace(&new_workspace()).await).workspace;
+    let denial = DenialRecord {
+        id: RequestId::new("reject-1"),
+        workspace_id: ws.id.clone(),
+        target: HostPort::new("blocked.example", 443).expect("target"),
+        operation_id: None,
+        seen_at: 200,
+        attempts: 1,
+    };
+    let request = port(repo.record_denial(&denial).await);
+    let rejected = port(
+        repo.decide_request(&request.id, &RequestDecision::Reject)
+            .await,
+    );
+    assert_eq!(rejected.request.state, RequestState::Rejected);
+    let revoked = port(repo.revoke_grant(&GrantId::new("g-1"), 300).await);
+    assert_eq!(revoked.revoked_at, Some(300));
+    drop(repo);
+    drop(store);
+
+    let reopened = SqliteWorkspaceRepository::new(SqliteStore::open(&path, 16).expect("reopen"));
+    assert!(port(reopened.list_active_grants(&ws.id).await).is_empty());
+    let observed = port(
+        reopened
+            .record_denial(&DenialRecord {
+                id: RequestId::new("must-not-replace-rejection"),
+                seen_at: 400,
+                attempts: 2,
+                ..denial
+            })
+            .await,
+    );
+    assert_eq!(
+        (observed.id, observed.state, observed.count),
+        (RequestId::new("reject-1"), RequestState::Rejected, 3)
+    );
 }
 
 #[tokio::test]

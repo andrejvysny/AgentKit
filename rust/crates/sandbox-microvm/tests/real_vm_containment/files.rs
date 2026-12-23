@@ -202,6 +202,8 @@ async fn write_through_links(
             id: OperationId::new(format!("op-write-{n}")),
             workspace_id: handle.workspace_id.clone(),
             generation: handle.generation,
+            fence_epoch: 1,
+            lease_expires_at: i64::MAX,
             args_sha256: Sha256::of(path.as_bytes()),
             kind: OperationKind::WriteFile {
                 root: PathRoot::Workspace,

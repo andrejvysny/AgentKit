@@ -37,7 +37,7 @@ type Log = Arc<Mutex<Vec<String>>>;
 
 fn definition(name: &str) -> ToolDefinition {
     serde_json::from_value(json!({
-        "name": name, "version": "1", "effect": "read", "capability": "notes.read",
+        "name": name, "version": "1", "effect": "read", "capability": "output.read",
         "description": format!("{name} reads a note."),
         "inputSchema": {"type": "object",
             "properties": {"note": {"type": "string"}},

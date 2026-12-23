@@ -1,7 +1,7 @@
 //! The result envelope, as the coding pack's: a user-level error is an
 //! `ok: false` result whose text starts `<code>: <message>`, with the code
-//! in `data.errorCode`; a tool never throws for one. A refusal before a
-//! sandbox operation's row exists carries the ledger's not-started shape
+//! in `data.errorCode`; a tool never throws for one. A proven pre-effect
+//! refusal carries the ledger's not-started shape
 //! (`errorCode: command_not_started`, `phase: before_spawn`,
 //! `started: false`), so the receipt is completed as not started. An
 //! unknown outcome never does.
@@ -56,7 +56,7 @@ pub(crate) fn failed(code: &str, message: &str, extra: Value, limits: &ToolLimit
     result(false, text.clone(), Some(text), merged(data, extra), limits)
 }
 
-/// A refusal of a sandbox operation before its row existed: nothing ran.
+/// A definitive refusal before any effect, including a stale writer.
 pub(crate) fn not_started(refusal: &Refusal, limits: &ToolLimits) -> ToolResult {
     let made = failure(
         &refusal.code,

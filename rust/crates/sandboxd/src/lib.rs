@@ -11,7 +11,7 @@
 //!   into `/workspace/.sandbox/logs/<op>.log` bounded by the output limit,
 //!   deadline, cancel, and one receipt per operation id.
 //! - Files: atomic, digest-checked writes (compare-and-swap with
-//!   protocol 2); bounded reads and listings; a usage count that says when
+//!   protocol 3); bounded reads and listings; a usage count that says when
 //!   part of a tree could not be measured; `find` and `search` through the
 //!   image's ripgrep with a fixed argv; `unpack` of a checked tar stream
 //!   into a new directory.
@@ -38,6 +38,7 @@ mod conn;
 mod envfile;
 mod error;
 mod exec;
+mod fence;
 mod files;
 mod listing;
 mod optable;
@@ -61,23 +62,75 @@ pub use config::{Config, ProcessMode, Transport};
 pub use error::{ConfigError, HandshakeError, StartupError};
 pub use server::{Exit, run, run_with, serve};
 
-/// Make the process non-dumpable and a child subreaper (Linux), before
-/// anything else runs. Embedded supervisors share their process and
-/// change nothing; on platforms without `prctl` this is a no-op.
+/// Require an unprivileged production identity, then make the process
+/// non-dumpable and a child subreaper (Linux), before anything else runs.
+/// Embedded supervisors share their process and change nothing; on
+/// non-Linux platforms without `prctl` hardening is a no-op.
 pub fn harden_process(mode: ProcessMode) -> io::Result<()> {
     if mode == ProcessMode::Embedded {
         return Ok(());
     }
+    let euid = agentkit_sys::effective_uid().map_err(io::Error::other)?;
+    require_unprivileged(mode, euid)?;
     required(agentkit_sys::set_non_dumpable())?;
     required(agentkit_sys::set_child_subreaper())
 }
 
+fn require_unprivileged(mode: ProcessMode, euid: u32) -> io::Result<()> {
+    if mode != ProcessMode::Embedded && euid == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the sandbox supervisor must not run as root",
+        ));
+    }
+    Ok(())
+}
+
 fn required(outcome: io::Result<()>) -> io::Result<()> {
-    match outcome {
-        Err(error) if error.kind() == io::ErrorKind::Unsupported => {
-            eprintln!("agentkit-sandboxd: process hardening is unsupported on this platform");
-            Ok(())
+    #[cfg(target_os = "linux")]
+    {
+        // Linux is the production guest. Missing either prctl guarantee means
+        // we cannot account for detached descendants or protect supervisor
+        // state from same-uid workloads, so startup must fail closed.
+        outcome
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        match outcome {
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+                eprintln!("agentkit-sandboxd: process hardening is unsupported on this platform");
+                Ok(())
+            }
+            other => other,
         }
-        other => other,
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_hardening_is_a_linux_startup_error() {
+        let unsupported = || Err(io::Error::from(io::ErrorKind::Unsupported));
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            required(unsupported()).unwrap_err().kind(),
+            io::ErrorKind::Unsupported
+        );
+        #[cfg(not(target_os = "linux"))]
+        assert!(required(unsupported()).is_ok());
+    }
+
+    #[test]
+    fn production_supervisor_modes_refuse_root_identity() {
+        for mode in [ProcessMode::Init, ProcessMode::Supervisor] {
+            assert_eq!(
+                require_unprivileged(mode, 0).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+            assert!(require_unprivileged(mode, 1000).is_ok());
+        }
+        assert!(require_unprivileged(ProcessMode::Embedded, 0).is_ok());
     }
 }

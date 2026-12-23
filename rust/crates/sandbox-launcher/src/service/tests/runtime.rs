@@ -53,7 +53,10 @@ fn described(reply: Reply) -> Description {
 #[tokio::test]
 async fn runsc_is_sent_recorded_and_inspected_before_the_start() {
     let h = Harness::with_runtime(RUNSC);
-    h.register_runsc(RuntimeArgs::Shown(vec!["--host-uds=open".into()]));
+    h.register_runsc(RuntimeArgs::Shown(vec![
+        "--host-uds=open".into(),
+        "--oci-seccomp".into(),
+    ]));
     assert!(!h.launcher().state.runsc_created().await);
     let id = ensured(h.ensure("ws-1", 1).await);
     assert_eq!(h.sent_runtime("aks-ws-1-g1").as_deref(), Some("runsc"));
@@ -69,9 +72,9 @@ async fn runsc_is_sent_recorded_and_inspected_before_the_start() {
         "{calls:?}"
     );
     assert_eq!(calls[create + 2], format!("start {id}"), "{calls:?}");
-    // The choice is kept: `/info` is asked once.
+    // `/info` is checked for each ensure, even when reusing a container.
     ensured(h.ensure("ws-1", 1).await);
-    assert_eq!(h.fake.count("info"), 1);
+    assert_eq!(h.fake.count("info"), 2);
 }
 
 /// C-22: a container whose inspect does not show runsc is removed before
@@ -80,7 +83,10 @@ async fn runsc_is_sent_recorded_and_inspected_before_the_start() {
 async fn a_container_not_under_runsc_is_removed_before_it_starts() {
     for inspected in [Some("runc".to_owned()), None] {
         let h = Harness::with_runtime(RUNSC);
-        h.register_runsc(RuntimeArgs::NotShown);
+        h.register_runsc(RuntimeArgs::Shown(vec![
+            "--host-uds=open".into(),
+            "--oci-seccomp".into(),
+        ]));
         h.fake.with(|s| s.inspect_runtime = Some(inspected.clone()));
         let reply = h.ensure("ws-1", 1).await;
         assert_eq!(
@@ -118,7 +124,10 @@ async fn runsc_not_registered_refuses_creates_and_describe() {
     );
     assert_eq!(code(&h.describe().await), LauncherErrorCode::RuntimeFailed);
     // A refusal is not kept: registering runsc is enough.
-    h.register_runsc(RuntimeArgs::NotShown);
+    h.register_runsc(RuntimeArgs::Shown(vec![
+        "--host-uds=open".into(),
+        "--oci-seccomp".into(),
+    ]));
     ensured(h.ensure("ws-1", 1).await);
     assert_eq!(h.sent_runtime("aks-ws-1-g1").as_deref(), Some("runsc"));
 }
@@ -156,7 +165,10 @@ async fn auto_without_runsc_sends_no_runtime_and_claims_the_host_kernel() {
 #[tokio::test]
 async fn auto_picks_runsc_when_registered() {
     let h = Harness::with_runtime(AUTO);
-    h.register_runsc(RuntimeArgs::NotShown);
+    h.register_runsc(RuntimeArgs::Shown(vec![
+        "--host-uds=open".into(),
+        "--oci-seccomp".into(),
+    ]));
     ensured(h.ensure("ws-1", 1).await);
     assert_eq!(h.sent_runtime("aks-ws-1-g1").as_deref(), Some("runsc"));
     let description = described(h.describe().await);
@@ -181,7 +193,10 @@ async fn auto_picks_runsc_when_registered() {
 #[tokio::test]
 async fn auto_never_falls_back_after_runsc_was_used() {
     let mut h = Harness::with_runtime(AUTO);
-    h.register_runsc(RuntimeArgs::NotShown);
+    h.register_runsc(RuntimeArgs::Shown(vec![
+        "--host-uds=open".into(),
+        "--oci-seccomp".into(),
+    ]));
     ensured(h.ensure("ws-1", 1).await);
     assert!(proven(&h.stop("ws-1", 1).await));
     h.unregister_runsc();
@@ -215,7 +230,10 @@ async fn auto_never_falls_back_after_runsc_was_used() {
 #[tokio::test]
 async fn an_info_failure_does_not_downgrade() {
     let h = Harness::with_runtime(AUTO);
-    h.register_runsc(RuntimeArgs::NotShown);
+    h.register_runsc(RuntimeArgs::Shown(vec![
+        "--host-uds=open".into(),
+        "--oci-seccomp".into(),
+    ]));
     h.fake.with(|s| s.fail_info = true);
     let failed = h.launcher().oci_runtime().await.unwrap_err();
     assert!(matches!(failed, ServiceError::Runtime(_)), "{failed}");
@@ -237,7 +255,10 @@ async fn under_runsc_a_running_container_of_another_runtime_is_busy() {
     let mut h = Harness::new();
     ensured(h.ensure("ws-1", 1).await);
     h.reconfigure(|config| config.oci_runtime = RUNSC);
-    h.register_runsc(RuntimeArgs::NotShown);
+    h.register_runsc(RuntimeArgs::Shown(vec![
+        "--host-uds=open".into(),
+        "--oci-seccomp".into(),
+    ]));
     assert_eq!(code(&h.ensure("ws-1", 1).await), LauncherErrorCode::Busy);
     assert!(proven(&h.stop("ws-1", 1).await));
     ensured(h.ensure("ws-1", 2).await);

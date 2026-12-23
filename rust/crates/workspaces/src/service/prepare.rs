@@ -154,13 +154,13 @@ impl WorkspaceService {
         lease: &LeaseToken,
         workspace: Workspace,
     ) -> Result<(Workspace, MachineHandle), SandboxError> {
-        match self.ensure(&workspace).await {
+        match self.ensure(&workspace, lease.fencing).await {
             Err(SandboxError::StaleGeneration { current, .. })
                 if current <= workspace.generation =>
             {
                 self.bump(lease, &workspace).await?;
                 let workspace = self.load(&workspace.id).await?;
-                match self.ensure(&workspace).await {
+                match self.ensure(&workspace, lease.fencing).await {
                     Err(SandboxError::StaleGeneration { current, .. }) => {
                         Err(self.newer_elsewhere(lease, &workspace, current).await)
                     }
@@ -196,6 +196,7 @@ impl WorkspaceService {
     pub(super) async fn ensure(
         &self,
         workspace: &Workspace,
+        fence_epoch: u64,
     ) -> Result<MachineHandle, SandboxError> {
         if !self.config.boots(&workspace.image_digest) {
             return Err(SandboxError::ImageUnavailable {
@@ -204,7 +205,7 @@ impl WorkspaceService {
         }
         let _room = self.room.lock().await;
         self.make_room(&workspace.id).await?;
-        let spec = self.spec(workspace).await?;
+        let spec = self.spec(workspace, fence_epoch).await?;
         let call = self.backend.ensure_machine(&spec);
         match self.bounded("ensure_machine", call).await {
             Ok(handle) => {
@@ -216,8 +217,13 @@ impl WorkspaceService {
         }
     }
 
-    async fn spec(&self, workspace: &Workspace) -> Result<MachineSpec, SandboxError> {
+    async fn spec(
+        &self,
+        workspace: &Workspace,
+        fence_epoch: u64,
+    ) -> Result<MachineSpec, SandboxError> {
         Ok(MachineSpec {
+            fence_epoch,
             workspace_id: workspace.id.clone(),
             generation: workspace.generation,
             image_digest: workspace.image_digest.clone(),

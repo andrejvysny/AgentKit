@@ -8,6 +8,8 @@
 
 use crate::permission::{ToolClass, classify_capability};
 use crate::{ToolDefinition, ToolLoading};
+use std::collections::BTreeSet;
+use std::ops::Deref;
 
 /// What a tool does to state the host owns, from the contract `effect`
 /// field. The vocabulary is closed: anything else is not a contributable
@@ -36,6 +38,123 @@ pub enum NetClass {
     Public,
     /// A server the host connected (`mcp__<alias>__<tool>`).
     Connected,
+}
+
+/// A tool's declared authority-relevant effects (ADR 0051). These describe
+/// what a tool can do, independently of the policy that authorizes a call.
+/// `Unclassified` is deliberately retained for custom capabilities so a
+/// policy can fail closed instead of treating an unknown tool as harmless.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ToolEffect {
+    FilesystemRead,
+    FilesystemWrite,
+    Command,
+    Network,
+    Delegation,
+    MemoryMutation,
+    Introspection,
+    Disclosure,
+    Export,
+    RemoteMutation,
+    Unclassified,
+}
+
+/// Canonical effect declaration for a tool definition. More than one effect
+/// may apply: a remote tool can both use the network and disclose its input.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EffectDeclaration(BTreeSet<ToolEffect>);
+
+impl EffectDeclaration {
+    /// Whether a policy can reason about every declared effect. Callers must
+    /// refuse when this is false unless they have an explicit policy for the
+    /// opaque capability.
+    pub fn is_classified(&self) -> bool {
+        !self.0.contains(&ToolEffect::Unclassified)
+    }
+}
+
+impl FromIterator<ToolEffect> for EffectDeclaration {
+    fn from_iter<T: IntoIterator<Item = ToolEffect>>(iter: T) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl<const N: usize> From<[ToolEffect; N]> for EffectDeclaration {
+    fn from(effects: [ToolEffect; N]) -> Self {
+        effects.into_iter().collect()
+    }
+}
+
+impl Deref for EffectDeclaration {
+    type Target = BTreeSet<ToolEffect>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+/// Classify the capability and tool name into the authority effects a policy
+/// must consider. Unknown capabilities are marked, never silently dropped.
+pub fn declare_effects(name: &str, capability: &str, effect: &str) -> EffectDeclaration {
+    let mut effects = BTreeSet::new();
+    let connected = name.starts_with(CONNECTED_TOOL_PREFIX);
+    match capability {
+        "fs.read" | "git.read" | "coding.read" | "code.navigation" | "code.diagnostics"
+        | "sandbox.read" => {
+            effects.insert(ToolEffect::FilesystemRead);
+        }
+        "fs.write" | "sandbox.write" => {
+            effects.insert(ToolEffect::FilesystemWrite);
+        }
+        "process.exec" => {
+            effects.insert(ToolEffect::Command);
+            effects.insert(ToolEffect::Network);
+            effects.insert(ToolEffect::Disclosure);
+        }
+        "sandbox.exec" => {
+            effects.insert(ToolEffect::Command);
+            // Guest egress is controlled by a separate network profile. The
+            // tool's potential must still be visible to the run ceiling.
+            effects.insert(ToolEffect::Network);
+            effects.insert(ToolEffect::Disclosure);
+        }
+        "net.search" | "net.fetch" => {
+            effects.insert(ToolEffect::Network);
+            effects.insert(ToolEffect::Disclosure);
+        }
+        "sandbox.export" => {
+            effects.insert(ToolEffect::Export);
+            effects.insert(ToolEffect::Disclosure);
+        }
+        "orchestration" | "subagent.spawn" => {
+            effects.insert(ToolEffect::Delegation);
+        }
+        "memory.write" => {
+            effects.insert(ToolEffect::MemoryMutation);
+        }
+        "introspection.read" | "introspection.search" | "session.read" | "session.search" => {
+            effects.insert(ToolEffect::Introspection);
+        }
+        "advisory" | "advisory.consult" | "consult" => {
+            effects.insert(ToolEffect::Disclosure);
+        }
+        "plan" | "output.read" | "output.search" | "tools.meta" => {}
+        _ => {
+            if !connected {
+                effects.insert(ToolEffect::Unclassified);
+            }
+        }
+    }
+    // Connected tools can disclose data and make network requests even when
+    // the remote server uses its own capability vocabulary.
+    if connected {
+        effects.insert(ToolEffect::Network);
+        effects.insert(ToolEffect::Disclosure);
+        if effect == "write" {
+            effects.insert(ToolEffect::RemoteMutation);
+        }
+    }
+    effects.into_iter().collect()
 }
 
 impl NetClass {

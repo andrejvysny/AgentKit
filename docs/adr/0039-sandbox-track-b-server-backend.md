@@ -144,6 +144,9 @@ onemind-server ──unix──▶ launcher ──unix──▶ Docker / Podman 
   environment) and answers `{ protocol, generation, image_digest,
   channel_token }` or closes. The adapter checks the digest against
   `MachineSpec` and the token against the launcher's `ensured`.
+- Protocol v3 adds `fence` and `permit` before dispatch (ADR 0038,
+  decision 16). Both `exec` and `write` require the current `fence_epoch`
+  and a one-use `permit`. Observe and cancel remain available for adoption.
 - Output sequence numbers are byte offsets in the operation's log.
 
 ### Supervisor (`agentkit-sandboxd`)
@@ -189,7 +192,7 @@ onemind-server ──unix──▶ launcher ──unix──▶ Docker / Podman 
 ### Launcher (`agentkit-sandbox-launcher`)
 
 - Listens on one unix socket; speaks length-prefixed JSON frames from
-  `agentkit-sandbox-proto::launcher`. API: `ensure`, `stop`, `inspect`,
+  `agentkit-sandbox-proto::launcher`. API: `fence`, `ensure`, `stop`, `inspect`,
   `usage`, `reset_home`, `destroy`. Nothing else: no caller-chosen image,
   mount, device, flag or network.
 - Talks to the runtime API over its unix socket (Docker Engine API; Podman
@@ -283,7 +286,7 @@ onemind-server ──unix──▶ launcher ──unix──▶ Docker / Podman 
   refuses; connect to the first remaining one. A literal IP address is
   never granted by a host-name grant.
 - Every refusal (not granted, refused address, limit, SNI mismatch, host
-  budget, total budget) becomes a denial with host, port, time, reason and
+  budget, total budget, workspace budget) becomes a denial with host, port, time, reason and
   the operation the adapter marks as current (NET-5), kept in a bounded
   buffer read by cursor. The backend adapter forwards only `not_granted`
   and `blocked_address` denials as owner requests: a grant cannot answer
@@ -302,9 +305,17 @@ onemind-server ──unix──▶ launcher ──unix──▶ Docker / Podman 
   destination host, any port. Once a budget is spent, new tunnels are
   refused with `429` and an open tunnel is closed when it tries to send
   more; each event is a `host_budget` or `total_budget` denial. Known
-  limits: a fixed window allows up to twice a budget across a boundary,
-  and the counts are in memory only, so they start again when the machine
-  (and its proxy) restarts. Persisting them is an open issue.
+  limit: a fixed window allows up to twice a budget across a boundary.
+- Workspace budget: `max_bytes_total` bounds the bytes of both directions
+  of every tunnel within the same window. Once spent, new tunnels are
+  refused with `503` and open ones closed; each event is a
+  `workspace_budget` denial.
+- With a ledger file, the counts of all three budgets survive a restart of
+  the proxy. A count is saved before its bytes are forwarded, in blocks of
+  1/64 of the budget (1 byte to 1 MiB), so a crash can count up to one
+  block too many and never too few. A clean shutdown gives the unused rest
+  back. A changed window length keeps the old counts until the old window
+  ends.
 
 ### Backend adapter (`agentkit-sandbox-container`)
 

@@ -12,7 +12,7 @@
 //!   reached the stopped state, so any other status says the VM's end was
 //!   not observed.
 //! - A reader task drains stdout continuously and publishes the last
-//!   event; stderr goes to the machine's `helper.log`.
+//!   event; stderr is drained into a bounded `helper.log`.
 //! - A reaped helper is not yet a stopped machine: the VM lives in Apple's
 //!   VM service process, so the service also waits for the disks to be
 //!   released ([`crate::disks::Disks::wait_released`]).
@@ -88,7 +88,15 @@ impl Machine {
         generation: u64,
         token: String,
     ) -> std::io::Result<Self> {
-        let mut child = helper_command(helper, stderr_log).spawn()?;
+        let (reader, writer) = std::io::pipe()?;
+        // Never block the async control path on a slow or full log volume.
+        // On spawn failure dropping the writer also closes this short-lived drain.
+        std::thread::Builder::new()
+            .name("vm-helper-log".into())
+            .spawn(move || {
+                drain_log(reader, stderr_log);
+            })?;
+        let mut child = helper_command(helper, writer).spawn()?;
         let pid = child.id().unwrap_or(0);
         // Not reaped before the waiter task runs, so the pid is still this
         // child's here.
@@ -204,10 +212,22 @@ impl Machine {
     }
 }
 
+/// Keep at most one MiB of diagnostics, and continue reading after a
+/// failed write so the helper can still respond to stop.
+pub(crate) const HELPER_LOG_LIMIT: u64 = 1024 * 1024;
+
+fn drain_log(mut input: impl std::io::Read, mut output: impl std::io::Write) {
+    let _ = std::io::copy(
+        &mut std::io::Read::take(&mut input, HELPER_LOG_LIMIT),
+        &mut output,
+    );
+    let _ = std::io::copy(&mut input, &mut std::io::sink());
+}
+
 /// `helper` with no arguments, piped stdin and stdout, `stderr_log` as
 /// stderr, and an environment of `PATH`, `HOME` and `TMPDIR` only: the
 /// app's environment may hold secrets and the helper needs none.
-fn helper_command(helper: &Path, stderr_log: std::fs::File) -> Command {
+fn helper_command(helper: &Path, stderr_log: std::io::PipeWriter) -> Command {
     let mut command = Command::new(helper);
     command
         .env_clear()
@@ -298,4 +318,21 @@ async fn read_events(stdout: impl AsyncRead + Unpin, phase: watch::Sender<Phase>
     };
     phase.send_replace(Phase::Ended(ended));
     let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await;
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+    #[test]
+    fn large_or_unwritable_helper_logs_are_still_drained() {
+        let bytes = vec![42; HELPER_LOG_LIMIT as usize + 8_192];
+        let mut input = bytes.as_slice();
+        let mut kept = Vec::new();
+        drain_log(&mut input, &mut kept);
+        assert!(input.is_empty());
+        assert_eq!(kept.len(), HELPER_LOG_LIMIT as usize);
+        let mut input = bytes.as_slice();
+        drain_log(&mut input, &mut [0u8; 1][..]);
+        assert!(input.is_empty());
+    }
 }

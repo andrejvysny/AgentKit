@@ -17,14 +17,12 @@ use serde_json::Value;
 use crate::asks::{AskKey, Shown};
 use crate::defs::ToolKind;
 use crate::envelope::Refusal;
-use crate::mode::SandboxMode;
 use crate::ports::SandboxBinding;
 use crate::tool::Staged;
 
 /// A write-effect call that passed the prelude.
 pub(crate) struct Admitted {
     pub(crate) binding: SandboxBinding,
-    pub(crate) mode: SandboxMode,
     /// The ledger's `execution_id`: the operation id (INV-2).
     pub(crate) execution_id: String,
     /// The canonical argument hash the ledger admitted the call under.
@@ -69,8 +67,9 @@ pub(crate) async fn admit(
             )
         })?
         .to_owned();
-    let binding = staged.attached().await?;
+    let mut binding = staged.attached().await?;
     let mode = staged.mode(&binding).await?;
+    binding.mode = mode;
     if let Some((code, message)) = mode.refusal(kind) {
         return Err(Refusal::new(code, message));
     }
@@ -82,7 +81,6 @@ pub(crate) async fn admit(
     }
     Ok(Admitted {
         binding,
-        mode,
         execution_id,
         args_sha256: args_sha256(input),
     })
@@ -124,12 +122,26 @@ pub(crate) async fn approve_shown(
     let answered = grant(staged, context, &admitted.args_sha256).is_some_and(|grant| {
         grant.uncertainty_generation.is_none() && taken.answered_after_ask(call, &grant)
     });
-    let Shown::Network { requests } = taken.ask.shown else {
+    let fresh = taken.ask.fresh();
+    let Shown::Network {
+        requests,
+        binding,
+        chat_id,
+    } = taken.ask.shown
+    else {
         return vec![];
     };
-    if !answered {
+    if !answered
+        || !fresh
+        || *binding != admitted.binding
+        || chat_id != context.chat_id
+        || context.run_id != *run
+    {
         staged.shared.asks.unshow(run, &requests);
         return vec![];
+    }
+    if requests.len() != 1 {
+        return vec!["a network approval must name exactly one destination".to_owned()];
     }
     grant_requests(staged, admitted, &requests).await
 }

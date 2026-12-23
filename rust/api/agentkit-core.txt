@@ -130,6 +130,9 @@ pub agentkit_core::ContributionError::DuplicateName::second: alloc::string::Stri
 pub agentkit_core::ContributionError::Failed
 pub agentkit_core::ContributionError::Failed::namespace: alloc::string::String
 pub agentkit_core::ContributionError::Failed::reason: alloc::string::String
+pub agentkit_core::ContributionError::UnclassifiedCapability
+pub agentkit_core::ContributionError::UnclassifiedCapability::capability: alloc::string::String
+pub agentkit_core::ContributionError::UnclassifiedCapability::name: alloc::string::String
 pub agentkit_core::ContributionError::UnknownEffect
 pub agentkit_core::ContributionError::UnknownEffect::effect: alloc::string::String
 pub agentkit_core::ContributionError::UnknownEffect::name: alloc::string::String
@@ -237,10 +240,27 @@ pub enum agentkit_core::Terminal
 pub agentkit_core::Terminal::Cancelled
 pub agentkit_core::Terminal::Completed
 pub agentkit_core::Terminal::Failed
+pub enum agentkit_core::ToolAssemblyError
+pub agentkit_core::ToolAssemblyError::Contribution(agentkit_core::ContributionError)
+pub agentkit_core::ToolAssemblyError::Registry(agentkit_core::RegistryError)
 pub enum agentkit_core::ToolChoice
 pub agentkit_core::ToolChoice::Auto
 pub agentkit_core::ToolChoice::Named(alloc::string::String)
 pub agentkit_core::ToolChoice::Required
+pub enum agentkit_core::ToolEffect
+pub agentkit_core::ToolEffect::Command
+pub agentkit_core::ToolEffect::Delegation
+pub agentkit_core::ToolEffect::Disclosure
+pub agentkit_core::ToolEffect::Export
+pub agentkit_core::ToolEffect::FilesystemRead
+pub agentkit_core::ToolEffect::FilesystemWrite
+pub agentkit_core::ToolEffect::Introspection
+pub agentkit_core::ToolEffect::MemoryMutation
+pub agentkit_core::ToolEffect::Network
+pub agentkit_core::ToolEffect::RemoteMutation
+pub agentkit_core::ToolEffect::Unclassified
+impl core::iter::traits::collect::FromIterator<agentkit_core::ToolEffect> for agentkit_core::EffectDeclaration
+pub fn agentkit_core::EffectDeclaration::from_iter<T: core::iter::traits::collect::IntoIterator<Item = agentkit_core::ToolEffect>>(T) -> Self
 pub enum agentkit_core::ToolLane
 pub agentkit_core::ToolLane::ChatCompletions
 pub agentkit_core::ToolLane::Responses
@@ -459,6 +479,35 @@ pub struct agentkit_core::DispatchFence
 pub agentkit_core::DispatchFence::attempt_id: alloc::string::String
 pub agentkit_core::DispatchFence::fencing_token: u64
 pub agentkit_core::DispatchFence::task_id: alloc::string::String
+pub struct agentkit_core::EffectAuthority
+impl agentkit_core::EffectAuthority
+pub fn agentkit_core::EffectAuthority::approval_consumed(&self, u128) -> core::option::Option<bool>
+pub fn agentkit_core::EffectAuthority::approve(&self, u128, u64, agentkit_core::EffectRequest, std::time::Instant) -> bool
+pub fn agentkit_core::EffectAuthority::new(alloc::rcs::arc::Arc<dyn agentkit_core::DispatchGuard>, alloc::string::String, impl core::iter::traits::collect::IntoIterator<Item = agentkit_core::ToolEffect>) -> Self
+pub fn agentkit_core::EffectAuthority::revoke(&self, u64) -> bool
+impl agentkit_core::DispatchGuard for agentkit_core::EffectAuthority
+pub fn agentkit_core::EffectAuthority::authorize_effect<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_core::EffectRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_core::EffectAuthority::check<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_core::EffectAuthority::fence(&self) -> agentkit_core::DispatchFence
+impl core::fmt::Debug for agentkit_core::EffectAuthority
+pub fn agentkit_core::EffectAuthority::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct agentkit_core::EffectDeclaration(_)
+impl agentkit_core::EffectDeclaration
+pub fn agentkit_core::EffectDeclaration::is_classified(&self) -> bool
+impl core::iter::traits::collect::FromIterator<agentkit_core::ToolEffect> for agentkit_core::EffectDeclaration
+pub fn agentkit_core::EffectDeclaration::from_iter<T: core::iter::traits::collect::IntoIterator<Item = agentkit_core::ToolEffect>>(T) -> Self
+impl core::ops::deref::Deref for agentkit_core::EffectDeclaration
+pub type agentkit_core::EffectDeclaration::Target = alloc::collections::btree::set::BTreeSet<agentkit_core::ToolEffect>
+pub fn agentkit_core::EffectDeclaration::deref(&self) -> &Self::Target
+impl<const N: usize> core::convert::From<[agentkit_core::ToolEffect; N]> for agentkit_core::EffectDeclaration
+pub fn agentkit_core::EffectDeclaration::from([agentkit_core::ToolEffect; N]) -> Self
+pub struct agentkit_core::EffectRequest
+pub agentkit_core::EffectRequest::action: alloc::string::String
+pub agentkit_core::EffectRequest::call_id: core::option::Option<alloc::string::String>
+pub agentkit_core::EffectRequest::destination: alloc::string::String
+pub agentkit_core::EffectRequest::effect: agentkit_core::ToolEffect
+pub agentkit_core::EffectRequest::payload_sha256: [u8; 32]
+pub agentkit_core::EffectRequest::run_id: alloc::string::String
 pub struct agentkit_core::ExactSession
 impl agentkit_core::SessionTree for agentkit_core::ExactSession
 pub fn agentkit_core::ExactSession::may_read<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 str, &'life2 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = bool> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
@@ -740,8 +789,9 @@ pub agentkit_core::ToolAssembly::tools: alloc::vec::Vec<agentkit_core::Assembled
 pub agentkit_core::ToolAssembly::toolsets: alloc::vec::Vec<agentkit_core::Toolset>
 pub agentkit_core::ToolAssembly::unavailable: alloc::vec::Vec<agentkit_core::AssembledTool>
 impl agentkit_core::ToolAssembly
-pub fn agentkit_core::ToolAssembly::into_registry<F>(self, F) -> core::result::Result<agentkit_core::ToolRegistry, agentkit_core::RegistryError> where F: core::ops::function::Fn(&agentkit_core::AssembledTool) -> alloc::rcs::arc::Arc<dyn agentkit_core::Tool>
+pub fn agentkit_core::ToolAssembly::into_registry<F>(self, F) -> core::result::Result<agentkit_core::ToolRegistry, agentkit_core::ToolAssemblyError> where F: core::ops::function::Fn(&agentkit_core::AssembledTool) -> alloc::rcs::arc::Arc<dyn agentkit_core::Tool>
 pub fn agentkit_core::ToolAssembly::names(&self) -> alloc::vec::Vec<alloc::string::String>
+pub fn agentkit_core::ToolAssembly::validate_effect_declarations(&self) -> core::result::Result<(), agentkit_core::ContributionError>
 pub struct agentkit_core::ToolCall
 pub agentkit_core::ToolCall::arguments_json: alloc::string::String
 pub agentkit_core::ToolCall::id: alloc::string::String
@@ -856,6 +906,7 @@ pub struct agentkit_core::ToolSpec
 impl agentkit_core::ToolSpec
 pub fn agentkit_core::ToolSpec::availability(&self) -> &agentkit_core::Availability
 pub fn agentkit_core::ToolSpec::effect(&self) -> agentkit_core::EffectClass
+pub fn agentkit_core::ToolSpec::effects(&self) -> &agentkit_core::EffectDeclaration
 pub fn agentkit_core::ToolSpec::identity(&self, &str) -> agentkit_core::ToolIdentity
 pub fn agentkit_core::ToolSpec::load(&self) -> &agentkit_core::ToolLoadMode
 pub fn agentkit_core::ToolSpec::name(&self) -> &str
@@ -1024,8 +1075,13 @@ pub fn agentkit_core::Consultant::consult<'life0, 'async_trait>(&'life0 self, ag
 pub trait agentkit_core::ContinuationStore: core::marker::Send + core::marker::Sync
 pub fn agentkit_core::ContinuationStore::save<'life0, 'async_trait>(&'life0 self, serde_json::value::Value) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait agentkit_core::DispatchGuard: core::marker::Send + core::marker::Sync + core::fmt::Debug
+pub fn agentkit_core::DispatchGuard::authorize_effect<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_core::EffectRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_core::DispatchGuard::check<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_core::DispatchGuard::fence(&self) -> agentkit_core::DispatchFence
+impl agentkit_core::DispatchGuard for agentkit_core::EffectAuthority
+pub fn agentkit_core::EffectAuthority::authorize_effect<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_core::EffectRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_core::EffectAuthority::check<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_core::CoreError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_core::EffectAuthority::fence(&self) -> agentkit_core::DispatchFence
 pub trait agentkit_core::OutputStore: core::marker::Send + core::marker::Sync
 pub fn agentkit_core::OutputStore::info<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_core::OutputHandle) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_core::OutputInfo, agentkit_core::OutputError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_core::OutputStore::purge_session<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_core::PurgeReport, agentkit_core::OutputError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
@@ -1122,6 +1178,7 @@ pub fn agentkit_core::consult_question(&agentkit_core::ToolCall) -> core::option
 pub fn agentkit_core::consult_result(&agentkit_core::ConsultOutcome, agentkit_core::ToolLimits) -> agentkit_core::ToolResult
 pub fn agentkit_core::content_for_wire(&serde_json::value::Value) -> serde_json::value::Value
 pub fn agentkit_core::count_lines(&[u8]) -> u64
+pub fn agentkit_core::declare_effects(&str, &str, &str) -> agentkit_core::EffectDeclaration
 pub fn agentkit_core::dedupe_tool_call_ids(&mut [agentkit_core::ToolCall]) -> alloc::vec::Vec<alloc::string::String>
 pub fn agentkit_core::docs_from_view(&agentkit_core::ToolsetView, &[agentkit_core::ToolDefinition]) -> alloc::vec::Vec<agentkit_core::ToolsetDoc>
 pub fn agentkit_core::drop_null_arguments(&mut serde_json::value::Value, &serde_json::value::Value) -> bool

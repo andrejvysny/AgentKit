@@ -16,9 +16,9 @@ use agentkit_sandbox_proto::guest::{Entry, EntryKind, OperationState, OutputData
 use agentkit_sandbox_proto::launcher::LauncherErrorCode;
 use agentkit_testkit::ManualClock;
 use agentkit_workspaces::{
-    EXEC_TIMEOUT_DEFAULT_MS, Generation, ListEntries, MachineHandle, OBSERVE_CHUNK_MAX_BYTES,
-    OperationId, OperationKind, OperationRequest, OutputLimit, PathRoot, RelPath, SandboxBackend,
-    SandboxError, Sha256, StopProof, WorkspaceId,
+    ByteSource, EXEC_TIMEOUT_DEFAULT_MS, FileMode, Generation, ListEntries, MachineHandle,
+    OBSERVE_CHUNK_MAX_BYTES, OperationId, OperationKind, OperationRequest, OutputLimit, PathRoot,
+    RelPath, SandboxBackend, SandboxError, Sha256, StopProof, WorkspaceId,
 };
 use support::guest::{Action, Script, hello, reply, reply_with, starter};
 use support::launcher::FakeLauncher;
@@ -181,6 +181,8 @@ fn exec_with_timeout(id: &str, timeout_ms: u64) -> OperationRequest {
         id: OperationId::new(id),
         workspace_id: WorkspaceId::new("ws-1"),
         generation: Generation(1),
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(b"true"),
         kind: OperationKind::Exec {
             command: "true".to_owned(),
@@ -346,6 +348,61 @@ async fn an_exec_running_past_its_deadline_makes_the_machine_unreachable() {
     assert_unreachable(&f).await;
 }
 
+#[tokio::test]
+async fn a_write_running_past_its_host_deadline_makes_the_machine_unreachable() {
+    let clock = ManualClock::new(1_000_000);
+    let ports = EgressPorts {
+        runtime: clock.clone(),
+        ..EgressPorts::system()
+    };
+    let f = machine_with(
+        |id, request| match request {
+            Request::Write(_) => Action::Send(vec![reply(
+                id,
+                Reply::Accepted {
+                    state: OperationState::Running,
+                    existing: false,
+                },
+            )]),
+            Request::Output { after_seq, .. } => Action::Send(reply_with(
+                id,
+                output(OperationState::Running, *after_seq, 0, false),
+                b"",
+            )),
+            Request::Cancel { .. } => Action::Send(vec![reply(
+                id,
+                Reply::State {
+                    state: OperationState::Running,
+                },
+            )]),
+            _ => Action::Silent,
+        },
+        ports,
+        false,
+    )
+    .await;
+    let operation = OperationRequest {
+        id: OperationId::new("write-1"),
+        workspace_id: WorkspaceId::new("ws-1"),
+        generation: Generation(1),
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
+        args_sha256: Sha256::of(b"write"),
+        kind: OperationKind::WriteFile {
+            root: PathRoot::Workspace,
+            path: RelPath::parse("file").unwrap(),
+            sha256: Sha256::of(b"x"),
+            bytes: ByteSource::Inline(b"x".to_vec()),
+            mode: FileMode::REGULAR,
+            expected_sha256: None,
+        },
+    };
+    f.backend.dispatch(&f.m, &operation).await.unwrap();
+    clock.advance(300 + 30_000);
+    unavailable(f.backend.observe(&f.m, &operation.id, 0).await);
+    assert_unreachable(&f).await;
+}
+
 fn usage_reply(id: u64, complete: bool) -> Action {
     Action::Send(vec![reply(
         id,
@@ -357,11 +414,10 @@ fn usage_reply(id: u64, complete: bool) -> Action {
     )])
 }
 
-/// Usage the guest measured completely is used as is; incomplete usage is
-/// replaced by the launcher's, and when the launcher cannot answer either
-/// the call fails (never 0).
+/// Container usage always comes from the launcher, even when the guest claims
+/// its own smaller measurement is complete; live launcher failures fail closed.
 #[tokio::test]
-async fn incomplete_guest_usage_falls_back_to_the_launcher_and_fails_closed() {
+async fn container_usage_uses_launcher_and_fails_closed() {
     let complete = Arc::new(AtomicUsize::new(1));
     let flag = complete.clone();
     let f = machine(move |id, request| match request {
@@ -377,19 +433,20 @@ async fn incomplete_guest_usage_falls_back_to_the_launcher_and_fails_closed() {
             .filter(|call| call.starts_with("usage "))
             .count()
     };
-    assert_eq!(f.backend.storage_usage(&ws).await.unwrap().used_bytes, 15);
-    assert_eq!(
-        usage_calls(&f),
-        0,
-        "complete guest figures need no launcher"
-    );
-
-    complete.store(0, Ordering::SeqCst);
     let data = f.dir.path().join("data/ws-1/workspace");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("big.bin"), vec![0u8; 4321]).unwrap();
     assert_eq!(f.backend.storage_usage(&ws).await.unwrap().used_bytes, 4321);
-    assert_eq!(usage_calls(&f), 1);
+    assert_eq!(
+        usage_calls(&f),
+        1,
+        "complete guest figures are not authoritative"
+    );
+
+    complete.store(0, Ordering::SeqCst);
+    std::fs::write(data.join("big.bin"), vec![0u8; 1234]).unwrap();
+    assert_eq!(f.backend.storage_usage(&ws).await.unwrap().used_bytes, 1234);
+    assert_eq!(usage_calls(&f), 2);
 
     for code in [
         LauncherErrorCode::RuntimeFailed,
@@ -399,6 +456,34 @@ async fn incomplete_guest_usage_falls_back_to_the_launcher_and_fails_closed() {
         let outcome = f.backend.storage_usage(&ws).await;
         assert!(outcome.is_err(), "{code:?}: fails closed, got {outcome:?}");
     }
+}
+
+#[tokio::test]
+async fn microvm_usage_still_uses_a_complete_guest_measurement() {
+    let dir = tempfile::tempdir().unwrap();
+    let script: Script = Arc::new(|id, peer, request| match request {
+        Request::Hello { .. } => hello(id, peer, DIGEST),
+        Request::Usage => usage_reply(id, true),
+        _ => Action::Silent,
+    });
+    let tune = |config: &mut ContainerBackendConfig| {
+        config.microvm_disk_bytes = Some(1024 * 1024);
+    };
+    let (launcher, backend) =
+        backend_with(dir.path(), starter(script), tune, EgressPorts::system());
+    backend.ensure_machine(&spec("ws-1", 1)).await.unwrap();
+    let usage = backend
+        .storage_usage(&WorkspaceId::new("ws-1"))
+        .await
+        .unwrap();
+    assert_eq!(usage.used_bytes, 15);
+    assert_eq!(usage.quota_bytes, 1024 * 1024);
+    assert!(
+        !launcher
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("usage "))
+    );
 }
 
 /// The cut-off does not depend on the guest answering the cancel: a guest

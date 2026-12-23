@@ -676,6 +676,16 @@ impl agentkit_core::DispatchGuard for ProviderRequestGuard {
             .map_err(core_error)?;
         self.context.check_dispatch().await.map_err(core_error)
     }
+    async fn authorize_effect(
+        &self,
+        request: &agentkit_core::EffectRequest,
+    ) -> Result<(), CoreError> {
+        self.check().await?;
+        match &self.previous {
+            Some(previous) => previous.authorize_effect(request).await,
+            None => Ok(()),
+        }
+    }
     fn fence(&self) -> agentkit_core::DispatchFence {
         self.context.dispatch_guard().fence()
     }

@@ -24,6 +24,9 @@ fn distinct(denials: Vec<Denial>, op: &OperationId) -> (Vec<Seen>, Vec<HostPort>
     let mut seen: Vec<Seen> = Vec::new();
     let mut mine: Vec<HostPort> = Vec::new();
     for denial in denials {
+        if denial.blocked_address {
+            continue;
+        }
         // A host that could never be granted is not put to the owner.
         let Ok(target) = HostPort::new(&denial.host, denial.port) else {
             continue;
@@ -103,11 +106,20 @@ mod tests {
 
     fn denial(host: &str, op: &str) -> Denial {
         Denial {
+            blocked_address: false,
             host: host.to_owned(),
             port: 443,
             operation_id: Some(OperationId::new(op)),
             at: 1,
         }
+    }
+
+    #[test]
+    fn address_blocks_never_become_owner_requests() {
+        let mut blocked = denial("private.example.com", "op-1");
+        blocked.blocked_address = true;
+        let (seen, mine) = distinct(vec![blocked], &OperationId::new("op-1"));
+        assert!(seen.is_empty() && mine.is_empty());
     }
 
     #[test]

@@ -351,12 +351,8 @@ impl WorkspaceService {
         Ok(outcome(row, finished, written))
     }
 
-    /// Dispatch the row just inserted, then watch it. The lease is renewed
-    /// right before the dispatch: a worker that lost it in the meantime
-    /// dispatches nothing. What remains is a dispatch that reaches the
-    /// backend after the lease ran out (the worker stalled between the
-    /// renewal and the call); closing that needs a fence epoch the backend
-    /// checks (ADR 0038, not decided).
+    /// The last renewal supplies both the epoch and the deadline. The
+    /// backend and guest enforce them even if this worker stalls next.
     async fn launch(
         &self,
         ctx: &OpContext,
@@ -365,13 +361,6 @@ impl WorkspaceService {
         row: &Operation,
         staged: Staged,
     ) -> OperationOutcome {
-        let request = OperationRequest {
-            id: row.id.clone(),
-            workspace_id: row.workspace_id.clone(),
-            generation: row.generation,
-            args_sha256: ctx.args_sha256.clone(),
-            kind: staged.kind,
-        };
         let lease = match self.refresh(lease).await {
             Renewal::Kept(lease) => lease,
             Renewal::Lost => {
@@ -384,9 +373,21 @@ impl WorkspaceService {
                 return outcome(row, self.give_up(w, &reason).await, staged.written);
             }
         };
+        let request = OperationRequest {
+            fence_epoch: lease.fencing,
+            lease_expires_at: lease.expires_at,
+            id: row.id.clone(),
+            workspace_id: row.workspace_id.clone(),
+            generation: row.generation,
+            args_sha256: ctx.args_sha256.clone(),
+            kind: staged.kind,
+        };
         let w = Watch::new(self, row, Some(handle.clone()), &lease);
         let finished = match self.dispatch_once(handle, &request).await {
-            Err(reason) => self.give_up(w, &reason).await,
+            Err(SandboxError::StaleEpoch { .. }) => {
+                return outcome(row, self.refused_dispatch(w).await, None);
+            }
+            Err(error) => self.give_up(w, &format!("dispatch failed: {error}")).await,
             Ok(ack) => {
                 if !ack.state.is_terminal() && self.mark_running(&lease, row).await {
                     w.lost()

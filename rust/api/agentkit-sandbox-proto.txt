@@ -65,6 +65,8 @@ pub agentkit_sandbox_proto::guest::GuestErrorCode::NotFound
 pub agentkit_sandbox_proto::guest::GuestErrorCode::ProtocolMismatch
 pub agentkit_sandbox_proto::guest::GuestErrorCode::SizeMismatch
 pub agentkit_sandbox_proto::guest::GuestErrorCode::Stale
+pub agentkit_sandbox_proto::guest::GuestErrorCode::StaleEpoch
+pub agentkit_sandbox_proto::guest::GuestErrorCode::StaleEpoch::current: u64
 pub enum agentkit_sandbox_proto::guest::OperationState
 pub agentkit_sandbox_proto::guest::OperationState::Accepted
 pub agentkit_sandbox_proto::guest::OperationState::Cancelled
@@ -90,6 +92,8 @@ pub agentkit_sandbox_proto::guest::Reply::Entries
 pub agentkit_sandbox_proto::guest::Reply::Entries::entries: alloc::vec::Vec<agentkit_sandbox_proto::guest::Entry>
 pub agentkit_sandbox_proto::guest::Reply::Entries::truncated: bool
 pub agentkit_sandbox_proto::guest::Reply::Error(agentkit_sandbox_proto::guest::GuestError)
+pub agentkit_sandbox_proto::guest::Reply::Fenced
+pub agentkit_sandbox_proto::guest::Reply::Fenced::fence_epoch: u64
 pub agentkit_sandbox_proto::guest::Reply::FileData(agentkit_sandbox_proto::guest::FileData)
 pub agentkit_sandbox_proto::guest::Reply::Found
 pub agentkit_sandbox_proto::guest::Reply::Found::paths: alloc::vec::Vec<alloc::string::String>
@@ -101,6 +105,8 @@ pub agentkit_sandbox_proto::guest::Reply::Hello::generation: u64
 pub agentkit_sandbox_proto::guest::Reply::Hello::image_digest: alloc::string::String
 pub agentkit_sandbox_proto::guest::Reply::Hello::protocol: u32
 pub agentkit_sandbox_proto::guest::Reply::OutputData(agentkit_sandbox_proto::guest::OutputData)
+pub agentkit_sandbox_proto::guest::Reply::Permit
+pub agentkit_sandbox_proto::guest::Reply::Permit::permit: u64
 pub agentkit_sandbox_proto::guest::Reply::Searched(agentkit_sandbox_proto::guest::SearchData)
 pub agentkit_sandbox_proto::guest::Reply::State
 pub agentkit_sandbox_proto::guest::Reply::State::state: agentkit_sandbox_proto::guest::OperationState
@@ -113,6 +119,8 @@ pub enum agentkit_sandbox_proto::guest::Request
 pub agentkit_sandbox_proto::guest::Request::Cancel
 pub agentkit_sandbox_proto::guest::Request::Cancel::op: alloc::string::String
 pub agentkit_sandbox_proto::guest::Request::Exec(agentkit_sandbox_proto::guest::ExecRequest)
+pub agentkit_sandbox_proto::guest::Request::Fence
+pub agentkit_sandbox_proto::guest::Request::Fence::fence_epoch: u64
 pub agentkit_sandbox_proto::guest::Request::Find(agentkit_sandbox_proto::guest::FindRequest)
 pub agentkit_sandbox_proto::guest::Request::Hello
 pub agentkit_sandbox_proto::guest::Request::Hello::generation: u64
@@ -123,6 +131,8 @@ pub agentkit_sandbox_proto::guest::Request::Output
 pub agentkit_sandbox_proto::guest::Request::Output::after_seq: u64
 pub agentkit_sandbox_proto::guest::Request::Output::max_bytes: u64
 pub agentkit_sandbox_proto::guest::Request::Output::op: alloc::string::String
+pub agentkit_sandbox_proto::guest::Request::Permit
+pub agentkit_sandbox_proto::guest::Request::Permit::fence_epoch: u64
 pub agentkit_sandbox_proto::guest::Request::Read(agentkit_sandbox_proto::guest::ReadRequest)
 pub agentkit_sandbox_proto::guest::Request::Search(agentkit_sandbox_proto::guest::SearchRequest)
 pub agentkit_sandbox_proto::guest::Request::Shutdown
@@ -148,8 +158,10 @@ pub struct agentkit_sandbox_proto::guest::ExecRequest
 pub agentkit_sandbox_proto::guest::ExecRequest::args_sha256: alloc::string::String
 pub agentkit_sandbox_proto::guest::ExecRequest::command: alloc::string::String
 pub agentkit_sandbox_proto::guest::ExecRequest::cwd: alloc::string::String
+pub agentkit_sandbox_proto::guest::ExecRequest::fence_epoch: u64
 pub agentkit_sandbox_proto::guest::ExecRequest::op: alloc::string::String
 pub agentkit_sandbox_proto::guest::ExecRequest::output_limit: agentkit_sandbox_proto::guest::OutputLimit
+pub agentkit_sandbox_proto::guest::ExecRequest::permit: u64
 pub agentkit_sandbox_proto::guest::ExecRequest::timeout_ms: u64
 pub agentkit_sandbox_proto::guest::ExecRequest::tz: core::option::Option<alloc::string::String>
 pub struct agentkit_sandbox_proto::guest::FileData
@@ -209,17 +221,21 @@ pub agentkit_sandbox_proto::guest::SearchRequest::pattern: alloc::string::String
 pub agentkit_sandbox_proto::guest::SearchRequest::root: agentkit_sandbox_proto::guest::PathRoot
 pub struct agentkit_sandbox_proto::guest::UnpackRequest
 pub agentkit_sandbox_proto::guest::UnpackRequest::args_sha256: alloc::string::String
+pub agentkit_sandbox_proto::guest::UnpackRequest::fence_epoch: u64
 pub agentkit_sandbox_proto::guest::UnpackRequest::op: alloc::string::String
 pub agentkit_sandbox_proto::guest::UnpackRequest::path: alloc::string::String
+pub agentkit_sandbox_proto::guest::UnpackRequest::permit: u64
 pub agentkit_sandbox_proto::guest::UnpackRequest::root: agentkit_sandbox_proto::guest::PathRoot
 pub agentkit_sandbox_proto::guest::UnpackRequest::sha256: alloc::string::String
 pub agentkit_sandbox_proto::guest::UnpackRequest::size: u64
 pub struct agentkit_sandbox_proto::guest::WriteRequest
 pub agentkit_sandbox_proto::guest::WriteRequest::args_sha256: alloc::string::String
 pub agentkit_sandbox_proto::guest::WriteRequest::expected_sha256: core::option::Option<alloc::string::String>
+pub agentkit_sandbox_proto::guest::WriteRequest::fence_epoch: u64
 pub agentkit_sandbox_proto::guest::WriteRequest::mode: u32
 pub agentkit_sandbox_proto::guest::WriteRequest::op: alloc::string::String
 pub agentkit_sandbox_proto::guest::WriteRequest::path: alloc::string::String
+pub agentkit_sandbox_proto::guest::WriteRequest::permit: u64
 pub agentkit_sandbox_proto::guest::WriteRequest::root: agentkit_sandbox_proto::guest::PathRoot
 pub agentkit_sandbox_proto::guest::WriteRequest::sha256: alloc::string::String
 pub agentkit_sandbox_proto::guest::WriteRequest::size: u64
@@ -228,6 +244,7 @@ pub const agentkit_sandbox_proto::guest::EXIT_STALE: i32
 pub const agentkit_sandbox_proto::guest::EXIT_UNPACK_REFUSED: i32
 pub const agentkit_sandbox_proto::guest::EXIT_UNPACK_TOO_LARGE: i32
 pub const agentkit_sandbox_proto::guest::FIND_MAX_RESULTS: u32
+pub const agentkit_sandbox_proto::guest::PERMIT_TTL_MS: u64
 pub const agentkit_sandbox_proto::guest::SEARCH_CONTEXT_MAX: u32
 pub const agentkit_sandbox_proto::guest::SEARCH_ERROR_MAX_BYTES: u64
 pub const agentkit_sandbox_proto::guest::SEARCH_MAX_BYTES: u64
@@ -268,6 +285,8 @@ pub agentkit_sandbox_proto::launcher::Reply::Ensured
 pub agentkit_sandbox_proto::launcher::Reply::Ensured::channel_token: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Reply::Ensured::container_id: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Reply::Error(agentkit_sandbox_proto::launcher::LauncherError)
+pub agentkit_sandbox_proto::launcher::Reply::Fenced
+pub agentkit_sandbox_proto::launcher::Reply::Fenced::current: u64
 pub agentkit_sandbox_proto::launcher::Reply::Inspected
 pub agentkit_sandbox_proto::launcher::Reply::Inspected::running: core::option::Option<u64>
 pub agentkit_sandbox_proto::launcher::Reply::Inspected::stopped_through: core::option::Option<u64>
@@ -284,10 +303,14 @@ pub agentkit_sandbox_proto::launcher::Request::Describe
 pub agentkit_sandbox_proto::launcher::Request::Destroy
 pub agentkit_sandbox_proto::launcher::Request::Destroy::workspace_id: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Request::Ensure
+pub agentkit_sandbox_proto::launcher::Request::Ensure::fence_epoch: u64
 pub agentkit_sandbox_proto::launcher::Request::Ensure::generation: u64
 pub agentkit_sandbox_proto::launcher::Request::Ensure::image_digest: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Request::Ensure::tier: agentkit_sandbox_proto::launcher::Tier
 pub agentkit_sandbox_proto::launcher::Request::Ensure::workspace_id: alloc::string::String
+pub agentkit_sandbox_proto::launcher::Request::Fence
+pub agentkit_sandbox_proto::launcher::Request::Fence::fence_epoch: u64
+pub agentkit_sandbox_proto::launcher::Request::Fence::workspace_id: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Request::Inspect
 pub agentkit_sandbox_proto::launcher::Request::Inspect::workspace_id: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Request::Inventory
@@ -296,6 +319,7 @@ pub agentkit_sandbox_proto::launcher::Request::ResetHome::workspace_id: alloc::s
 pub agentkit_sandbox_proto::launcher::Request::Stop
 pub agentkit_sandbox_proto::launcher::Request::Stop::generation: u64
 pub agentkit_sandbox_proto::launcher::Request::Stop::grace_ms: u64
+pub agentkit_sandbox_proto::launcher::Request::Stop::if_epoch: core::option::Option<u64>
 pub agentkit_sandbox_proto::launcher::Request::Stop::workspace_id: alloc::string::String
 pub agentkit_sandbox_proto::launcher::Request::Usage
 pub agentkit_sandbox_proto::launcher::Request::Usage::workspace_id: alloc::string::String

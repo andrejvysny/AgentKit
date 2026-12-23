@@ -1,7 +1,7 @@
 //! The launcher's requests over a [`RuntimeApi`]. Every request checks
 //! its workspace id and generation before it builds a name or path;
-//! `ensure`, `stop`, `reset_home` and `destroy` hold the workspace's lock
-//! for their whole run.
+//! `ensure`, `fence`, `stop`, `reset_home` and `destroy` hold the
+//! workspace's lock for their whole run.
 //!
 //! What the launcher reads from the runtime it re-checks itself: a listed
 //! container belongs to a workspace only when its workspace label says so,
@@ -18,13 +18,13 @@ use std::sync::Arc;
 
 use agentkit_sandbox_proto::launcher::{Reply, Request};
 
-use crate::config::{Config, OciRuntime};
+use crate::config::Config;
 use crate::dirs::SocketDirs;
 use crate::error::{ServiceError, bounded};
 use crate::locks::WorkspaceLocks;
 use crate::naming::{
-    LABEL_GENERATION, LABEL_IMAGE, LABEL_WORKSPACE, Names, WorkspaceId, managed_filter,
-    parse_generation_label, workspace_filter,
+    LABEL_GENERATION, LABEL_IMAGE, LABEL_WORKSPACE, Names, WorkspaceId, check_fence_epoch,
+    managed_filter, parse_generation_label, workspace_filter,
 };
 use crate::runtime::{ContainerSummary, Engine, RuntimeApi, RuntimeError};
 use crate::seccomp::{self, Delivery};
@@ -49,9 +49,6 @@ pub(crate) struct Service {
     /// The runtime on the socket, read before the first create. Only a
     /// successful answer is kept.
     engine: tokio::sync::OnceCell<Engine>,
-    /// The OCI runtime new containers get, once chosen
-    /// ([`Service::oci_runtime`]). Only a successful choice is kept.
-    oci: tokio::sync::OnceCell<Option<OciRuntime>>,
 }
 
 /// One container of a workspace, as the launcher reads it.
@@ -108,13 +105,12 @@ impl Service {
             trust,
             creating: tokio::sync::Mutex::new(()),
             engine: tokio::sync::OnceCell::new(),
-            oci: tokio::sync::OnceCell::new(),
         }
     }
 
     /// The state directory and every directory above it, checked again as
-    /// at startup ([`TrustRoot::open_checked`]) before a container start
-    /// records its generation there.
+    /// at startup ([`TrustRoot::open_checked`]) before recording an epoch
+    /// or a new container generation.
     fn check_state_dir(&self) -> Result<(), ServiceError> {
         let own_uid = agentkit_sys::effective_uid()
             .map_err(|error| ServiceError::Local(error.to_string()))?;
@@ -155,20 +151,26 @@ impl Service {
             Request::Ensure {
                 workspace_id,
                 generation,
+                fence_epoch,
                 image_digest,
                 tier,
-            } => self
-                .ensure(&workspace_id, generation, &image_digest, &tier)
-                .await
-                .map(|started| Reply::Ensured {
-                    container_id: started.container_id,
-                    channel_token: started.channel_token,
-                }),
+            } => {
+                self.ensure(&workspace_id, generation, fence_epoch, &image_digest, &tier)
+                    .await
+            }
+            Request::Fence {
+                workspace_id,
+                fence_epoch,
+            } => self.fence(&workspace_id, fence_epoch).await,
             Request::Stop {
                 workspace_id,
                 generation,
                 grace_ms,
-            } => self.stop(&workspace_id, generation, grace_ms).await,
+                if_epoch,
+            } => {
+                self.stop(&workspace_id, generation, grace_ms, if_epoch)
+                    .await
+            }
             Request::Inspect { workspace_id } => self.inspect(&workspace_id).await,
             Request::Usage { workspace_id } => self.usage(&workspace_id).await,
             Request::ResetHome { workspace_id } => {
@@ -187,6 +189,34 @@ impl Service {
         reply
     }
 
+    async fn fence(&self, ws: &str, fence_epoch: u64) -> Result<Reply, ServiceError> {
+        let ws = WorkspaceId::parse(ws)?;
+        let fence_epoch = check_fence_epoch(fence_epoch)?;
+        let _guard = self.locks.lock(&ws).await;
+        let current = self.state.get(&ws).await.fence_epoch;
+        self.advance_fence_epoch(&ws, current, fence_epoch).await?;
+        Ok(Reply::Fenced {
+            current: current.max(fence_epoch),
+        })
+    }
+
+    /// Advance the durable ownership epoch while the workspace lock is held.
+    async fn advance_fence_epoch(
+        &self,
+        ws: &WorkspaceId,
+        current: u64,
+        fence_epoch: u64,
+    ) -> Result<(), ServiceError> {
+        if fence_epoch > current {
+            self.check_state_dir()?;
+            self.state
+                .record_fence_epoch(ws, fence_epoch)
+                .await
+                .map_err(|error| ServiceError::Local(error.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// Count what the runtime holds at startup. Changes nothing.
     pub(crate) async fn reconcile(&self) -> Result<String, ServiceError> {
         let all = self.runtime.list_containers(&managed_filter()).await?;
@@ -200,13 +230,24 @@ impl Service {
 
     async fn inspect(&self, ws: &str) -> Result<Reply, ServiceError> {
         let ws = WorkspaceId::parse(ws)?;
+        let _guard = self.locks.lock(&ws).await;
         let found = self.containers(&ws).await?;
         let fence = self.state.get(&ws).await;
-        let running = found
+        let mut running = None;
+        // A paused or restarting container can still resume. An unreadable
+        // label must never turn a potentially live container into absence.
+        for container in found
             .iter()
-            .filter(|f| f.running)
-            .filter_map(|f| f.generation)
-            .max();
+            .filter(|container| !matches!(container.state.as_str(), "created" | "exited" | "dead"))
+        {
+            let generation = container.generation.ok_or_else(|| {
+                ServiceError::Runtime(RuntimeError::Malformed(format!(
+                    "container {} has an unreadable generation",
+                    short(&container.id)
+                )))
+            })?;
+            running = running.max(Some(generation));
+        }
         Ok(Reply::Inspected {
             running,
             stopped_through: (fence.stopped_through > 0).then_some(fence.stopped_through),
@@ -215,6 +256,9 @@ impl Service {
 
     async fn usage(&self, ws: &str) -> Result<Reply, ServiceError> {
         let ws = WorkspaceId::parse(ws)?;
+        // Usage gates the container workspace quota. Its cached /system/df
+        // snapshot could predate writes made since the last query.
+        self.usage.invalidate().await;
         let sizes = self.usage.sizes(self.runtime.as_ref()).await?;
         let size = |name: String| match sizes.get(&name) {
             None => Ok(0),
@@ -248,6 +292,10 @@ fn describe(request: &Request) -> Option<String> {
             generation,
             ..
         } => format!("ensure {} g{generation}", bounded(workspace_id)),
+        Request::Fence {
+            workspace_id,
+            fence_epoch,
+        } => format!("fence {} epoch {fence_epoch}", bounded(workspace_id)),
         Request::Stop {
             workspace_id,
             generation,

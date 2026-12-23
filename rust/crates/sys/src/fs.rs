@@ -371,6 +371,23 @@ fn unsupported() -> io::Error {
     )
 }
 
+/// Bytes available to the calling user on the open directory's filesystem.
+/// Excludes blocks reserved by the filesystem for privileged recovery.
+#[cfg(unix)]
+pub fn available_bytes(directory: &File) -> io::Result<u64> {
+    use std::os::fd::AsRawFd;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: the live directory descriptor is borrowed for this call and
+    // fstatvfs initializes the whole output structure on success.
+    if unsafe { libc::fstatvfs(directory.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the failure path returned above.
+    let stat = unsafe { stat.assume_init() };
+    let bytes = u128::from(stat.f_bavail) * u128::from(stat.f_frsize);
+    u64::try_from(bytes).map_err(|_| io::Error::other("filesystem capacity overflow"))
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

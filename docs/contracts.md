@@ -390,6 +390,7 @@ characters), or `Approve <tool>?`. It requests no mode.
 | `export_stale` | guard, `sandbox_export_file` | The file changed after it was shown for approval; nothing was exported. |
 | `export_refused` | host `SandboxExportSink` | The host refused the export (type, size, policy). |
 | `export_failed` | host `SandboxExportSink` | The host could not store the export. |
+| `export_sensitive_path` | `sandbox_export_file` | The path names a credential or secret file; sandbox policy blocks its export. Nothing was read or exported. |
 | `edit_not_found` | service; `sandbox_edit_file` (not started) | The text to replace does not occur in the file; nothing was written. |
 | `edit_not_unique` | service; `sandbox_edit_file` (not started) | The text occurs more than once and `replace_all` is not set; the message gives the count. Nothing was written. |
 | `edit_stale` | `sandbox_edit_file` result | The compare-and-swap write found the file changed after the edit read it (receipt `failed`, exit 116); nothing was written. |

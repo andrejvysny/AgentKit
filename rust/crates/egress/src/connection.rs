@@ -39,10 +39,13 @@ async fn handle(mut client: UnixStream, shared: &Shared, pending: PendingPermit)
     };
     let target = request.target().clone();
     let mut policy = shared.policy.subscribe();
-    if !policy.borrow_and_update().contains(&target) {
+    let Some(grant_epoch) = policy.borrow_and_update().get(&target).copied() else {
         return refuse(&mut client, shared, &target, DenialReason::NotGranted).await;
+    };
+    if shared.budget.spent().await {
+        return refuse(&mut client, shared, &target, DenialReason::WorkspaceBudget).await;
     }
-    if let Some(spent) = shared.budget_spent(&target) {
+    if let Some(spent) = shared.budget_spent(&target).await {
         return refuse(&mut client, shared, &target, spent.reason()).await;
     }
     let Ok(_slot) = shared.tunnels.clone().try_acquire_owned() else {
@@ -50,11 +53,12 @@ async fn handle(mut client: UnixStream, shared: &Shared, pending: PendingPermit)
     };
     // Every connection holds one of the two kinds of slot until it ends.
     drop(pending);
-    let Some(mut upstream) = open(&mut client, shared, &target).await else {
+    let Some(mut upstream) = open(&mut client, shared, &target, &mut policy, grant_epoch).await
+    else {
         return;
     };
     // A revoke while resolving or connecting: nothing has been sent yet.
-    if !policy.borrow_and_update().contains(&target) {
+    if policy.borrow_and_update().get(&target) != Some(&grant_epoch) {
         return refuse(&mut client, shared, &target, DenialReason::NotGranted).await;
     }
     let start = establish(
@@ -63,6 +67,7 @@ async fn handle(mut client: UnixStream, shared: &Shared, pending: PendingPermit)
         request,
         early,
         &mut policy,
+        grant_epoch,
         shared,
     );
     let Some((early, up_limit)) = start.await else {
@@ -71,9 +76,11 @@ async fn handle(mut client: UnixStream, shared: &Shared, pending: PendingPermit)
     bump(&shared.counters.tunnels_established);
     let tunnel = Tunnel {
         target: &target,
+        grant_epoch,
         policy,
         lifetime: shared.config.tunnel_lifetime,
         max_bytes: shared.config.max_bytes_per_tunnel,
+        budget: &shared.budget,
         up_limit,
         counters: &shared.counters,
         meter: Meter {
@@ -131,6 +138,10 @@ async fn refuse(client: &mut UnixStream, shared: &Shared, target: &Target, reaso
         DenialReason::SniMismatch => ("403 Forbidden", "TLS server name not granted\n"),
         DenialReason::HostBudget => ("429 Too Many Requests", "host upload budget spent\n"),
         DenialReason::TotalBudget => ("429 Too Many Requests", "upload budget spent\n"),
+        DenialReason::WorkspaceBudget => (
+            "503 Service Unavailable",
+            "workspace network budget spent for this window\n",
+        ),
     };
     reply(client, shared, status, body).await;
 }
@@ -150,8 +161,18 @@ async fn reply(client: &mut UnixStream, shared: &Shared, status: &str, body: &st
 }
 
 /// Resolve, apply the address rule, connect. `None` once answered.
-async fn open(client: &mut UnixStream, shared: &Shared, target: &Target) -> Option<TcpStream> {
+async fn open(
+    client: &mut UnixStream,
+    shared: &Shared,
+    target: &Target,
+    policy: &mut watch::Receiver<Policy>,
+    grant_epoch: u64,
+) -> Option<TcpStream> {
     let addr = address(client, shared, target).await?;
+    if policy.borrow_and_update().get(target) != Some(&grant_epoch) {
+        refuse(client, shared, target, DenialReason::NotGranted).await;
+        return None;
+    }
     let connect = shared.ports.connector.connect(addr);
     match timeout(shared.config.connect_timeout, connect).await {
         Ok(Ok(stream)) => Some(stream),
@@ -222,16 +243,22 @@ async fn establish(
     request: Request,
     early: Vec<u8>,
     policy: &mut watch::Receiver<Policy>,
+    grant_epoch: u64,
     shared: &Shared,
 ) -> Option<(Vec<u8>, Option<u64>)> {
     let bound = shared.config.head_timeout;
-    match request {
+    let granted_target = request.target();
+    if policy.borrow_and_update().get(granted_target) != Some(&grant_epoch) {
+        shared.deny(granted_target, DenialReason::NotGranted);
+        return None;
+    }
+    match &request {
         Request::Connect(target) => {
             let sent = timeout(bound, client.write_all(ESTABLISHED)).await;
             if !matches!(sent, Ok(Ok(()))) {
                 return None;
             }
-            let hello = screen_hello(client, &target, early, policy, shared).await?;
+            let hello = screen_hello(client, target, early, policy, grant_epoch, shared).await?;
             Some((hello, None))
         }
         Request::Forward {
@@ -239,12 +266,21 @@ async fn establish(
             body_len,
             target,
         } => {
-            if let Err(spent) = shared.charge_all(&target, head.len()) {
-                refuse(client, shared, &target, spent.reason()).await;
+            if shared.budget.take(head.len()).await.0 != head.len() {
+                refuse(client, shared, target, DenialReason::WorkspaceBudget).await;
                 return None;
             }
-            let sent = timeout(bound, upstream.write_all(&head)).await;
-            matches!(sent, Ok(Ok(()))).then_some((early, Some(body_len)))
+            if let Err(spent) = shared.charge_all(target, head.len()).await {
+                refuse(client, shared, target, spent.reason()).await;
+                return None;
+            }
+            // A revoke while the ledgers were written: nothing has been sent.
+            if policy.borrow_and_update().get(target) != Some(&grant_epoch) {
+                refuse(client, shared, target, DenialReason::NotGranted).await;
+                return None;
+            }
+            let sent = timeout(bound, upstream.write_all(head)).await;
+            matches!(sent, Ok(Ok(()))).then_some((early, Some(*body_len)))
         }
     }
 }
@@ -263,12 +299,13 @@ async fn screen_hello(
     target: &Target,
     early: Vec<u8>,
     policy: &mut watch::Receiver<Policy>,
+    grant_epoch: u64,
     shared: &Shared,
 ) -> Option<Vec<u8>> {
     let read = timeout(shared.config.head_timeout, sni::read_record(client, early));
     let read = tokio::select! {
         read = read => read,
-        () = relay::revoked(policy, target) => {
+        () = relay::revoked(policy, target, grant_epoch) => {
             shared.deny(target, DenialReason::NotGranted);
             return None;
         }
@@ -290,7 +327,7 @@ async fn screen_hello(
         return None;
     }
     // A revoke that landed as the read finished: nothing has gone upstream.
-    if !policy.borrow_and_update().contains(target) {
+    if policy.borrow_and_update().get(target) != Some(&grant_epoch) {
         shared.deny(target, DenialReason::NotGranted);
         return None;
     }

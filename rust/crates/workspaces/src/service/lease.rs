@@ -96,7 +96,7 @@ impl WorkspaceService {
                 .acquire_lease(ws, holder, &token, now, ttl)
                 .await?
             {
-                LeaseAcquire::Acquired(lease) => return Ok(lease),
+                LeaseAcquire::Acquired(lease) => return self.activate(lease).await,
                 LeaseAcquire::Held { holder, .. } => {
                     if now.saturating_sub(started) >= wait {
                         return Err(SandboxError::Busy { holder });
@@ -121,9 +121,25 @@ impl WorkspaceService {
             .acquire_lease(ws, holder, &token, now, ttl)
             .await?
         {
-            LeaseAcquire::Acquired(lease) => Ok(Some(lease)),
+            LeaseAcquire::Acquired(lease) => self.activate(lease).await.map(Some),
             LeaseAcquire::Held { .. } => Ok(None),
         }
+    }
+
+    /// A database grant reserves the epoch. No caller receives the lease
+    /// until the backend has fenced the preceding writer, even on takeover
+    /// by an idle maintenance or recovery call. The round trip can outlive
+    /// the lease, so revalidate the token only after acknowledgement.
+    async fn activate(&self, lease: LeaseToken) -> Result<LeaseToken, SandboxError> {
+        let call = self.backend.fence(&lease.workspace_id, lease.fencing);
+        let activated = match self.bounded("fence", call).await {
+            Ok(()) => self.renew(&lease).await.map_err(SandboxError::from),
+            Err(error) => Err(error),
+        };
+        if activated.is_err() {
+            self.release(&lease).await;
+        }
+        activated
     }
 
     /// Extend `lease`; `LeaseLost` when another holder took over.

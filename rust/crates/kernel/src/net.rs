@@ -12,6 +12,11 @@ pub fn is_blocked(ip: IpAddr) -> bool {
 }
 
 fn v4_blocked(ip: Ipv4Addr) -> bool {
+    // Azure WireServer is a special platform endpoint despite being public
+    // address space; guests must never be able to reach it through egress.
+    if ip == Ipv4Addr::new(168, 63, 129, 16) {
+        return true;
+    }
     let [a, b, c, _] = ip.octets();
     a == 0
         || a == 10

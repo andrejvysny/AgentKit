@@ -187,3 +187,54 @@ async fn default_pack_offers_search_and_fetch_sharing_one_budget() {
     }
     assert!(!router.try_consume_fetch("run-budget"));
 }
+
+#[derive(Debug)]
+struct FirstProviderOnly;
+#[async_trait::async_trait]
+impl agentkit_core::DispatchGuard for FirstProviderOnly {
+    async fn check(&self) -> Result<(), agentkit_core::CoreError> {
+        Ok(())
+    }
+    fn fence(&self) -> agentkit_core::DispatchFence {
+        agentkit_core::DispatchFence {
+            task_id: "task".into(),
+            attempt_id: "attempt".into(),
+            fencing_token: 1,
+        }
+    }
+    async fn authorize_effect(
+        &self,
+        effect: &agentkit_core::EffectRequest,
+    ) -> Result<(), agentkit_core::CoreError> {
+        assert_eq!(effect.run_id, "run");
+        assert_eq!(effect.action, "web_search");
+        if effect.destination == "searxng" {
+            Ok(())
+        } else {
+            Err(agentkit_core::CoreError::new(
+                "denied",
+                "unapproved provider",
+            ))
+        }
+    }
+}
+
+#[tokio::test]
+async fn fallback_provider_cannot_inherit_the_first_providers_approval() {
+    let searx = serve(vec![status("503 Service Unavailable", "")]);
+    let brave = serve(vec![ok(BRAVE)]);
+    let tool = tool_of(&pack(&searx.base, &brave.base)).await;
+    let mut context = tool_context("run");
+    context.dispatch_guard = Some(std::sync::Arc::new(FirstProviderOnly));
+    let result = tool
+        .execute(context, json!({"query":"private"}))
+        .await
+        .unwrap();
+    assert!(!result.ok);
+    assert_eq!(
+        result.data.unwrap()["errorCode"],
+        "search_destination_not_approved"
+    );
+    assert_eq!(searx.requests().len(), 1);
+    assert!(brave.requests().is_empty());
+}

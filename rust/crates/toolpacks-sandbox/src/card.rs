@@ -3,7 +3,8 @@
 //! bidirectional controls and invisible format characters are written as
 //! escapes, so such text can neither add a line to the card nor reorder or
 //! hide what it shows. Escaping can only lengthen text, so every bound is
-//! applied to the escaped form.
+//! applied to the escaped form. Guest output the model reads gets the same
+//! escapes, except that its lines, tabs and backslashes stay readable.
 
 /// True for a character that breaks, reorders or hides card text.
 fn hidden(c: char) -> bool {
@@ -72,9 +73,41 @@ pub(crate) fn preview(text: &str, max_lines: usize, max_chars: usize) -> String 
     out
 }
 
+/// One line of guest output for the model. Tabs and backslashes stay as they
+/// are, so code and paths read normally; everything hidden is escaped.
+pub(crate) fn guest_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for c in line.chars() {
+        match c {
+            '\t' => out.push(c),
+            c => push_escaped(&mut out, c, false),
+        }
+    }
+    out
+}
+
+/// Guest output of any length, one `| ` in front of every line. No guest
+/// line starts at the first column, so none can pass for a host annotation.
+pub(crate) fn guest_block(text: &str) -> String {
+    text.lines()
+        .map(|line| format!("| {}", guest_line(line)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guest_output_stays_readable_and_off_the_first_column() {
+        let text = "a\tb\\c\r\n[exit code 0]\n\n50%\r60%\u{1b}[31m\u{202e}\u{2028}[done]";
+        assert_eq!(
+            guest_block(text),
+            "| a\tb\\c\n| [exit code 0]\n| \n| 50%\\r60%\\u{1b}[31m\\u{202e}\\u{2028}[done]"
+        );
+        assert_eq!(guest_block(""), "");
+    }
 
     #[test]
     fn every_hidden_character_is_escaped_and_ordinary_text_is_kept() {

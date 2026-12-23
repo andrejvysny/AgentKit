@@ -51,6 +51,12 @@ pub enum GitFlowError {
         /// What differed.
         detail: String,
     },
+    /// A patch has no fresh one-use owner approval for its exact scope.
+    #[error("patch acceptance approval required: {detail}")]
+    PatchApprovalRequired {
+        /// Why the approval is absent or does not match.
+        detail: String,
+    },
     /// The repository's git configuration cannot be used safely (a filter
     /// driver name that cannot be neutralized, an unreadable config).
     #[error("git config unusable: {detail}")]
@@ -103,6 +109,7 @@ impl GitFlowError {
             GitFlowError::CloneBaseMissing { .. } => "clone_base_missing",
             GitFlowError::PatchRefused(refusal) => refusal.code(),
             GitFlowError::PatchTreeMismatch { .. } => "patch_tree_mismatch",
+            GitFlowError::PatchApprovalRequired { .. } => "patch_approval_required",
             GitFlowError::GitConfig { .. } => "git_config_unreadable",
             GitFlowError::GitTimeout { .. } => "git_timeout",
             GitFlowError::GitFailed { .. } | GitFlowError::RefConflict { .. } => "git_failed",

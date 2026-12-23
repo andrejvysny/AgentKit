@@ -121,13 +121,58 @@ async fn redirect_to_private_hostname_is_blocked() {
         _ => Resp::html("<p>secret</p>"),
     });
     PORT.set(stub.port).unwrap();
-    let res = client(local_config(&stub), resolver)
-        .get(url(&stub.url("/go")), &CancellationToken::new())
+    let client = client(local_config(&stub), resolver);
+    let start = url(&stub.url("/go"));
+    let cancel = CancellationToken::new();
+    let result = client.get(start.clone(), &cancel).await;
+    assert!(matches!(result, Err(FetchError::Blocked(_))), "{result:?}");
+
+    // Even an explicit origin grant must not override address filtering.
+    struct ApprovedRedirect;
+    #[async_trait::async_trait]
+    impl agentkit_toolpacks_web::fetch::FetchBudget for ApprovedRedirect {
+        fn try_consume_fetch(&self, _: &str) -> bool {
+            true
+        }
+        async fn authorize_fetch_hop(&self, _: &str, from: &Url, to: &Url) -> bool {
+            from == to || to.host_str() == Some("evil.test")
+        }
+    }
+    let result = client
+        .get_authorized(start, &cancel, "run", &ApprovedRedirect)
         .await;
-    assert!(matches!(res, Err(FetchError::Blocked(_))), "{res:?}");
+    assert!(matches!(result, Err(FetchError::Blocked(_))), "{result:?}");
 }
 
 static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+
+#[tokio::test]
+async fn a_redirect_to_another_origin_is_followed() {
+    let target = serve(|_| Resp::html("<p>moved</p>"));
+    let location = target.url("/new");
+    let start = serve(move |_| Resp::redirect(&location));
+    let mut config = local_config(&start);
+    config.allowed_ports.push(target.port);
+    let client = client(config, FakeResolver::new(&[]));
+    let from = url(&start.url("/old"));
+    let cancel = CancellationToken::new();
+    let got = client.get(from.clone(), &cancel).await.unwrap();
+    assert_eq!(got.final_url.as_str(), target.url("/new"));
+    assert_eq!(got.bytes, b"<p>moved</p>");
+
+    // A host that only counts fetches gets the same default.
+    struct CountOnly;
+    impl agentkit_toolpacks_web::fetch::FetchBudget for CountOnly {
+        fn try_consume_fetch(&self, _: &str) -> bool {
+            true
+        }
+    }
+    let got = client
+        .get_authorized(from, &cancel, "run", &CountOnly)
+        .await
+        .unwrap();
+    assert_eq!(got.final_url.as_str(), target.url("/new"));
+}
 
 #[tokio::test]
 async fn redirect_to_private_ip_literal_is_blocked() {

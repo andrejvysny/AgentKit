@@ -55,6 +55,9 @@ pub const EXIT_UNPACK_REFUSED: i32 = 22;
 /// Receipt exit of an unpack over its entry or byte limits (`EFBIG`).
 pub const EXIT_UNPACK_TOO_LARGE: i32 = 27;
 
+/// How long a guest-issued dispatch permit remains valid, from issuance.
+pub const PERMIT_TTL_MS: u64 = 5_000;
+
 /// A request with its id, host to guest.
 pub type RequestEnvelope = Envelope<Request>;
 /// A reply with its request's id, guest to host.

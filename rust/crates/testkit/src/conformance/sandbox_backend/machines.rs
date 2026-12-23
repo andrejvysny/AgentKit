@@ -8,8 +8,8 @@ use agentkit_workspaces::{Generation, NetworkPolicy, OperationId, OperationState
 
 use super::commands::PRINT_HI;
 use super::{
-    SandboxHarness, assert_stale, exec, list_req, port, read_all, read_req, run_op, spec, start,
-    write,
+    SandboxHarness, assert_stale, exec, list_req, port, read_all, read_req, run_op, spec,
+    spec_with_epoch, start, write,
 };
 
 async fn stop(h: &SandboxHarness, generation: u64) -> StopProof {
@@ -34,6 +34,50 @@ pub(super) async fn ensure_machine_is_idempotent(h: Arc<SandboxHarness>) {
     );
     let again = start(&h, 1).await;
     assert_eq!(again, first, "the live machine is returned");
+}
+
+/// A successor owner fences every older lease epoch, including a dispatch
+/// that arrives after the fence. The epoch floor also applies to ensure.
+pub(super) async fn fence_epoch_blocks_old_owners(h: Arc<SandboxHarness>) {
+    let m = start(&h, 1).await;
+    port(h.backend.fence(&h.workspace_id, 2).await);
+
+    let stale_ensure = h.backend.ensure_machine(&spec(&h, 1)).await;
+    assert!(
+        matches!(
+            stale_ensure,
+            Err(agentkit_workspaces::SandboxError::StaleEpoch {
+                requested: 1,
+                current: 2
+            })
+        ),
+        "{stale_ensure:?}"
+    );
+    let mut stale_op = exec("stale-op", &m, PRINT_HI);
+    stale_op.fence_epoch = 1;
+    assert!(matches!(
+        h.backend.dispatch(&m, &stale_op).await,
+        Err(agentkit_workspaces::SandboxError::StaleEpoch {
+            requested: 1,
+            current: 2
+        })
+    ));
+
+    let successor = port(h.backend.ensure_machine(&spec_with_epoch(&h, 1, 2)).await);
+    let mut current_op = exec("current-op", &successor, PRINT_HI);
+    current_op.fence_epoch = 2;
+    let done = run_op(&h, &successor, &current_op).await;
+    assert_eq!(done.state, OperationState::Succeeded { exit: 0 });
+
+    let mut stale_after_successor = exec("stale-after-successor", &m, PRINT_HI);
+    stale_after_successor.fence_epoch = 1;
+    assert!(matches!(
+        h.backend.dispatch(&m, &stale_after_successor).await,
+        Err(agentkit_workspaces::SandboxError::StaleEpoch {
+            requested: 1,
+            current: 2
+        })
+    ));
 }
 
 /// INV-8: once generation 2 is served, every call naming generation 1 is

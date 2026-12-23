@@ -1,6 +1,8 @@
 //! The launcher's unix-socket server: length-prefixed control frames of
 //! `agentkit-sandbox-proto::launcher`, one request per frame, each reply
 //! carrying its request's id.
+//! Launcher requests use v3-specific type tags. Legacy clients and servers
+//! reject unknown tags before an operation can run.
 //!
 //! - Access: the socket's mode and group (configuration), and the peer's
 //!   uid must be the server's or the launcher's own.

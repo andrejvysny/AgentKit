@@ -19,14 +19,11 @@ use std::io::{self, Read, Write};
 use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
-/// The newest guest protocol version this crate speaks. Version 2 adds
-/// `find`, `search`, `unpack`, the conditional write
-/// (`write.expected_sha256`) and `file_data.mode` (ADR 0055 §2).
-pub const PROTOCOL_VERSION: u32 = 2;
-/// The oldest guest protocol version this crate still speaks: a host
-/// offers it as the floor of `hello`, so a guest of an older image answers
-/// instead of refusing (see [`crate::guest::Request::Hello`]).
-pub const MIN_PROTOCOL_VERSION: u32 = 1;
+/// The newest guest protocol version this crate speaks. Version 3 adds
+/// dispatch fencing; older peers cannot safely perform mutations.
+pub const PROTOCOL_VERSION: u32 = 3;
+/// Oldest supported protocol. Fencing requires protocol 3.
+pub const MIN_PROTOCOL_VERSION: u32 = 3;
 /// Kind byte of a control frame (JSON envelope).
 pub const KIND_CONTROL: u8 = 1;
 /// Kind byte of a data frame (raw bytes of one request's stream).

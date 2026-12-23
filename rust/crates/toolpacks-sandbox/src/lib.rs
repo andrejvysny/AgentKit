@@ -42,9 +42,10 @@ pub use guard::SandboxPermissionGuard;
 pub use mode::SandboxMode;
 pub use pack::{SandboxEnvironment, SandboxPackOptions, SandboxToolPack};
 pub use ports::{
-    ExportContext, ExportKind, ExportReceipt, ExportSinkError, PatchProposal, PatchReceipt,
-    PatchSinkError, RepoBase, RepoEntry, RepoListing, SandboxBinding, SandboxBindingResolver,
-    SandboxExportSink, SandboxPatchSink, SandboxRepoSource,
+    ExportContext, ExportKind, ExportReceipt, ExportSinkError, PatchAcceptanceScope, PatchProposal,
+    PatchReceipt, PatchSinkError, RepoBase, RepoEntry, RepoListing, SandboxBinding,
+    SandboxBindingResolver, SandboxExportSink, SandboxPatchAcceptance, SandboxPatchSink,
+    SandboxRepoSource,
 };
 
 /// The namespace the pack contributes under; the guard judges only it.

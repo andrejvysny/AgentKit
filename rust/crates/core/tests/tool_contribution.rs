@@ -52,10 +52,39 @@ fn the_table_classifies_effect_net_and_load() {
         (read.effect(), read.net(), read.load()),
         (EffectClass::Read, NetClass::Local, &ToolLoadMode::Direct)
     );
+    assert_eq!(read.effects(), &[ToolEffect::FilesystemRead].into());
     let fetch = ToolSpec::new(stub("web_fetch", "read", "net.fetch")).unwrap();
     assert_eq!(fetch.net(), NetClass::Public);
+    assert_eq!(
+        fetch.effects(),
+        &[ToolEffect::Network, ToolEffect::Disclosure].into()
+    );
+    assert!(fetch.effects().is_classified());
+    assert_eq!(
+        declare_effects("run_cmd", "process.exec", "write"),
+        [
+            ToolEffect::Command,
+            ToolEffect::Network,
+            ToolEffect::Disclosure
+        ]
+        .into()
+    );
     let connected = ToolSpec::new(stub("mcp__notes__list", "read", "notes.read")).unwrap();
     assert_eq!(connected.net(), NetClass::Connected);
+    assert_eq!(
+        connected.effects(),
+        &[ToolEffect::Network, ToolEffect::Disclosure].into()
+    );
+    assert!(connected.effects().is_classified());
+    assert_eq!(
+        declare_effects("mcp__notes__delete", "notes.delete", "write"),
+        [
+            ToolEffect::Network,
+            ToolEffect::Disclosure,
+            ToolEffect::RemoteMutation
+        ]
+        .into()
+    );
     let write = ToolSpec::new(stub("write_file", "write", "fs.write")).unwrap();
     assert_eq!(write.effect(), EffectClass::Write);
     let deferred = ToolSpec::new(Arc::new(Stub {
@@ -84,6 +113,38 @@ fn the_table_classifies_effect_net_and_load() {
 }
 
 #[test]
+fn effect_declarations_cover_delegation_memory_introspection_and_export() {
+    assert_eq!(
+        declare_effects("sandbox_export_file", "sandbox.export", "write"),
+        [ToolEffect::Export, ToolEffect::Disclosure].into()
+    );
+    assert_eq!(
+        declare_effects("subagent_spawn", "orchestration", "write"),
+        [ToolEffect::Delegation].into()
+    );
+    assert_eq!(
+        declare_effects("memory_forget", "memory.write", "write"),
+        [ToolEffect::MemoryMutation].into()
+    );
+    assert_eq!(
+        declare_effects("introspection_search", "introspection.search", "read"),
+        [ToolEffect::Introspection].into()
+    );
+    assert_eq!(
+        declare_effects("advisor_consult", "advisory.consult", "read"),
+        [ToolEffect::Disclosure].into()
+    );
+    assert_eq!(
+        declare_effects("lsp_diagnostics", "code.diagnostics", "read"),
+        [ToolEffect::FilesystemRead].into()
+    );
+    assert_eq!(
+        declare_effects("custom_tool", "custom.capability", "read"),
+        [ToolEffect::Unclassified].into()
+    );
+}
+
+#[test]
 fn an_effect_outside_the_contract_is_refused() {
     let refused = ToolSpec::new(stub("odd", "delegating", "general")).unwrap_err();
     assert_eq!(
@@ -91,6 +152,18 @@ fn an_effect_outside_the_contract_is_refused() {
         ContributionError::UnknownEffect {
             name: "odd".into(),
             effect: "delegating".into(),
+        }
+    );
+}
+
+#[test]
+fn an_empty_effect_is_refused_before_policy_evaluation() {
+    let refused = ToolSpec::new(stub("missing_effect", "", "fs.read")).unwrap_err();
+    assert_eq!(
+        refused,
+        ContributionError::UnknownEffect {
+            name: "missing_effect".into(),
+            effect: String::new(),
         }
     );
 }
@@ -184,6 +257,33 @@ async fn one_contributor_naming_a_tool_twice_is_refused() {
             second: "notes".into(),
         }
     );
+}
+
+#[tokio::test]
+async fn policy_evaluation_refuses_unclassified_contributor_effects() {
+    let contributor: Arc<dyn SessionToolContributor> = Arc::new(Contributor {
+        toolsets: vec![],
+        specs: vec![ToolSpec::new(stub("notes_list", "read", "notes.read")).unwrap()],
+    });
+    let assembly = assemble_tools(&[contributor], &AvailabilityContext::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        assembly.validate_effect_declarations(),
+        Err(ContributionError::UnclassifiedCapability {
+            name: "notes_list".into(),
+            capability: "notes.read".into(),
+        })
+    );
+    let error =
+        match assembly.into_registry(|_| panic!("the authorizer must not see an opaque effect")) {
+            Err(error) => error,
+            Ok(_) => panic!("opaque effects must be refused"),
+        };
+    assert!(matches!(
+        error,
+        ToolAssemblyError::Contribution(ContributionError::UnclassifiedCapability { .. })
+    ));
 }
 
 #[tokio::test]

@@ -16,7 +16,8 @@ use agentkit_toolpacks_sandbox::git::{
     GitRepoSource, HardenedGit, SessionName,
 };
 use agentkit_toolpacks_sandbox::{
-    PatchProposal, PatchReceipt, PatchSinkError, RepoBase, SandboxPatchSink, SandboxRepoSource,
+    PatchAcceptanceScope, PatchProposal, PatchReceipt, PatchSinkError, RepoBase,
+    SandboxPatchAcceptance, SandboxPatchSink, SandboxRepoSource,
 };
 use agentkit_workspaces::{
     AgentId, Binding, FileRef, ObjectFormat, ObjectId, OpContext, OperationId, PatchRefusalReason,
@@ -1121,6 +1122,36 @@ fn flow(world: &support::World, host: &HostRepo) -> GitFlow {
     .unwrap()
 }
 
+#[derive(Default)]
+struct OneUseApprovals(Mutex<Vec<PatchAcceptanceScope>>);
+
+#[async_trait]
+impl SandboxPatchAcceptance for OneUseApprovals {
+    async fn consume(&self, scope: &PatchAcceptanceScope) -> bool {
+        let mut grants = self.0.lock().unwrap();
+        let Some(at) = grants.iter().position(|grant| grant == scope) else {
+            return false;
+        };
+        grants.remove(at);
+        true
+    }
+}
+
+fn flow_with_approvals(
+    world: &support::World,
+    host: &HostRepo,
+    approvals: Arc<OneUseApprovals>,
+) -> GitFlow {
+    GitFlow::new_with_acceptance(
+        world.service.clone(),
+        Arc::new(host.source()),
+        host.applier(),
+        &host.scratch,
+        approvals,
+    )
+    .unwrap()
+}
+
 /// The tree a guest commit of the base holds: the base without gitlinks.
 fn guest_base_tree(host: &HostRepo) -> String {
     let index = host.dir.join("guest-index");
@@ -1138,7 +1169,8 @@ async fn a_clean_clone_goes_in_is_exported_and_accepted_as_a_branch() {
     let host = HostRepo::with_link("driver", "sha1", false);
     let world = support::World::new(None);
     let (binding, agent) = code_binding();
-    let flow = flow(&world, &host);
+    let approvals = Arc::new(OneUseApprovals::default());
+    let flow = flow_with_approvals(&world, &host, approvals.clone());
     let s = session("s-9");
     let guest_commit = "c".repeat(40);
     let base_tree = guest_base_tree(&host);
@@ -1253,6 +1285,30 @@ async fn a_clean_clone_goes_in_is_exported_and_accepted_as_a_branch() {
     assert_eq!(proposal.export_base_tree.as_str(), base_tree);
     assert_eq!(proposal.files.len(), 1);
     assert_eq!(sink.0.lock().unwrap().len(), 1);
+
+    let missing = flow
+        .accept_branch(&binding, "owner-run", &proposal, 1, 1_700_000_200)
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code(), "patch_approval_required");
+    let mut changed = proposal.clone();
+    changed.files.clear();
+    let mismatch = flow
+        .accept_branch(&binding, "owner-run", &changed, 1, 1_700_000_200)
+        .await
+        .unwrap_err();
+    assert_eq!(mismatch.code(), "patch_tree_mismatch");
+    approvals.0.lock().unwrap().push(PatchAcceptanceScope {
+        session: proposal.session.as_str().to_owned(),
+        agent_id: proposal.agent_id.clone(),
+        host_base_commit: proposal.host_base_commit.as_str().to_owned(),
+        sha256: proposal.sha256.clone(),
+        files: proposal
+            .files
+            .iter()
+            .map(|file| file.path.clone())
+            .collect(),
+    });
 
     // The owner accepts it as a branch; a concurrent second accept of the
     // same proposal makes no branch.

@@ -303,3 +303,72 @@ async fn post_lease_dropped_wrapper_still_records_no_start() {
 async fn post_lease_dropped_cancelled_wrapper_records_no_start_after_task_lease_ended() {
     post_lease_host_change(false, true, true).await;
 }
+
+/// A host's guard that keeps the lease but grants no effect.
+#[derive(Debug)]
+struct LeaseWithoutEffects;
+
+#[async_trait::async_trait]
+impl agentkit_core::DispatchGuard for LeaseWithoutEffects {
+    async fn check(&self) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn fence(&self) -> agentkit_core::DispatchFence {
+        agentkit_core::DispatchFence {
+            task_id: "run".into(),
+            attempt_id: "attempt".into(),
+            fencing_token: 1,
+        }
+    }
+    async fn authorize_effect(
+        &self,
+        request: &agentkit_core::EffectRequest,
+    ) -> Result<(), CoreError> {
+        Err(CoreError::new("effect_denied", &request.action))
+    }
+}
+
+#[tokio::test]
+async fn an_effect_is_still_decided_by_the_hosts_own_guard() {
+    use agentkit_core::DispatchGuard;
+    let recheck = |original| {
+        super::ExecutionRecheck {
+        original,
+        guards: vec![],
+        snapshot: ToolGuardContext {
+            contribution: ToolContributionContext {
+                chat_id: None,
+                run_id: "run".into(),
+                scope_id: None,
+                actor: Value::Null,
+                actor_id: None,
+                bindings: vec![],
+                limits: ToolLimits::default(),
+                cancellation: CancellationToken::new(),
+                has_primary_binding: false,
+                timeout_ms: 5000,
+                durable: None,
+            },
+            namespace: String::new(),
+            tool: serde_json::from_value(json!({"name":"run_command","version":"1","effect":"write","capability":"process.exec","description":"command","inputSchema":{}})).unwrap(),
+            arguments: None,
+        },
+        approvals: vec![],
+        standing_digest: None,
+        cancellation: CancellationToken::new(),
+    }
+    };
+    let request = agentkit_core::EffectRequest {
+        run_id: "run".into(),
+        call_id: None,
+        action: "run_command".into(),
+        effect: agentkit_core::ToolEffect::Disclosure,
+        destination: "https://example.com".into(),
+        payload_sha256: [0; 32],
+    };
+    let guarded = recheck(Some(Arc::new(LeaseWithoutEffects) as Arc<dyn DispatchGuard>));
+    guarded.check().await.unwrap();
+    let refused = guarded.authorize_effect(&request).await.unwrap_err();
+    assert_eq!(refused.code, "effect_denied");
+    recheck(None).authorize_effect(&request).await.unwrap();
+}

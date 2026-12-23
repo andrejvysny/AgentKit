@@ -152,6 +152,11 @@ fn find_server_name(mut extensions: Reader<'_>) -> Result<Option<&[u8]>, Malform
         if !seen.insert(kind) {
             return Err(Malformed);
         }
+        // ECH (RFC 9849) and the older draft ESNI both hide the name
+        // actually used by the server, so the outer SNI is insufficient.
+        if matches!(kind, 0xfe0d | 0xffce) {
+            return Err(Malformed);
+        }
         if kind == EXTENSION_SERVER_NAME {
             name = Some(host_name(data)?);
         }

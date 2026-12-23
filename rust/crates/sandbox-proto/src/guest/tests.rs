@@ -20,6 +20,8 @@ fn digest() -> String {
 
 fn exec_request() -> ExecRequest {
     ExecRequest {
+        fence_epoch: 3,
+        permit: 41,
         op: "op-1".into(),
         args_sha256: digest(),
         command: "echo \"hi\" | tr a-z A-Z\n".into(),
@@ -47,6 +49,8 @@ fn requests() -> Vec<Request> {
         },
         Request::Exec(exec_request()),
         Request::Write(WriteRequest {
+            fence_epoch: 3,
+            permit: 42,
             op: "op-2".into(),
             args_sha256: digest(),
             root: PathRoot::Home,
@@ -57,6 +61,8 @@ fn requests() -> Vec<Request> {
             expected_sha256: None,
         }),
         Request::Write(WriteRequest {
+            fence_epoch: 3,
+            permit: 43,
             op: "op-3".into(),
             args_sha256: digest(),
             root: PathRoot::Workspace,
@@ -66,6 +72,10 @@ fn requests() -> Vec<Request> {
             mode: 0o644,
             expected_sha256: Some(digest()),
         }),
+        Request::Fence {
+            fence_epoch: u64::MAX,
+        },
+        Request::Permit { fence_epoch: 3 },
         Request::Status { op: "op-1".into() },
         Request::Output {
             op: "op-1".into(),
@@ -113,6 +123,8 @@ fn requests() -> Vec<Request> {
         Request::Unpack(UnpackRequest {
             op: "clone:ab".into(),
             args_sha256: digest(),
+            fence_epoch: 7,
+            permit: 3,
             root: PathRoot::Home,
             path: "code/s1".into(),
             sha256: digest(),
@@ -154,6 +166,7 @@ fn error_codes() -> Vec<GuestErrorCode> {
         GuestErrorCode::InvalidRequest,
         GuestErrorCode::ProtocolMismatch,
         GuestErrorCode::GenerationMismatch,
+        GuestErrorCode::StaleEpoch { current: u64::MAX },
         GuestErrorCode::NoSpace,
         GuestErrorCode::Busy,
         GuestErrorCode::Stale,
@@ -178,11 +191,13 @@ fn entries() -> Vec<Entry> {
 fn replies() -> Vec<Reply> {
     let mut replies = vec![
         Reply::Hello {
-            protocol: 1,
+            protocol: crate::PROTOCOL_VERSION,
             generation: 3,
             image_digest: format!("sha256:{}", digest()),
             channel_token: "t0k3n".into(),
         },
+        Reply::Fenced { fence_epoch: 3 },
+        Reply::Permit { permit: u64::MAX },
         Reply::Conflict,
         Reply::Unknown,
         Reply::FileData(FileData {
@@ -284,6 +299,8 @@ fn wire_shapes_are_tagged_snake_case() {
         .unwrap();
     let exec = serde_json::to_value(RequestEnvelope::new(1, exec)).unwrap();
     assert_eq!(exec["body"]["type"], "exec");
+    assert_eq!(exec["body"]["fence_epoch"], 3);
+    assert_eq!(exec["body"]["permit"], 41);
     assert_eq!(exec["body"]["output_limit"]["max_lines"], json!(null));
     assert_eq!(exec["body"]["timeout_ms"], 120_000);
     let usage = serde_json::to_value(Request::Usage).unwrap();
@@ -310,6 +327,20 @@ fn wire_shapes_are_tagged_snake_case() {
 }
 
 #[test]
+fn mutating_requests_require_both_fence_fields() {
+    for request in requests()
+        .into_iter()
+        .filter(|request| matches!(request, Request::Exec(_) | Request::Write(_)))
+    {
+        for field in ["fence_epoch", "permit"] {
+            let mut json = serde_json::to_value(&request).unwrap();
+            json.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<Request>(json).is_err());
+        }
+    }
+}
+
+#[test]
 fn error_codes_sit_beside_the_message() {
     let error = Reply::Error(GuestError {
         code: GuestErrorCode::FileTooLarge { size: 11 },
@@ -318,6 +349,14 @@ fn error_codes_sit_beside_the_message() {
     assert_eq!(
         serde_json::to_value(error).unwrap(),
         json!({"type": "error", "code": "file_too_large", "size": 11, "message": "big"})
+    );
+    let stale = Reply::Error(GuestError {
+        code: GuestErrorCode::StaleEpoch { current: 3 },
+        message: "old permit".into(),
+    });
+    assert_eq!(
+        serde_json::to_value(stale).unwrap(),
+        json!({"type": "error", "code": "stale_epoch", "current": 3, "message": "old permit"})
     );
     let busy: Reply =
         serde_json::from_value(json!({"type": "error", "code": "busy", "message": ""})).unwrap();
@@ -366,7 +405,7 @@ fn refuses_unknown_types_codes_and_bad_numbers() {
 /// v2 host's messages to a v1 guest carry nothing a v1 guest would
 /// misread (ADR 0055 §2, "No version fallback").
 #[test]
-fn protocol_one_shapes_are_unchanged() {
+fn legacy_hello_and_reads_decode_but_unfenced_writes_are_refused() {
     // What a protocol 1 host sends: no `max_protocol`, no `expected_sha256`.
     let hello: Request =
         serde_json::from_value(json!({"type": "hello", "protocol": 1, "generation": 4})).unwrap();
@@ -380,23 +419,23 @@ fn protocol_one_shapes_are_unchanged() {
     );
     let v1_write = json!({"type": "write", "op": "o", "args_sha256": digest(),
         "root": "workspace", "path": "p", "sha256": digest(), "size": 1, "mode": 420});
-    let write: Request = serde_json::from_value(v1_write.clone()).unwrap();
+    assert!(serde_json::from_value::<Request>(v1_write.clone()).is_err());
+    let mut fenced = v1_write;
+    fenced["fence_epoch"] = json!(1);
+    assert!(serde_json::from_value::<Request>(fenced.clone()).is_err());
+    fenced["permit"] = json!(42);
+    let write: Request = serde_json::from_value(fenced.clone()).unwrap();
     let Request::Write(parsed) = &write else {
         panic!("a write");
     };
     assert_eq!(parsed.expected_sha256, None);
-    assert_eq!(
-        serde_json::to_value(&write).unwrap(),
-        v1_write,
-        "an unconditional write is byte-identical to protocol 1"
-    );
+    assert_eq!(serde_json::to_value(&write).unwrap(), fenced);
     // What a protocol 1 guest answers: `file_data` without `mode`.
     let data: Reply = serde_json::from_value(json!({"type": "file_data", "size": 1,
         "mtime_ms": 0, "binary": false, "eof": true, "len": 1}))
     .unwrap();
     assert!(matches!(data, Reply::FileData(FileData { mode: None, .. })));
-    // A hello offering 1..=2 still carries `protocol: 1` for a v1 guest's
-    // equality check, and the ceiling as a field serde skips when unknown.
+    // A v1 reader ignores the ceiling but must see a floor it cannot accept.
     let offer = Request::Hello {
         protocol: crate::MIN_PROTOCOL_VERSION,
         generation: 4,
@@ -404,7 +443,7 @@ fn protocol_one_shapes_are_unchanged() {
     };
     assert_eq!(
         serde_json::to_value(&offer).unwrap(),
-        json!({"type": "hello", "protocol": 1, "generation": 4, "max_protocol": 2})
+        json!({"type": "hello", "protocol": 3, "generation": 4, "max_protocol": 3})
     );
     #[derive(serde::Deserialize, Debug, PartialEq)]
     #[serde(tag = "type", rename_all = "snake_case")]
@@ -415,7 +454,7 @@ fn protocol_one_shapes_are_unchanged() {
     assert_eq!(
         as_v1,
         V1Request::Hello {
-            protocol: 1,
+            protocol: 3,
             generation: 4
         },
         "a v1 guest's type ignores the ceiling"

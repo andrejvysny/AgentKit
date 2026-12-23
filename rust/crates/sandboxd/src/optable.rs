@@ -93,9 +93,9 @@ impl OpEntry {
 }
 
 /// The outcome of [`OpTable::admit`].
-pub(crate) enum Admission {
+pub(crate) enum Admission<T> {
     /// The id is new: recorded as `Accepted`; the caller starts it.
-    New(Arc<OpEntry>),
+    New(Arc<OpEntry>, T),
     /// The id is known with the same hash; its state now.
     Existing(OperationState),
     /// The id is known with another hash.
@@ -110,21 +110,31 @@ pub(crate) struct OpTable {
 
 impl OpTable {
     /// Record `op` as new, or answer what is recorded for it.
-    pub(crate) fn admit(&self, op: &str, args_sha256: &str, kind: OpKind) -> Admission {
+    pub(crate) fn admit<T, E>(
+        &self,
+        op: &str,
+        args_sha256: &str,
+        kind: OpKind,
+        authorize: impl FnOnce() -> Result<T, E>,
+    ) -> Result<Admission<T>, E> {
         let mut ops = lock(&self.ops);
+        // Redeem a valid permit even for a duplicate. Return the existing
+        // evidence even when the new request cannot dispatch any effect.
+        let authorization = authorize();
         if let Some(existing) = ops.get(op) {
             if existing.args_sha256 != args_sha256 {
-                return Admission::Conflict;
+                return Ok(Admission::Conflict);
             }
-            return Admission::Existing(existing.state());
+            return Ok(Admission::Existing(existing.state()));
         }
+        let authorization = authorization?;
         let entry = Arc::new(OpEntry {
             args_sha256: args_sha256.to_owned(),
             state: Mutex::new(OperationState::Accepted),
             kind,
         });
         ops.insert(op.to_owned(), entry.clone());
-        Admission::New(entry)
+        Ok(Admission::New(entry, authorization))
     }
 
     /// The operation `op`, when this generation knows it.

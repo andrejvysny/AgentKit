@@ -88,6 +88,33 @@ async fn a_tunnel_never_carries_more_than_its_byte_bound() {
 }
 
 #[tokio::test]
+async fn workspace_budget_is_shared_by_every_tunnel() {
+    let h = start(EgressConfig {
+        max_bytes_per_tunnel: 100,
+        max_bytes_total: 20,
+        ..config()
+    });
+    let (sink, received) = sink_upstream().await;
+    h.route_name("example.test", 443, sink);
+    h.proxy.set_policy(vec![target("example.test", 443)]);
+    let (mut first, head) = h.connect("example.test:443").await;
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    let hello = client_hello(Some("example.test"));
+    within(first.write_all(&hello)).await.expect("hello");
+    assert!(closes_within(&mut first, Duration::from_secs(2)).await);
+
+    let (_second, head) = h.connect("example.test:443").await;
+    assert!(head.starts_with("HTTP/1.1 503 "), "{head}");
+    // The sink reads on a task of its own, so it can lag behind the tunnel.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while received.load(Ordering::SeqCst) < 20 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(received.load(Ordering::SeqCst), 20);
+    assert_eq!(h.proxy.stats().bytes_up, 20);
+}
+
+#[tokio::test]
 async fn an_oversized_head_is_refused() {
     let h = start(EgressConfig {
         head_max_bytes: 64,

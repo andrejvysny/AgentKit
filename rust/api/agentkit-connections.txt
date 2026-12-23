@@ -1,4 +1,8 @@
 pub mod agentkit_connections
+pub enum agentkit_connections::AuditOutcome
+pub agentkit_connections::AuditOutcome::Denied
+pub agentkit_connections::AuditOutcome::Granted
+pub agentkit_connections::AuditOutcome::Revoked
 pub enum agentkit_connections::Capability
 pub agentkit_connections::Capability::Chat
 pub agentkit_connections::Capability::Embeddings
@@ -23,6 +27,23 @@ pub agentkit_connections::ConnectionError::SecretUnavailable
 pub agentkit_connections::ConnectionError::StaleGeneration
 pub agentkit_connections::ConnectionError::UnsupportedCapability
 pub agentkit_connections::ConnectionError::UnsupportedModel
+pub enum agentkit_connections::SyntheticDispatchOutcome
+pub agentkit_connections::SyntheticDispatchOutcome::RedirectRefused
+pub agentkit_connections::SyntheticDispatchOutcome::Sent
+pub agentkit_connections::SyntheticDispatchOutcome::Sent::status: u16
+pub enum agentkit_connections::VaultError
+pub agentkit_connections::VaultError::GrantDenied
+pub agentkit_connections::VaultError::IntegrityCheckFailed
+pub agentkit_connections::VaultError::InvalidScope
+pub agentkit_connections::VaultError::MigrationFailed
+pub agentkit_connections::VaultError::OperatorKeyUnavailable
+pub agentkit_connections::VaultError::ProviderUnavailable
+pub agentkit_connections::VaultError::RandomUnavailable
+pub agentkit_connections::VaultError::RecordMissing
+pub agentkit_connections::VaultError::RecordStorageFailed
+pub agentkit_connections::VaultError::RequestDenied
+pub agentkit_connections::VaultError::TransportUnavailable
+pub agentkit_connections::VaultError::UnknownHandle
 pub struct agentkit_connections::AppConnections
 impl agentkit_connections::AppConnections
 pub fn agentkit_connections::AppConnections::app_id(&self) -> &agentkit_connections::AppId
@@ -79,6 +100,15 @@ pub fn agentkit_connections::ConnectionRepository::export(&self) -> core::result
 pub fn agentkit_connections::ConnectionRepository::for_app(&self, agentkit_connections::AppId) -> agentkit_connections::AppConnections
 pub fn agentkit_connections::ConnectionRepository::restore(agentkit_connections::RepositorySnapshot) -> core::result::Result<Self, agentkit_connections::ConnectionError>
 pub struct agentkit_connections::ConsentToken
+pub struct agentkit_connections::EncryptedScopedSecretProvider
+impl agentkit_connections::EncryptedScopedSecretProvider
+pub fn agentkit_connections::EncryptedScopedSecretProvider::new(alloc::rcs::arc::Arc<dyn agentkit_connections::SealedSecretRecordStore>, core::option::Option<agentkit_connections::OperatorKey>) -> core::result::Result<Self, agentkit_connections::VaultError>
+pub fn agentkit_connections::EncryptedScopedSecretProvider::rotate_record(&self, uuid::Uuid, &agentkit_connections::SecretScope, agentkit_connections::OperatorKey) -> core::result::Result<Self, agentkit_connections::VaultError>
+impl agentkit_connections::ScopedSecretProvider for agentkit_connections::EncryptedScopedSecretProvider
+pub fn agentkit_connections::EncryptedScopedSecretProvider::delete(&self, uuid::Uuid) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::EncryptedScopedSecretProvider::delete_if_matches(&self, uuid::Uuid, &agentkit_connections::SecretScope, &str) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::EncryptedScopedSecretProvider::read(&self, uuid::Uuid, &agentkit_connections::SecretScope) -> core::result::Result<agentkit_connections::Secret, agentkit_connections::VaultError>
+pub fn agentkit_connections::EncryptedScopedSecretProvider::write(&self, uuid::Uuid, &agentkit_connections::SecretScope, agentkit_connections::Secret) -> core::result::Result<(), agentkit_connections::VaultError>
 pub struct agentkit_connections::EnvironmentSecretStore
 impl agentkit_connections::EnvironmentSecretStore
 pub fn agentkit_connections::EnvironmentSecretStore::new(alloc::collections::btree::map::BTreeMap<agentkit_connections::SecretKey, alloc::string::String>) -> Self
@@ -93,6 +123,19 @@ impl agentkit_connections::SecretStore for agentkit_connections::KeychainSecretS
 pub fn agentkit_connections::KeychainSecretStore::delete<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_connections::SecretKey) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_connections::KeychainSecretStore::get<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_connections::SecretKey) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_connections::Secret, agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_connections::KeychainSecretStore::put<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_connections::SecretKey, agentkit_connections::Secret) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub struct agentkit_connections::MemoryScopedSecretProvider
+impl agentkit_connections::ScopedSecretProvider for agentkit_connections::MemoryScopedSecretProvider
+pub fn agentkit_connections::MemoryScopedSecretProvider::delete(&self, uuid::Uuid) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::MemoryScopedSecretProvider::delete_if_matches(&self, uuid::Uuid, &agentkit_connections::SecretScope, &str) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::MemoryScopedSecretProvider::read(&self, uuid::Uuid, &agentkit_connections::SecretScope) -> core::result::Result<agentkit_connections::Secret, agentkit_connections::VaultError>
+pub fn agentkit_connections::MemoryScopedSecretProvider::write(&self, uuid::Uuid, &agentkit_connections::SecretScope, agentkit_connections::Secret) -> core::result::Result<(), agentkit_connections::VaultError>
+pub struct agentkit_connections::MemorySealedSecretRecordStore
+impl agentkit_connections::SealedSecretRecordStore for agentkit_connections::MemorySealedSecretRecordStore
+pub fn agentkit_connections::MemorySealedSecretRecordStore::compare_and_delete(&self, uuid::Uuid, &[u8]) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::MemorySealedSecretRecordStore::compare_and_put(&self, uuid::Uuid, &[u8], alloc::vec::Vec<u8>) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::MemorySealedSecretRecordStore::delete(&self, uuid::Uuid) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::MemorySealedSecretRecordStore::get(&self, uuid::Uuid) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_connections::VaultError>
+pub fn agentkit_connections::MemorySealedSecretRecordStore::put(&self, uuid::Uuid, alloc::vec::Vec<u8>) -> core::result::Result<(), agentkit_connections::VaultError>
 pub struct agentkit_connections::MemorySecretStore
 impl agentkit_connections::SecretStore for agentkit_connections::MemorySecretStore
 pub fn agentkit_connections::MemorySecretStore::delete<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_connections::SecretKey) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
@@ -130,6 +173,9 @@ pub async fn agentkit_connections::NativeConnections::provision_headers_at(&self
 pub struct agentkit_connections::NetworkResponse
 pub agentkit_connections::NetworkResponse::body: alloc::vec::Vec<u8>
 pub agentkit_connections::NetworkResponse::status: u16
+pub struct agentkit_connections::OperatorKey(_)
+impl agentkit_connections::OperatorKey
+pub fn agentkit_connections::OperatorKey::new([u8; 32]) -> Self
 pub struct agentkit_connections::PlanInput
 pub agentkit_connections::PlanInput::capability: agentkit_connections::Capability
 pub agentkit_connections::PlanInput::disclosed_data: alloc::collections::btree::set::BTreeSet<alloc::string::String>
@@ -190,13 +236,60 @@ pub fn agentkit_connections::ReqwestConnectionNetwork::supports_extra_headers(&s
 pub struct agentkit_connections::ResolvedSecrets
 pub agentkit_connections::ResolvedSecrets::api_key: core::option::Option<agentkit_connections::Secret>
 pub agentkit_connections::ResolvedSecrets::headers: alloc::collections::btree::map::BTreeMap<alloc::string::String, agentkit_connections::Secret>
+pub struct agentkit_connections::ScopedSecretHandle
+impl agentkit_connections::ScopedSecretHandle
+pub fn agentkit_connections::ScopedSecretHandle::id(&self) -> uuid::Uuid
+pub fn agentkit_connections::ScopedSecretHandle::scope(&self) -> &agentkit_connections::SecretScope
 pub struct agentkit_connections::Secret(_)
 impl agentkit_connections::Secret
 pub fn agentkit_connections::Secret::expose(&self) -> &str
 pub fn agentkit_connections::Secret::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub struct agentkit_connections::SecretAuditEvent
+pub agentkit_connections::SecretAuditEvent::handle_id: uuid::Uuid
+pub agentkit_connections::SecretAuditEvent::method: alloc::string::String
+pub agentkit_connections::SecretAuditEvent::origin: alloc::string::String
+pub agentkit_connections::SecretAuditEvent::outcome: agentkit_connections::AuditOutcome
+pub agentkit_connections::SecretAuditEvent::owner: alloc::string::String
+pub agentkit_connections::SecretAuditEvent::path: alloc::string::String
+pub agentkit_connections::SecretAuditEvent::tool: alloc::string::String
+pub struct agentkit_connections::SecretGrantBroker
+impl agentkit_connections::SecretGrantBroker
+pub fn agentkit_connections::SecretGrantBroker::audit(&self) -> core::result::Result<alloc::vec::Vec<agentkit_connections::SecretAuditEvent>, agentkit_connections::VaultError>
+pub fn agentkit_connections::SecretGrantBroker::dispatch_synthetic(&self, &agentkit_connections::ScopedSecretHandle, &agentkit_connections::UseGrant, &agentkit_connections::SecretScope, u64, agentkit_connections::SyntheticToolRequest, &agentkit_connections::SyntheticBrokerTransport) -> core::result::Result<agentkit_connections::SyntheticDispatchResult, agentkit_connections::VaultError>
+pub fn agentkit_connections::SecretGrantBroker::grant(&self, &agentkit_connections::ScopedSecretHandle, &agentkit_connections::SecretScope, u64) -> core::result::Result<agentkit_connections::UseGrant, agentkit_connections::VaultError>
+pub fn agentkit_connections::SecretGrantBroker::insert(&self, agentkit_connections::SecretScope, agentkit_connections::Secret) -> core::result::Result<agentkit_connections::ScopedSecretHandle, agentkit_connections::VaultError>
+pub fn agentkit_connections::SecretGrantBroker::new(alloc::rcs::arc::Arc<dyn agentkit_connections::ScopedSecretProvider>) -> Self
+pub fn agentkit_connections::SecretGrantBroker::resolve(&self, &agentkit_connections::ScopedSecretHandle, &agentkit_connections::UseGrant, &agentkit_connections::SecretScope, u64) -> core::result::Result<agentkit_connections::Secret, agentkit_connections::VaultError>
+pub fn agentkit_connections::SecretGrantBroker::revoke(&self, &agentkit_connections::UseGrant) -> core::result::Result<(), agentkit_connections::VaultError>
 pub struct agentkit_connections::SecretKey
 impl agentkit_connections::SecretKey
 pub fn agentkit_connections::SecretKey::reference(&self) -> alloc::string::String
+pub struct agentkit_connections::SecretScope
+pub agentkit_connections::SecretScope::method: alloc::string::String
+pub agentkit_connections::SecretScope::origin: alloc::string::String
+pub agentkit_connections::SecretScope::owner: alloc::string::String
+pub agentkit_connections::SecretScope::path: alloc::string::String
+pub agentkit_connections::SecretScope::tool: alloc::string::String
+impl agentkit_connections::SecretScope
+pub fn agentkit_connections::SecretScope::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, agentkit_connections::VaultError>
+pub struct agentkit_connections::SyntheticBrokerTransport
+impl agentkit_connections::SyntheticBrokerTransport
+pub fn agentkit_connections::SyntheticBrokerTransport::new(u16) -> Self
+pub fn agentkit_connections::SyntheticBrokerTransport::records(&self) -> core::result::Result<alloc::vec::Vec<agentkit_connections::SyntheticDispatchRecord>, agentkit_connections::VaultError>
+pub struct agentkit_connections::SyntheticDispatchRecord
+pub agentkit_connections::SyntheticDispatchRecord::authorization_attached: bool
+pub agentkit_connections::SyntheticDispatchRecord::header_names: alloc::vec::Vec<alloc::string::String>
+pub agentkit_connections::SyntheticDispatchRecord::method: alloc::string::String
+pub agentkit_connections::SyntheticDispatchRecord::origin: alloc::string::String
+pub agentkit_connections::SyntheticDispatchRecord::path: alloc::string::String
+pub agentkit_connections::SyntheticDispatchRecord::request_id: uuid::Uuid
+pub struct agentkit_connections::SyntheticDispatchResult
+pub agentkit_connections::SyntheticDispatchResult::outcome: agentkit_connections::SyntheticDispatchOutcome
+pub agentkit_connections::SyntheticDispatchResult::request_id: uuid::Uuid
+pub struct agentkit_connections::SyntheticToolRequest
+pub agentkit_connections::SyntheticToolRequest::headers: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub agentkit_connections::SyntheticToolRequest::method: alloc::string::String
+pub agentkit_connections::SyntheticToolRequest::url: alloc::string::String
 pub struct agentkit_connections::UnavailableNetwork
 impl agentkit_connections::ConnectionNetwork for agentkit_connections::UnavailableNetwork
 pub fn agentkit_connections::UnavailableNetwork::check_available(&self, &agentkit_connections::RequestPlan) -> core::result::Result<(), agentkit_connections::ConnectionError>
@@ -208,6 +301,9 @@ impl agentkit_connections::SecretStore for agentkit_connections::UnavailableSecr
 pub fn agentkit_connections::UnavailableSecretStore::delete<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_connections::SecretKey) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_connections::UnavailableSecretStore::get<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_connections::SecretKey) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_connections::Secret, agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_connections::UnavailableSecretStore::put<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_connections::SecretKey, agentkit_connections::Secret) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub struct agentkit_connections::UseGrant
+impl agentkit_connections::UseGrant
+pub fn agentkit_connections::UseGrant::expires_at(&self) -> u64
 pub trait agentkit_connections::ConnectionNetwork: core::marker::Send + core::marker::Sync
 pub fn agentkit_connections::ConnectionNetwork::check_available(&self, &agentkit_connections::RequestPlan) -> core::result::Result<(), agentkit_connections::ConnectionError>
 pub fn agentkit_connections::ConnectionNetwork::send<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_connections::RequestPlan, core::option::Option<&'life2 agentkit_connections::Secret>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_connections::NetworkResponse, agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
@@ -223,6 +319,33 @@ pub fn agentkit_connections::UnavailableNetwork::check_available(&self, &agentki
 pub fn agentkit_connections::UnavailableNetwork::send<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_connections::RequestPlan, core::option::Option<&'life2 agentkit_connections::Secret>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_connections::NetworkResponse, agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_connections::UnavailableNetwork::send_resolved<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_connections::RequestPlan, &'life2 agentkit_connections::ResolvedSecrets) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_connections::NetworkResponse, agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_connections::UnavailableNetwork::supports_extra_headers(&self) -> bool
+pub trait agentkit_connections::ScopedSecretProvider: core::marker::Send + core::marker::Sync
+pub fn agentkit_connections::ScopedSecretProvider::delete(&self, uuid::Uuid) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::ScopedSecretProvider::delete_if_matches(&self, uuid::Uuid, &agentkit_connections::SecretScope, &str) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::ScopedSecretProvider::read(&self, uuid::Uuid, &agentkit_connections::SecretScope) -> core::result::Result<agentkit_connections::Secret, agentkit_connections::VaultError>
+pub fn agentkit_connections::ScopedSecretProvider::write(&self, uuid::Uuid, &agentkit_connections::SecretScope, agentkit_connections::Secret) -> core::result::Result<(), agentkit_connections::VaultError>
+impl agentkit_connections::ScopedSecretProvider for agentkit_connections::EncryptedScopedSecretProvider
+pub fn agentkit_connections::EncryptedScopedSecretProvider::delete(&self, uuid::Uuid) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::EncryptedScopedSecretProvider::delete_if_matches(&self, uuid::Uuid, &agentkit_connections::SecretScope, &str) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::EncryptedScopedSecretProvider::read(&self, uuid::Uuid, &agentkit_connections::SecretScope) -> core::result::Result<agentkit_connections::Secret, agentkit_connections::VaultError>
+pub fn agentkit_connections::EncryptedScopedSecretProvider::write(&self, uuid::Uuid, &agentkit_connections::SecretScope, agentkit_connections::Secret) -> core::result::Result<(), agentkit_connections::VaultError>
+impl agentkit_connections::ScopedSecretProvider for agentkit_connections::MemoryScopedSecretProvider
+pub fn agentkit_connections::MemoryScopedSecretProvider::delete(&self, uuid::Uuid) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::MemoryScopedSecretProvider::delete_if_matches(&self, uuid::Uuid, &agentkit_connections::SecretScope, &str) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::MemoryScopedSecretProvider::read(&self, uuid::Uuid, &agentkit_connections::SecretScope) -> core::result::Result<agentkit_connections::Secret, agentkit_connections::VaultError>
+pub fn agentkit_connections::MemoryScopedSecretProvider::write(&self, uuid::Uuid, &agentkit_connections::SecretScope, agentkit_connections::Secret) -> core::result::Result<(), agentkit_connections::VaultError>
+pub trait agentkit_connections::SealedSecretRecordStore: core::marker::Send + core::marker::Sync
+pub fn agentkit_connections::SealedSecretRecordStore::compare_and_delete(&self, uuid::Uuid, &[u8]) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::SealedSecretRecordStore::compare_and_put(&self, uuid::Uuid, &[u8], alloc::vec::Vec<u8>) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::SealedSecretRecordStore::delete(&self, uuid::Uuid) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::SealedSecretRecordStore::get(&self, uuid::Uuid) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_connections::VaultError>
+pub fn agentkit_connections::SealedSecretRecordStore::put(&self, uuid::Uuid, alloc::vec::Vec<u8>) -> core::result::Result<(), agentkit_connections::VaultError>
+impl agentkit_connections::SealedSecretRecordStore for agentkit_connections::MemorySealedSecretRecordStore
+pub fn agentkit_connections::MemorySealedSecretRecordStore::compare_and_delete(&self, uuid::Uuid, &[u8]) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::MemorySealedSecretRecordStore::compare_and_put(&self, uuid::Uuid, &[u8], alloc::vec::Vec<u8>) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::MemorySealedSecretRecordStore::delete(&self, uuid::Uuid) -> core::result::Result<(), agentkit_connections::VaultError>
+pub fn agentkit_connections::MemorySealedSecretRecordStore::get(&self, uuid::Uuid) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_connections::VaultError>
+pub fn agentkit_connections::MemorySealedSecretRecordStore::put(&self, uuid::Uuid, alloc::vec::Vec<u8>) -> core::result::Result<(), agentkit_connections::VaultError>
 pub trait agentkit_connections::SecretStore: core::marker::Send + core::marker::Sync
 pub fn agentkit_connections::SecretStore::delete<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_connections::SecretKey) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_connections::SecretStore::get<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_connections::SecretKey) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_connections::Secret, agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
@@ -244,5 +367,6 @@ pub fn agentkit_connections::UnavailableSecretStore::delete<'life0, 'life1, 'asy
 pub fn agentkit_connections::UnavailableSecretStore::get<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_connections::SecretKey) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_connections::Secret, agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_connections::UnavailableSecretStore::put<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_connections::SecretKey, agentkit_connections::Secret) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_connections::ConnectionError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_connections::encode_header_secret(&alloc::collections::btree::set::BTreeSet<alloc::string::String>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, agentkit_connections::Secret>) -> core::result::Result<agentkit_connections::Secret, agentkit_connections::ConnectionError>
+pub fn agentkit_connections::migrate_secret(&dyn agentkit_connections::ScopedSecretProvider, uuid::Uuid, &dyn agentkit_connections::ScopedSecretProvider, uuid::Uuid, &agentkit_connections::SecretScope) -> core::result::Result<(), agentkit_connections::VaultError>
 pub type agentkit_connections::DispatchFuture<'a, T> = core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<T, agentkit_connections::ConnectionError>> + core::marker::Send + 'a)>>
 pub type agentkit_connections::SharedSecretStore = alloc::rcs::arc::Arc<dyn agentkit_connections::SecretStore>

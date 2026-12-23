@@ -100,6 +100,8 @@ pub struct MachineSpec {
     pub workspace_id: WorkspaceId,
     /// Generation the machine serves.
     pub generation: Generation,
+    /// Last issued workspace lease fence, independent of the generation.
+    pub fence_epoch: u64,
     /// Root image, by digest.
     pub image_digest: String,
     /// Resources.

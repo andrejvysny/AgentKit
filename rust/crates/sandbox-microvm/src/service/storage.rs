@@ -1,9 +1,10 @@
 //! `inspect`, `usage`, `reset_home` and `destroy`. The last two refuse
 //! while a machine of the workspace is held, running or exited, until a
-//! stop proved it gone. `destroy` keeps the generation record (see
-//! [`crate::state`]) and removes the machine directories still left.
+//! stop proved it gone. `destroy` keeps the generation and ownership
+//! fences (see [`crate::state`]) and removes the machine directories still left.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use agentkit_sandbox_proto::launcher::{HeldWorkspace, INVENTORY_MAX, Reply};
 
@@ -22,11 +23,17 @@ fn held(ws: &str, running: Option<u64>, has_storage: bool) -> HeldWorkspace {
 impl Service {
     pub(super) async fn inspect(&self, ws: &str) -> Result<Reply, ServiceError> {
         let ws = WorkspaceId::parse(ws)?;
+        let _guard = self.locks.lock(&ws).await;
         let record = self.state.get(&ws).await;
-        let running = self
-            .machine(&ws)
-            .filter(|machine| machine.running())
-            .map(|machine| machine.generation);
+        let running = match self.machine(&ws) {
+            Some(machine) if machine.running() => Some(machine.generation),
+            // A VM can outlive its helper and remain attached to the disks.
+            Some(machine) if self.disks_released(&ws, Duration::ZERO).await.is_err() => {
+                Some(machine.generation)
+            }
+            Some(_) => None,
+            None => record.helper.map(|helper| helper.generation),
+        };
         Ok(Reply::Inspected {
             running,
             stopped_through: (record.stopped_through > 0).then_some(record.stopped_through),
@@ -71,6 +78,8 @@ impl Service {
         let ws = WorkspaceId::parse(ws)?;
         let _guard = self.locks.lock(&ws).await;
         self.refuse_if_held(&ws)?;
+        let _slot = self.creating.lock().await;
+        self.admit_reset(&ws)?;
         self.disks
             .reset_home(&ws)
             .map_err(|error| ServiceError::Local(format!("home disk not reset: {error}")))
@@ -80,6 +89,7 @@ impl Service {
         let ws = WorkspaceId::parse(ws)?;
         let _guard = self.locks.lock(&ws).await;
         self.refuse_if_held(&ws)?;
+        let _slot = self.creating.lock().await;
         self.disks
             .destroy(&ws)
             .map_err(|error| ServiceError::Local(format!("disks not removed: {error}")))?;

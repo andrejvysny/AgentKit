@@ -2,7 +2,7 @@
 //! spec's default; the host may pass its own.
 
 use crate::limits::{LEASE_WAIT_MS, OutputLimit, ResourceLimits};
-use crate::network::{DEFAULT_GRANTS, HostPort};
+use crate::network::{HostPort, NetworkProfile};
 
 /// Settings of one [`super::WorkspaceService`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,10 +93,7 @@ impl ServiceConfig {
             idle_stop_ms: 600_000,
             max_active_machines: 2,
             model_output: OutputLimit::MODEL,
-            default_grants: DEFAULT_GRANTS
-                .iter()
-                .map(|(host, port)| HostPort::new(host, *port).expect("default grants are valid"))
-                .collect(),
+            default_grants: NetworkProfile::default().targets(),
             host_id: "local".to_owned(),
         }
     }

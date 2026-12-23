@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::ssrf::{BlockedHost, GuardedResolver, HostResolver, check_url};
-use super::{FetchConfig, FetchError};
+use super::{FetchBudget, FetchConfig, FetchError};
 
 const ACCEPT_VALUE: &str = "text/html,application/xhtml+xml,text/plain,text/markdown,application/json,application/xml;q=0.9,*/*;q=0.1";
 const ALLOWED_TYPES: [&str; 7] = [
@@ -22,6 +22,18 @@ const ALLOWED_TYPES: [&str; 7] = [
     "text/xml",
 ];
 const SNIFF_BYTES: usize = 512;
+
+/// For callers without a host policy: every hop the client's own checks pass.
+struct AnyDestination;
+
+#[async_trait::async_trait]
+impl FetchBudget for AnyDestination {
+    fn try_consume_fetch(&self, _run_id: &str) -> bool {
+        true
+    }
+}
+
+static ANY_DESTINATION: AnyDestination = AnyDestination;
 
 #[derive(Debug)]
 pub struct FetchedBody {
@@ -123,16 +135,77 @@ impl SafeHttpClient {
             () = cancel.cancelled() => Err(FetchError::Cancelled),
             result = tokio::time::timeout(
                 self.cfg.total_timeout,
-                self.get_following_redirects(url),
+                self.get_following_redirects(url, "", &ANY_DESTINATION, None),
             ) => result.unwrap_or(Err(FetchError::Timeout)),
         }
     }
 
-    async fn get_following_redirects(&self, start: Url) -> Result<FetchedBody, FetchError> {
+    /// Fetches a page while consulting the host's approval policy before
+    /// every request, including each redirect target.
+    pub async fn get_authorized(
+        &self,
+        url: Url,
+        cancel: &CancellationToken,
+        run_id: &str,
+        policy: &dyn FetchBudget,
+    ) -> Result<FetchedBody, FetchError> {
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(FetchError::Cancelled),
+            result = tokio::time::timeout(
+                self.cfg.total_timeout,
+                self.get_following_redirects(url, run_id, policy, None),
+            ) => result.unwrap_or(Err(FetchError::Timeout)),
+        }
+    }
+
+    pub(crate) async fn get_for_tool(
+        &self,
+        url: Url,
+        context: &agentkit_core::ToolContext,
+        policy: Option<&dyn FetchBudget>,
+    ) -> Result<FetchedBody, FetchError> {
+        tokio::select! {
+            biased;
+            () = context.cancellation.cancelled() => Err(FetchError::Cancelled),
+            result = tokio::time::timeout(
+                self.cfg.total_timeout,
+                self.get_following_redirects(url, &context.run_id, policy.unwrap_or(&ANY_DESTINATION), Some(context)),
+            ) => result.unwrap_or(Err(FetchError::Timeout)),
+        }
+    }
+
+    async fn get_following_redirects(
+        &self,
+        start: Url,
+        run_id: &str,
+        policy: &dyn FetchBudget,
+        context: Option<&agentkit_core::ToolContext>,
+    ) -> Result<FetchedBody, FetchError> {
+        let mut previous = start.clone();
         let mut current = start;
         let mut redirects = 0u8;
         loop {
             check_url(&current, &self.cfg)?;
+            if !policy
+                .authorize_fetch_hop(run_id, &previous, &current)
+                .await
+            {
+                return Err(FetchError::PolicyDenied);
+            }
+            if let Some(context) = context {
+                let origin = current.origin().ascii_serialization();
+                if !crate::authorize_disclosure(
+                    context,
+                    "web_fetch",
+                    &origin,
+                    current.as_str().as_bytes(),
+                )
+                .await
+                {
+                    return Err(FetchError::PolicyDenied);
+                }
+            }
             let resp = self
                 .http
                 .get(current.clone())
@@ -154,6 +227,7 @@ impl SafeHttpClient {
                 if is_downgrade(&current, &next) {
                     return Err(FetchError::Blocked("redirect downgrade".into()));
                 }
+                previous = current;
                 current = next;
                 continue;
             }
