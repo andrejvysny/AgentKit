@@ -81,6 +81,21 @@ fn classifier_preserves_structured_signal_precedence() {
             "non_retryable_flag",
         ),
         (
+            failure(Some("native_idle_timeout"), Some(false), None, "idle"),
+            Terminal,
+            "native_idle_timeout",
+        ),
+        (
+            failure(Some("native_not_signed_in"), Some(true), Some(401), "login"),
+            Transient,
+            "native_not_signed_in",
+        ),
+        (
+            failure(Some(""), Some(false), None, "blank code"),
+            Terminal,
+            "non_retryable_flag",
+        ),
+        (
             failure(None, None, Some(429), "limited"),
             Transient,
             "http_429",
@@ -323,5 +338,36 @@ fn typed_input_reason_wins_over_untrusted_diagnostic() {
     assert_eq!(
         classify_execution_error(&typed),
         classification(ExecutionErrorKind::Terminal, "unknown_dependency")
+    );
+}
+
+#[test]
+fn settled_error_text_keeps_the_executor_code() {
+    assert_eq!(
+        settled_error_text(&failure(
+            Some("native_idle_timeout"),
+            Some(false),
+            None,
+            "turn exceeded its idle_timeout budget"
+        )),
+        "native_idle_timeout: turn exceeded its idle_timeout budget"
+    );
+    // An unsafe transient still settles as uncertain, with the code after it.
+    assert_eq!(
+        settled_error_text(&failure(
+            Some("native_uncertain_outcome"),
+            Some(true),
+            None,
+            "accepted"
+        )),
+        "uncertain_outcome: native_uncertain_outcome: accepted"
+    );
+    assert_eq!(
+        settled_error_text(&failure(None, None, Some(503), "maybe committed")),
+        "uncertain_outcome: maybe committed"
+    );
+    assert_eq!(
+        settled_error_text(&failure(None, Some(false), None, "plain")),
+        "non_retryable_flag: plain"
     );
 }

@@ -64,6 +64,7 @@ agentkit-sessions = { path = "crates/sessions", version = "0.1.0" }
 agentkit-agents = { path = "crates/agents", version = "0.1.0" }
 agentkit-memory = { path = "crates/memory", version = "0.1.0" }
 agentkit-workspaces = { path = "crates/workspaces", version = "0.1.0" }
+agentkit-hosts = { path = "crates/hosts", version = "0.1.0" }
 agentkit-chat = { path = "crates/chat", version = "0.1.0" }
 agentkit-store = { path = "crates/store", version = "0.1.0" }
 agentkit-testkit = { path = "crates/testkit", version = "0.1.0" }

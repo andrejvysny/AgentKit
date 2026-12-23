@@ -468,7 +468,7 @@ proven against ports and a fake.
       replaced. Lost replies, failures after possible effects and failure
       to persist the receipt retain conservative uncertainty.
     - Deploy the adapter, launcher and rebuilt guest image together.
-      [Protocol v3](0055-sandbox-protocol-v3.md) requires epochs and permits. A v1 guest cannot safely
+      [Protocol v3](0060-sandbox-protocol-v3.md) requires epochs and permits. A v1 guest cannot safely
       accept these dispatches. Update consumer pins with the rebuilt image.
 
 ## Consequences

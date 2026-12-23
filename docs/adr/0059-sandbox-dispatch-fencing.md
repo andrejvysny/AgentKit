@@ -1,4 +1,4 @@
-# ADR 0054: Sandbox dispatch fencing on the wire
+# ADR 0059: Sandbox dispatch fencing on the wire
 
 Status: proposed, implemented for AGENTKIT-204 on 2026-12-13.
 Amends [ADR 0038, decision 16](0038-agent-sandbox-workspaces.md)
@@ -50,6 +50,6 @@ A refusal of the original request before any effect supports a durable
 loss of authority prevents further publication but cannot prove that nothing
 happened. Preserve the existing operation and reconcile its outcome.
 
-Protocol v3 records the coordinated compatibility boundary and the operations enabled by this fencing contract; see [ADR 0055](0055-sandbox-protocol-v3.md). Upgrade both launchers, the adapter and the guest image together. The guest
+Protocol v3 records the coordinated compatibility boundary and the operations enabled by this fencing contract; see [ADR 0060](0060-sandbox-protocol-v3.md). Upgrade both launchers, the adapter and the guest image together. The guest
 hello rejects a different protocol version. Consumers must refresh their
 AgentKit dependency and image pins before enabling the upgraded sandbox.

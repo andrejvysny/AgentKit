@@ -274,6 +274,13 @@ pub trait Tool: Send + Sync {
     ) -> Result<Value, CoreError> {
         Ok(input)
     }
+    /// The schema of this tool's arguments after [`Tool::prepare_arguments`],
+    /// when that canonical form differs from the schema the model is
+    /// offered. The model only ever sees `definition().input_schema`;
+    /// validation accepts arguments that match either schema.
+    fn prepared_input_schema(&self) -> Option<Value> {
+        None
+    }
     /// Effect-relevant context this tool executes inside (workspace root,
     /// sandbox/network policy, runner selection, …). Durable execution
     /// binds it into the execution-context fingerprint so a recorded

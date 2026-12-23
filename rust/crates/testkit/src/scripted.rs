@@ -87,6 +87,7 @@ pub fn plain_chat_target(config_identity: &str) -> NativeExecutionTarget {
         feature_class: None,
         coding: None,
         advisor_model: None,
+        reasoning_summaries: false,
     }
 }
 

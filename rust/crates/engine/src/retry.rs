@@ -132,14 +132,15 @@ pub fn classify_execution_error<E: RepositoryFault>(
         return classification(kind, code);
     }
     if let Some(retryable) = failure.retryable {
-        return classification(
-            if retryable { Transient } else { Terminal },
-            if retryable {
-                "retryable_flag"
-            } else {
-                "non_retryable_flag"
-            },
-        );
+        // An executor that states retryability with its own failure code
+        // (for example `native_idle_timeout`) keeps that code as the reason,
+        // so the settled task error still names the domain failure.
+        let reason = match failure.code.as_deref() {
+            Some(code) if !code.is_empty() => code,
+            _ if retryable => "retryable_flag",
+            _ => "non_retryable_flag",
+        };
+        return classification(if retryable { Transient } else { Terminal }, reason);
     }
     if let Some(status) = failure.http_status {
         if status == 429 || status >= 500 {
@@ -150,6 +151,22 @@ pub fn classify_execution_error<E: RepositoryFault>(
         }
     }
     classify_message(&failure.message, failure.code.as_deref())
+}
+
+/// The durable task error text: `<reason>: <message>`. A transient failure
+/// whose replay is unsafe settles as `uncertain_outcome`; the executor's own
+/// failure code follows that reason so the domain failure is not lost.
+pub(crate) fn settled_error_text<E: RepositoryFault>(error: &EngineError<E>) -> String {
+    let classified = classify_execution_error(error);
+    if classified.kind != ExecutionErrorKind::Transient || retry_is_safe(error) {
+        return format!("{}: {error}", classified.reason);
+    }
+    match error {
+        EngineError::Failure(ExecutionFailure {
+            code: Some(code), ..
+        }) if !code.is_empty() => format!("uncertain_outcome: {code}: {error}"),
+        _ => format!("uncertain_outcome: {error}"),
+    }
 }
 
 fn classify_host_error<E: RepositoryFault>(

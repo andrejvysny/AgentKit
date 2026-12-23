@@ -147,6 +147,7 @@ pub agentkit_toolpacks_coding::context::ToolSpec::name: &'static str
 pub agentkit_toolpacks_coding::context::ToolSpec::timeout_ms: u64
 pub fn agentkit_toolpacks_coding::context::define_tool<F, Fut>(agentkit_toolpacks_coding::context::ToolSpec, F) -> alloc::rcs::arc::Arc<dyn agentkit_core::types::Tool> where F: core::ops::function::Fn(agentkit_core::types::ToolContext, serde_json::value::Value) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::result::Result<agentkit_toolpacks_coding::context::Outcome, agentkit_toolpacks_coding::errors::CodingError>> + core::marker::Send + 'static
 pub fn agentkit_toolpacks_coding::context::define_tool_with_effect_context<F, Fut>(agentkit_toolpacks_coding::context::ToolSpec, serde_json::value::Value, F) -> alloc::rcs::arc::Arc<dyn agentkit_core::types::Tool> where F: core::ops::function::Fn(agentkit_core::types::ToolContext, serde_json::value::Value) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::result::Result<agentkit_toolpacks_coding::context::Outcome, agentkit_toolpacks_coding::errors::CodingError>> + core::marker::Send + 'static
+pub fn agentkit_toolpacks_coding::context::define_tool_with_preparer<P, PFut, F, Fut>(agentkit_toolpacks_coding::context::ToolSpec, serde_json::value::Value, P, F) -> alloc::rcs::arc::Arc<dyn agentkit_core::types::Tool> where P: core::ops::function::Fn(agentkit_core::types::ToolContext, serde_json::value::Value) -> PFut + core::marker::Send + core::marker::Sync + 'static, PFut: core::future::future::Future<Output = core::result::Result<serde_json::value::Value, agentkit_toolpacks_coding::errors::CodingError>> + core::marker::Send + 'static, F: core::ops::function::Fn(agentkit_core::types::ToolContext, serde_json::value::Value) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::result::Result<agentkit_toolpacks_coding::context::Outcome, agentkit_toolpacks_coding::errors::CodingError>> + core::marker::Send + 'static
 pub fn agentkit_toolpacks_coding::context::failure(&agentkit_toolpacks_coding::errors::CodingError) -> agentkit_toolpacks_coding::context::Outcome
 pub fn agentkit_toolpacks_coding::context::to_coding_error(impl core::convert::Into<alloc::string::String>, bool) -> agentkit_toolpacks_coding::errors::CodingError
 pub mod agentkit_toolpacks_coding::coordination
@@ -600,6 +601,17 @@ pub const agentkit_toolpacks_coding::sandbox::SANDBOX_EXEC: &str
 pub fn agentkit_toolpacks_coding::sandbox::sandbox_available(&agentkit_toolpacks_coding::sandbox::SandboxEnvironment) -> bool
 pub fn agentkit_toolpacks_coding::sandbox::sandbox_profile(&agentkit_toolpacks_coding::sandbox::SandboxPolicy) -> core::result::Result<alloc::string::String, agentkit_toolpacks_coding::errors::CodingError>
 pub fn agentkit_toolpacks_coding::sandbox::toolchain_paths(&std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>) -> alloc::vec::Vec<alloc::string::String>
+pub mod agentkit_toolpacks_coding::sandbox_linux
+pub enum agentkit_toolpacks_coding::sandbox_linux::SandboxEngine
+pub agentkit_toolpacks_coding::sandbox_linux::SandboxEngine::Landlock
+pub agentkit_toolpacks_coding::sandbox_linux::SandboxEngine::Landlock::abi: u32
+pub agentkit_toolpacks_coding::sandbox_linux::SandboxEngine::Seatbelt
+pub agentkit_toolpacks_coding::sandbox_linux::SandboxEngine::Unavailable
+pub fn agentkit_toolpacks_coding::sandbox_linux::confinement_denies_root_secrets() -> bool
+pub fn agentkit_toolpacks_coding::sandbox_linux::landlock_confinement(&agentkit_toolpacks_coding::sandbox::SandboxPolicy, core::option::Option<&str>) -> core::result::Result<alloc::rcs::arc::Arc<agentkit_sys::confine::Confinement>, agentkit_toolpacks_coding::errors::CodingError>
+pub fn agentkit_toolpacks_coding::sandbox_linux::landlock_policy(&agentkit_toolpacks_coding::sandbox::SandboxPolicy, core::option::Option<&str>) -> core::result::Result<agentkit_sys::confine::ConfinementPolicy, agentkit_toolpacks_coding::errors::CodingError>
+pub fn agentkit_toolpacks_coding::sandbox_linux::linux_unavailable_reason() -> alloc::string::String
+pub fn agentkit_toolpacks_coding::sandbox_linux::sandbox_engine(&agentkit_toolpacks_coding::sandbox::SandboxEnvironment) -> agentkit_toolpacks_coding::sandbox_linux::SandboxEngine
 pub mod agentkit_toolpacks_coding::search
 pub struct agentkit_toolpacks_coding::search::FindOutcome
 pub agentkit_toolpacks_coding::search::FindOutcome::paths: alloc::vec::Vec<alloc::string::String>
@@ -792,6 +804,11 @@ pub fn agentkit_toolpacks_coding::command_fingerprint::FingerprintError::fmt(&se
 pub enum agentkit_toolpacks_coding::PathAccess
 pub agentkit_toolpacks_coding::PathAccess::Read
 pub agentkit_toolpacks_coding::PathAccess::Write
+pub enum agentkit_toolpacks_coding::SandboxEngine
+pub agentkit_toolpacks_coding::SandboxEngine::Landlock
+pub agentkit_toolpacks_coding::SandboxEngine::Landlock::abi: u32
+pub agentkit_toolpacks_coding::SandboxEngine::Seatbelt
+pub agentkit_toolpacks_coding::SandboxEngine::Unavailable
 pub enum agentkit_toolpacks_coding::SandboxMode
 pub agentkit_toolpacks_coding::SandboxMode::Off
 pub agentkit_toolpacks_coding::SandboxMode::Required
@@ -1177,6 +1194,7 @@ pub fn agentkit_toolpacks_coding::decode_utf8(&[u8]) -> core::option::Option<all
 pub fn agentkit_toolpacks_coding::default_in_process_coordinator() -> alloc::rcs::arc::Arc<agentkit_toolpacks_coding::coordination::InProcessCoordinator>
 pub fn agentkit_toolpacks_coding::default_workspace_coordinator() -> alloc::rcs::arc::Arc<dyn agentkit_toolpacks_coding::coordination::WorkspaceCoordinator>
 pub fn agentkit_toolpacks_coding::define_tool<F, Fut>(agentkit_toolpacks_coding::context::ToolSpec, F) -> alloc::rcs::arc::Arc<dyn agentkit_core::types::Tool> where F: core::ops::function::Fn(agentkit_core::types::ToolContext, serde_json::value::Value) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::result::Result<agentkit_toolpacks_coding::context::Outcome, agentkit_toolpacks_coding::errors::CodingError>> + core::marker::Send + 'static
+pub fn agentkit_toolpacks_coding::define_tool_with_preparer<P, PFut, F, Fut>(agentkit_toolpacks_coding::context::ToolSpec, serde_json::value::Value, P, F) -> alloc::rcs::arc::Arc<dyn agentkit_core::types::Tool> where P: core::ops::function::Fn(agentkit_core::types::ToolContext, serde_json::value::Value) -> PFut + core::marker::Send + core::marker::Sync + 'static, PFut: core::future::future::Future<Output = core::result::Result<serde_json::value::Value, agentkit_toolpacks_coding::errors::CodingError>> + core::marker::Send + 'static, F: core::ops::function::Fn(agentkit_core::types::ToolContext, serde_json::value::Value) -> Fut + core::marker::Send + core::marker::Sync + 'static, Fut: core::future::future::Future<Output = core::result::Result<agentkit_toolpacks_coding::context::Outcome, agentkit_toolpacks_coding::errors::CodingError>> + core::marker::Send + 'static
 pub fn agentkit_toolpacks_coding::direct_script_files(&str) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, agentkit_toolpacks_coding::command_fingerprint::FingerprintError>
 pub fn agentkit_toolpacks_coding::dominant_eol(&str) -> agentkit_toolpacks_coding::edit_engine::Eol
 pub fn agentkit_toolpacks_coding::expected(core::option::Option<&str>, &str) -> core::option::Option<agentkit_toolpacks_coding::version_ledger::LedgerEntry>
@@ -1205,6 +1223,7 @@ pub fn agentkit_toolpacks_coding::req_string(&serde_json::map::Map<alloc::string
 pub async fn agentkit_toolpacks_coding::resolve_inside_root(&str, &str) -> core::result::Result<agentkit_toolpacks_coding::paths::ConfinedPath, agentkit_toolpacks_coding::errors::CodingError>
 pub async fn agentkit_toolpacks_coding::run_bounded(agentkit_toolpacks_coding::process::RunSpec) -> agentkit_toolpacks_coding::process::RunResult
 pub fn agentkit_toolpacks_coding::sandbox_available(&agentkit_toolpacks_coding::sandbox::SandboxEnvironment) -> bool
+pub fn agentkit_toolpacks_coding::sandbox_engine(&agentkit_toolpacks_coding::sandbox::SandboxEnvironment) -> agentkit_toolpacks_coding::sandbox_linux::SandboxEngine
 pub fn agentkit_toolpacks_coding::sandbox_profile(&agentkit_toolpacks_coding::sandbox::SandboxPolicy) -> core::result::Result<alloc::string::String, agentkit_toolpacks_coding::errors::CodingError>
 pub fn agentkit_toolpacks_coding::script_executable(&str) -> core::option::Option<alloc::string::String>
 pub fn agentkit_toolpacks_coding::sensitive_git_excludes() -> alloc::vec::Vec<alloc::string::String>

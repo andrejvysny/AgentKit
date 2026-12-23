@@ -36,6 +36,8 @@ enum FailureStyle {
     Unsafe,
     Rejected,
     RawNetwork,
+    NativeIdle,
+    NativeUncertain,
     Aborted,
 }
 
@@ -61,6 +63,16 @@ impl TaskExecutor<agentkit_store::SqliteStore> for Script {
                 http_status: Some(401),
                 retry_safety: RetrySafety::SafeToRetry,
                 ..ExecutionFailure::new("bad credentials")
+            },
+            FailureStyle::NativeIdle => ExecutionFailure {
+                code: Some("native_idle_timeout".into()),
+                retryable: Some(false),
+                ..ExecutionFailure::new("turn exceeded its idle_timeout budget")
+            },
+            FailureStyle::NativeUncertain => ExecutionFailure {
+                code: Some("native_uncertain_outcome".into()),
+                retryable: Some(true),
+                ..ExecutionFailure::new("native turn accepted without a conclusive outcome")
             },
             FailureStyle::RawNetwork => {
                 return Err(EngineError::External {
@@ -164,6 +176,8 @@ async fn terminal_unknown_and_uncertain_effect_failures_never_replay() {
         FailureStyle::Unsafe,
         FailureStyle::Rejected,
         FailureStyle::RawNetwork,
+        FailureStyle::NativeIdle,
+        FailureStyle::NativeUncertain,
     ] {
         let store = SqliteStore::memory(8).unwrap();
         let clock = Arc::new(Clock(AtomicI64::new(1000)));
@@ -179,6 +193,18 @@ async fn terminal_unknown_and_uncertain_effect_failures_never_replay() {
         assert_eq!(task.poison_count, 0);
         assert!(task.dead_lettered_at.is_none());
         assert_eq!(executor.calls.load(Ordering::SeqCst), 1);
+        let expected = match style {
+            FailureStyle::NativeIdle => {
+                Some("native_idle_timeout: turn exceeded its idle_timeout budget")
+            }
+            FailureStyle::NativeUncertain => Some(
+                "uncertain_outcome: native_uncertain_outcome: native turn accepted without a conclusive outcome",
+            ),
+            _ => None,
+        };
+        if let Some(expected) = expected {
+            assert_eq!(task.error.as_deref(), Some(expected));
+        }
     }
 }
 

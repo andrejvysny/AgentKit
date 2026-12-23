@@ -431,6 +431,7 @@ mod tests {
             feature_class: None,
             coding: None,
             advisor_model: None,
+            reasoning_summaries: false,
         }
     }
 

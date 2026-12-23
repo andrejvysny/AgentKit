@@ -15,6 +15,7 @@ pub agentkit_mcp::McpClientError::Cancelled
 pub agentkit_mcp::McpClientError::CircuitOpen
 pub agentkit_mcp::McpClientError::Closed
 pub agentkit_mcp::McpClientError::Configuration
+pub agentkit_mcp::McpClientError::Confinement
 pub agentkit_mcp::McpClientError::Connect
 pub agentkit_mcp::McpClientError::Disconnected
 pub agentkit_mcp::McpClientError::InvalidArguments
@@ -51,6 +52,9 @@ pub enum agentkit_mcp::SettingsCommit<E>
 pub agentkit_mcp::SettingsCommit::Aborted(E)
 pub agentkit_mcp::SettingsCommit::Applied
 pub agentkit_mcp::SettingsCommit::Conflict
+#[non_exhaustive] pub enum agentkit_mcp::StdioConfinement
+pub agentkit_mcp::StdioConfinement::Confined(agentkit_mcp::ConfinedStdio)
+pub agentkit_mcp::StdioConfinement::None
 pub enum agentkit_mcp::TransportConfig
 pub agentkit_mcp::TransportConfig::Http
 pub agentkit_mcp::TransportConfig::Http::headers: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
@@ -76,6 +80,19 @@ pub agentkit_mcp::ClientOptions::max_tools: usize
 pub agentkit_mcp::ClientOptions::request_timeout: core::time::Duration
 impl core::default::Default for agentkit_mcp::ClientOptions
 pub fn agentkit_mcp::ClientOptions::default() -> Self
+pub struct agentkit_mcp::ConfinedConnector
+impl agentkit_mcp::ConfinedConnector
+pub fn agentkit_mcp::ConfinedConnector::confinement_for(&self, &str) -> &agentkit_mcp::StdioConfinement
+pub fn agentkit_mcp::ConfinedConnector::new(alloc::collections::btree::map::BTreeMap<alloc::string::String, agentkit_mcp::StdioConfinement>, agentkit_mcp::StdioConfinement) -> Self
+impl agentkit_mcp::McpConnector for agentkit_mcp::ConfinedConnector
+pub fn agentkit_mcp::ConfinedConnector::connect<'life0, 'async_trait>(&'life0 self, agentkit_mcp::TransportConfig, agentkit_mcp::ClientOptions, tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::rcs::arc::Arc<dyn agentkit_mcp::McpConnection>, agentkit_mcp::McpClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_mcp::ConfinedConnector::connect_named<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, agentkit_mcp::TransportConfig, agentkit_mcp::ClientOptions, tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::rcs::arc::Arc<dyn agentkit_mcp::McpConnection>, agentkit_mcp::McpClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub struct agentkit_mcp::ConfinedStdio
+pub agentkit_mcp::ConfinedStdio::network: bool
+pub agentkit_mcp::ConfinedStdio::readable: alloc::vec::Vec<std::path::PathBuf>
+pub agentkit_mcp::ConfinedStdio::root: std::path::PathBuf
+impl agentkit_mcp::ConfinedStdio
+pub fn agentkit_mcp::ConfinedStdio::new(impl core::convert::Into<std::path::PathBuf>) -> Self
 pub struct agentkit_mcp::ConnectReport
 pub agentkit_mcp::ConnectReport::connected: alloc::vec::Vec<alloc::string::String>
 pub agentkit_mcp::ConnectReport::failed: alloc::vec::Vec<(alloc::string::String, agentkit_mcp::McpClientError)>
@@ -121,6 +138,7 @@ pub async fn agentkit_mcp::McpClient::http_with_headers(&str, core::option::Opti
 pub async fn agentkit_mcp::McpClient::http_with_oauth(&str, http::header::map::HeaderMap, agentkit_mcp::ClientOptions, alloc::rcs::arc::Arc<agentkit_mcp::ManagedOAuthProvider>) -> core::result::Result<Self, agentkit_mcp::McpClientError>
 pub async fn agentkit_mcp::McpClient::list_tools(&self, tokio_util::sync::cancellation_token::CancellationToken) -> core::result::Result<alloc::vec::Vec<rmcp::model::tool::Tool>, agentkit_mcp::McpClientError>
 pub async fn agentkit_mcp::McpClient::stdio(&str, &[alloc::string::String], &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, agentkit_mcp::ClientOptions) -> core::result::Result<Self, agentkit_mcp::McpClientError>
+pub async fn agentkit_mcp::McpClient::stdio_confined(&str, &[alloc::string::String], &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, &agentkit_mcp::StdioConfinement, agentkit_mcp::ClientOptions) -> core::result::Result<Self, agentkit_mcp::McpClientError>
 impl agentkit_mcp::McpConnection for agentkit_mcp::McpClient
 pub fn agentkit_mcp::McpClient::binding(&self) -> core::option::Option<agentkit_mcp::ToolBinding>
 pub fn agentkit_mcp::McpClient::call_tool<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, rmcp::model::JsonObject, tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<rmcp::model::CallToolResult, agentkit_mcp::McpClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
@@ -296,6 +314,9 @@ pub fn agentkit_mcp::McpClient::list_tools<'life0, 'async_trait>(&'life0 self, t
 pub trait agentkit_mcp::McpConnector: core::marker::Send + core::marker::Sync
 pub fn agentkit_mcp::McpConnector::connect<'life0, 'async_trait>(&'life0 self, agentkit_mcp::TransportConfig, agentkit_mcp::ClientOptions, tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::rcs::arc::Arc<dyn agentkit_mcp::McpConnection>, agentkit_mcp::McpClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_mcp::McpConnector::connect_named<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, agentkit_mcp::TransportConfig, agentkit_mcp::ClientOptions, tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::rcs::arc::Arc<dyn agentkit_mcp::McpConnection>, agentkit_mcp::McpClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+impl agentkit_mcp::McpConnector for agentkit_mcp::ConfinedConnector
+pub fn agentkit_mcp::ConfinedConnector::connect<'life0, 'async_trait>(&'life0 self, agentkit_mcp::TransportConfig, agentkit_mcp::ClientOptions, tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::rcs::arc::Arc<dyn agentkit_mcp::McpConnection>, agentkit_mcp::McpClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_mcp::ConfinedConnector::connect_named<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, agentkit_mcp::TransportConfig, agentkit_mcp::ClientOptions, tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::rcs::arc::Arc<dyn agentkit_mcp::McpConnection>, agentkit_mcp::McpClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 impl agentkit_mcp::McpConnector for agentkit_mcp::DefaultConnector
 pub fn agentkit_mcp::DefaultConnector::connect<'life0, 'async_trait>(&'life0 self, agentkit_mcp::TransportConfig, agentkit_mcp::ClientOptions, tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::rcs::arc::Arc<dyn agentkit_mcp::McpConnection>, agentkit_mcp::McpClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn agentkit_mcp::DefaultConnector::connect_named<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, agentkit_mcp::TransportConfig, agentkit_mcp::ClientOptions, tokio_util::sync::cancellation_token::CancellationToken) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::rcs::arc::Arc<dyn agentkit_mcp::McpConnection>, agentkit_mcp::McpClientError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait

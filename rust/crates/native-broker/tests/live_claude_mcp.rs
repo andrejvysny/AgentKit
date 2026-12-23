@@ -202,6 +202,7 @@ async fn run_profile_turn(
         feature_class: None,
         coding: None,
         advisor_model,
+        reasoning_summaries: false,
     };
     let authority = Arc::new(Authority {
         executed: Mutex::new(Vec::new()),

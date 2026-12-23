@@ -95,7 +95,7 @@ fn definition_for(name: &str, roles: &[String], max_await_ms: u64) -> ToolDefini
                             "stop_when":{"type":"string","minLength":1,"description":"The condition that tells the child it is finished."}
                         }},
                     "context_refs":{"type":"array","maxItems":16,
-                        "description":"Context by reference, never pasted. Each entry must be an object with kind and ref (and optional note), never a bare reference string. An output handle is readable by the child; a path must lie inside the workspace; a message id copies at most 4 KiB of that message.",
+                        "description":"Context by reference, never pasted. Each entry must be an object as its item schema describes, never a bare reference string. An output handle is readable by the child; a path must lie inside the workspace; a message id copies at most 4 KiB of that message.",
                         "items":{"type":"object","required":["kind","ref"],"additionalProperties":false,
                             "properties":{
                                 "kind":{"type":"string","enum":RefKind::NAMES,"description":"What the reference points at."},

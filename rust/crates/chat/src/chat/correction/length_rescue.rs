@@ -1,10 +1,17 @@
 //! A reply cut at the output limit before it produced an answer or a tool
 //! call gets one rescue pass: its tools, its history, a nudge to act instead
-//! of plan, and less reasoning. A plain repeat is mostly cut again.
+//! of plan, less reasoning and, when the host authorized one, a higher output
+//! ceiling. A plain repeat is mostly cut again. A rescue cut again settles
+//! the turn as `output_exhausted`.
 use super::empty_after_tools::turn_user;
-use super::{ChatResult, ChatSession, Pass};
+use super::{ChatError, ChatResult, ChatSession, Pass};
 use agentkit_contracts::AiModelEffortChannel;
 use agentkit_core::{ChatRequest, ReasoningEffort, Terminal};
+use agentkit_engine::ExecutionFailure;
+
+/// The failure code of a turn whose length rescue was cut at the output
+/// limit again, before it produced an answer.
+pub(super) const OUTPUT_EXHAUSTED: &str = "output_exhausted";
 
 const RESCUE_NUDGE: &str = "Your last reply reached the output limit before it produced an answer or a tool call, so nothing from it was kept. Do not plan at length again. Take the next single concrete step now: make one tool call, or give the final answer if you already have it.";
 
@@ -63,15 +70,55 @@ impl ChatSession {
         let registry = self.registry.clone();
         let effort = self.base.request.reasoning_effort;
         self.base.request.reasoning_effort = rescue_effort(&self.base.request);
+        // The guard resets the raise when the pass ends, and also when this
+        // future is dropped mid-pass.
+        let raise = self.provider.budget.as_ref().map(|budget| {
+            budget
+                .output_raise
+                .authorize(self.options.length_rescue_max_output_tokens)
+        });
         let next = self
             .run_pass_from(messages, registry, steps, turn_start)
             .await;
-        // Only this pass thinks less; verification passes keep the turn's
-        // own setting.
+        // Only this pass thinks less and may write more; verification passes
+        // keep the turn's own settings.
         self.base.request.reasoning_effort = effort;
+        drop(raise);
         let mut next = next?;
+        if self.output_exhausted(&next) {
+            return Err(ChatError::Failure(exhausted_failure()));
+        }
         next.tool_calls += pass.tool_calls;
         Ok(next)
+    }
+}
+
+impl ChatSession {
+    /// The rescue pass ended like the pass it rescued: cut at the output
+    /// limit before it produced an answer or a tool call. `pass` is the
+    /// rescue pass alone, before the rescued pass's calls are added: a rescue
+    /// that ran tools settles as before (`empty_response`). A stop or an
+    /// interrupt is not this outcome either.
+    fn output_exhausted(&self, pass: &Pass) -> bool {
+        pass.terminal == Terminal::Completed
+            && !pass.suspended
+            && pass.final_empty
+            && pass.tool_calls == 0
+            && pass.finish_reason.as_deref() == Some("length")
+            && !self.context.cancellation.is_cancelled()
+            && !self.context.interruption.is_cancelled()
+    }
+}
+
+/// Not retryable: the turn's tool calls ran, and a replay would run them
+/// again. The task error reads `output_exhausted: <message>`.
+fn exhausted_failure() -> ExecutionFailure {
+    ExecutionFailure {
+        code: Some(OUTPUT_EXHAUSTED.into()),
+        retryable: Some(false),
+        ..ExecutionFailure::new(
+            "The model reached its output limit again after the length rescue, before it produced an answer or a tool call.",
+        )
     }
 }
 

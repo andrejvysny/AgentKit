@@ -20,6 +20,34 @@ pub async fn agentkit_testkit::conformance::admission_receipts::run<T, F, Fut>(F
 pub mod agentkit_testkit::conformance::embedder
 pub const agentkit_testkit::conformance::embedder::CASES: &[&str]
 pub async fn agentkit_testkit::conformance::embedder::run<T, F, Fut>(F) where T: agentkit_memory::ports::Embedder + 'static, F: core::ops::function::Fn() -> Fut, Fut: core::future::future::Future<Output = T>
+pub mod agentkit_testkit::conformance::host_operation_repository
+pub const agentkit_testkit::conformance::host_operation_repository::CASES: &[&str]
+pub async fn agentkit_testkit::conformance::host_operation_repository::run<T, F, Fut>(F) where T: agentkit_hosts::repository::HostOperationRepository + 'static, F: core::ops::function::Fn() -> Fut, Fut: core::future::future::Future<Output = T>
+pub mod agentkit_testkit::conformance::host_transport
+pub mod agentkit_testkit::conformance::host_transport::commands
+pub const agentkit_testkit::conformance::host_transport::commands::APPEND: &str
+pub const agentkit_testkit::conformance::host_transport::commands::BIG: &str
+pub const agentkit_testkit::conformance::host_transport::commands::BIG_BYTES: usize
+pub const agentkit_testkit::conformance::host_transport::commands::EXIT_3: &str
+pub const agentkit_testkit::conformance::host_transport::commands::HELLO: &str
+pub const agentkit_testkit::conformance::host_transport::commands::LINK_IN: &str
+pub const agentkit_testkit::conformance::host_transport::commands::LINK_OUT: &str
+pub const agentkit_testkit::conformance::host_transport::commands::MKDIRS: &str
+pub const agentkit_testkit::conformance::host_transport::commands::PWD: &str
+pub const agentkit_testkit::conformance::host_transport::commands::SLEEP: &str
+pub struct agentkit_testkit::conformance::host_transport::HostHarness
+pub agentkit_testkit::conformance::host_transport::HostHarness::credential: agentkit_hosts::credential::HostCredential
+pub agentkit_testkit::conformance::host_transport::HostHarness::driver: alloc::rcs::arc::Arc<dyn agentkit_testkit::conformance::host_transport::HostDriver>
+pub agentkit_testkit::conformance::host_transport::HostHarness::pin: agentkit_hosts::ids::HostIdentityPin
+pub agentkit_testkit::conformance::host_transport::HostHarness::root: agentkit_hosts::path::RemoteRoot
+pub agentkit_testkit::conformance::host_transport::HostHarness::target: agentkit_hosts::target::HostTarget
+pub agentkit_testkit::conformance::host_transport::HostHarness::transport: alloc::rcs::arc::Arc<dyn agentkit_hosts::transport::HostTransport>
+pub agentkit_testkit::conformance::host_transport::HostHarness::wrong_credential: agentkit_hosts::credential::HostCredential
+pub const agentkit_testkit::conformance::host_transport::CASES: &[&str]
+pub trait agentkit_testkit::conformance::host_transport::HostDriver: core::marker::Send + core::marker::Sync
+pub fn agentkit_testkit::conformance::host_transport::HostDriver::elapse<'life0, 'async_trait>(&'life0 self, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn agentkit_testkit::conformance::host_transport::fake_harness() -> agentkit_testkit::conformance::host_transport::HostHarness
+pub async fn agentkit_testkit::conformance::host_transport::run<F, Fut>(F) where F: core::ops::function::Fn() -> Fut, Fut: core::future::future::Future<Output = agentkit_testkit::conformance::host_transport::HostHarness>
 pub mod agentkit_testkit::conformance::mcp_repository
 pub const agentkit_testkit::conformance::mcp_repository::CASES: &[&str]
 pub const agentkit_testkit::conformance::mcp_repository::CONFIG_KEY: &str
@@ -237,6 +265,14 @@ pub fn agentkit_testkit::scripted::plain_chat_target(&str) -> agentkit_native::t
 pub fn agentkit_testkit::scripted::scripted_turn_input() -> agentkit_native::ports::TurnInput
 pub fn agentkit_testkit::scripted::supported() -> agentkit_native::capability::CapabilityState
 pub fn agentkit_testkit::scripted::unsupported(&str) -> agentkit_native::capability::CapabilityState
+pub enum agentkit_testkit::HostEffect
+pub agentkit_testkit::HostEffect::Append(alloc::string::String, alloc::vec::Vec<u8>)
+pub agentkit_testkit::HostEffect::Mkdir(alloc::string::String)
+pub agentkit_testkit::HostEffect::Symlink(alloc::string::String, alloc::string::String)
+pub enum agentkit_testkit::HostProgramEnd
+pub agentkit_testkit::HostProgramEnd::Exit(i32)
+pub agentkit_testkit::HostProgramEnd::Hang
+pub agentkit_testkit::HostProgramEnd::Signal(i32)
 pub enum agentkit_testkit::InMemoryMcpConfigRepositoryError
 pub agentkit_testkit::InMemoryMcpConfigRepositoryError::Environmental(&'static str)
 impl agentkit_engine::repository::RepositoryFault for agentkit_testkit::InMemoryMcpConfigRepositoryError
@@ -320,6 +356,41 @@ pub agentkit_testkit::ProgramEnd::Signal(i32)
 pub enum agentkit_testkit::ReceiptRefusal
 pub agentkit_testkit::ReceiptRefusal::NotUncertain
 pub agentkit_testkit::ReceiptRefusal::RunActive
+pub struct agentkit_testkit::FakeHostConfig
+pub agentkit_testkit::FakeHostConfig::authorized_key: alloc::vec::Vec<u8>
+pub agentkit_testkit::FakeHostConfig::hostname: alloc::string::String
+pub agentkit_testkit::FakeHostConfig::key: agentkit_hosts::ids::HostIdentityPin
+pub agentkit_testkit::FakeHostConfig::username: alloc::string::String
+pub struct agentkit_testkit::FakeHostTransport
+impl agentkit_testkit::FakeHostTransport
+pub fn agentkit_testkit::FakeHostTransport::add_host(&self, agentkit_testkit::FakeHostConfig)
+pub fn agentkit_testkit::FakeHostTransport::close_sessions(&self)
+pub fn agentkit_testkit::FakeHostTransport::connects(&self) -> u64
+pub fn agentkit_testkit::FakeHostTransport::drop_link_after_next_dispatch(&self)
+pub fn agentkit_testkit::FakeHostTransport::drop_link_before_next_dispatch(&self)
+pub fn agentkit_testkit::FakeHostTransport::elapse(&self, u64)
+pub fn agentkit_testkit::FakeHostTransport::forget_operation(&self, &str, &agentkit_hosts::ids::OperationId)
+pub fn agentkit_testkit::FakeHostTransport::mkdir(&self, &str, &str)
+pub fn agentkit_testkit::FakeHostTransport::new() -> Self
+pub fn agentkit_testkit::FakeHostTransport::open_sessions(&self) -> alloc::vec::Vec<u64>
+pub fn agentkit_testkit::FakeHostTransport::rotate_host_key(&self, &str, agentkit_hosts::ids::HostIdentityPin)
+pub fn agentkit_testkit::FakeHostTransport::script(&self, &str, &str, agentkit_testkit::HostProgram)
+pub fn agentkit_testkit::FakeHostTransport::set_reachable(&self, &str, bool)
+pub fn agentkit_testkit::FakeHostTransport::started_commands(&self) -> u64
+impl agentkit_hosts::transport::HostTransport for agentkit_testkit::FakeHostTransport
+pub fn agentkit_testkit::FakeHostTransport::cancel<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostSession, &'life2 agentkit_hosts::ids::OperationId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), agentkit_hosts::error::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_testkit::FakeHostTransport::connect<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostTarget, &'life2 agentkit_hosts::ids::HostIdentityPin, agentkit_hosts::credential::HostCredential) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::target::HostSession, agentkit_hosts::error::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_testkit::FakeHostTransport::describe(&self) -> agentkit_hosts::target::HostDescriptor
+pub fn agentkit_testkit::FakeHostTransport::disconnect<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostSession) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_testkit::FakeHostTransport::dispatch<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostSession, &'life2 agentkit_hosts::command::CommandRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::command::DispatchAck, agentkit_hosts::error::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_testkit::FakeHostTransport::find<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostSession, &'life2 agentkit_hosts::files::FindFiles) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::files::FoundFiles, agentkit_hosts::error::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_testkit::FakeHostTransport::list<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostSession, &'life2 agentkit_hosts::files::ListEntries) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::files::Listing, agentkit_hosts::error::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_testkit::FakeHostTransport::observe<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostSession, &'life2 agentkit_hosts::ids::OperationId, u64, u64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::command::Observation, agentkit_hosts::error::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_testkit::FakeHostTransport::probe<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostTarget) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::target::PresentedHostKey, agentkit_hosts::error::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_testkit::FakeHostTransport::read_file<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostSession, &'life2 agentkit_hosts::files::ReadFile) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::files::FileChunk, agentkit_hosts::error::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_testkit::FakeHostTransport::search<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostSession, &'life2 agentkit_hosts::files::SearchFiles) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::files::SearchOutput, agentkit_hosts::error::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
+pub fn agentkit_testkit::FakeHostTransport::stat<'life0, 'life1, 'life2, 'life3, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostSession, &'life2 agentkit_hosts::path::RemoteRoot, &'life3 agentkit_hosts::path::RelPath) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::files::FileStat, agentkit_hosts::error::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait, 'life3: 'async_trait
+pub fn agentkit_testkit::FakeHostTransport::write_file<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::target::HostSession, &'life2 agentkit_hosts::files::WriteFile) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::files::WriteReceipt, agentkit_hosts::error::HostError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub struct agentkit_testkit::FakeSandboxBackend
 impl agentkit_testkit::FakeSandboxBackend
 pub fn agentkit_testkit::FakeSandboxBackend::advance(&self, u64)
@@ -388,6 +459,13 @@ pub fn agentkit_testkit::HashEmbedder::embed_query<'life0, 'life1, 'async_trait>
 pub fn agentkit_testkit::HashEmbedder::spec(&self) -> &agentkit_memory::retrieval::ModelSpec
 impl core::default::Default for agentkit_testkit::HashEmbedder
 pub fn agentkit_testkit::HashEmbedder::default() -> Self
+pub struct agentkit_testkit::HostProgram
+pub agentkit_testkit::HostProgram::effects: alloc::vec::Vec<agentkit_testkit::HostEffect>
+pub agentkit_testkit::HostProgram::end: agentkit_testkit::HostProgramEnd
+pub agentkit_testkit::HostProgram::output: alloc::vec::Vec<u8>
+pub agentkit_testkit::HostProgram::print_cwd: bool
+impl agentkit_testkit::HostProgram
+pub fn agentkit_testkit::HostProgram::exits(impl core::convert::Into<alloc::vec::Vec<u8>>, i32) -> Self
 pub struct agentkit_testkit::InMemoryAdmissionRepository
 impl agentkit_testkit::InMemoryAdmissionRepository
 pub fn agentkit_testkit::InMemoryAdmissionRepository::new() -> Self
@@ -398,6 +476,14 @@ pub fn agentkit_testkit::InMemoryAdmissionRepository::admission_snapshot<'life0,
 pub fn agentkit_testkit::InMemoryAdmissionRepository::extend_admission<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, i64, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<bool, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn agentkit_testkit::InMemoryAdmissionRepository::pause_connection<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 str, i64, &'life2 str, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<i64, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub fn agentkit_testkit::InMemoryAdmissionRepository::release_admission<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 str, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<bool, Self::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub struct agentkit_testkit::InMemoryHostOperationRepository
+impl agentkit_testkit::InMemoryHostOperationRepository
+pub fn agentkit_testkit::InMemoryHostOperationRepository::new() -> Self
+impl agentkit_hosts::repository::HostOperationRepository for agentkit_testkit::InMemoryHostOperationRepository
+pub fn agentkit_testkit::InMemoryHostOperationRepository::insert_operation<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::operation::NewOperation, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::operation::InsertOutcome, agentkit_hosts::error::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_testkit::InMemoryHostOperationRepository::open_operations<'life0, 'life1, 'async_trait>(&'life0 self, core::option::Option<&'life1 agentkit_hosts::ids::HostId>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<agentkit_hosts::operation::HostOperation>, agentkit_hosts::error::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_testkit::InMemoryHostOperationRepository::operation<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::ids::OperationId) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<agentkit_hosts::operation::HostOperation>, agentkit_hosts::error::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn agentkit_testkit::InMemoryHostOperationRepository::update_operation<'life0, 'life1, 'life2, 'async_trait>(&'life0 self, &'life1 agentkit_hosts::ids::OperationId, &'life2 agentkit_hosts::operation::OperationUpdate, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<agentkit_hosts::operation::HostOperation, agentkit_hosts::error::RepositoryError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait, 'life2: 'async_trait
 pub struct agentkit_testkit::InMemoryMcpConfigFixture
 impl agentkit_testkit::InMemoryMcpConfigFixture
 pub fn agentkit_testkit::InMemoryMcpConfigFixture::new() -> Self
@@ -689,6 +775,7 @@ pub const agentkit_testkit::PROVIDER_CAPABILITIES_NAMESPACE: &str
 pub const agentkit_testkit::SCRIPTED_BACKEND_ID: &str
 pub const agentkit_testkit::SCRIPTED_OBSERVED_MODEL: &str
 pub const agentkit_testkit::SCRIPTED_VERSION: &str
+pub const agentkit_testkit::UNSCRIPTED_COMMAND_EXIT: i32
 pub const agentkit_testkit::UNSCRIPTED_EXIT: i32
 pub fn agentkit_testkit::plain_chat_target(&str) -> agentkit_native::target::NativeExecutionTarget
 pub fn agentkit_testkit::scripted_turn_input() -> agentkit_native::ports::TurnInput

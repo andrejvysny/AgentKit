@@ -812,6 +812,9 @@ impl agentkit_core::Tool for ReceiptedTool {
     fn prepares_arguments(&self) -> bool {
         self.tool.prepares_arguments()
     }
+    fn prepared_input_schema(&self) -> Option<Value> {
+        self.tool.prepared_input_schema()
+    }
     async fn prepare_arguments(
         &self,
         context: ToolContext,

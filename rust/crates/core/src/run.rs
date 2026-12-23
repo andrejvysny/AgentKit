@@ -42,8 +42,13 @@ fn normalize_literal_write_call(
     if encoding.as_str() != Some("angle-escape-v1") {
         return Err("content_encoding must be the advertised angle-escape-v1 encoding".into());
     }
-    match object.get_mut("content") {
-        Some(Value::String(content)) => {
+    let field = if object.contains_key("segments") {
+        "segments"
+    } else {
+        "content"
+    };
+    match object.get_mut(field) {
+        Some(Value::String(content)) if field == "content" => {
             let decoded = decode_angle_escaped_literal(content)?;
             object.insert("content".into(), Value::String(decoded));
         }
@@ -62,9 +67,7 @@ fn normalize_literal_write_call(
             }
         }
         _ => {
-            return Err(
-                "content must be a string or segment array when content_encoding is set".into(),
-            );
+            return Err("content or segments must be present when content_encoding is set".into());
         }
     }
     call.arguments_json = crate::envelope::stringify(&args);
@@ -80,7 +83,33 @@ impl State {
         registry: &ToolRegistry,
         call: &mut ToolCall,
     ) -> Result<bool, CoreError> {
-        let Some(tool) = registry.get(&call.name) else {
+        if registry.meta_active()
+            && let Some(mut inner) = crate::unwrap_tool_call(call)
+        {
+            let decoded = normalize_literal_write_call(registry, &mut inner)
+                .map_err(|message| CoreError::new("invalid_arguments", &message))?;
+            let prepared = self
+                .prepare_registered_arguments(registry, &mut inner)
+                .await?;
+            if decoded || prepared {
+                let mut outer = agentkit_contracts::parse_javascript_json(&call.arguments_json)
+                    .map_err(|error| CoreError::new("bad_args", &error.to_string()))?;
+                outer["arguments"] =
+                    agentkit_contracts::parse_javascript_json(&inner.arguments_json)
+                        .map_err(|error| CoreError::new("bad_args", &error.to_string()))?;
+                call.arguments_json = crate::envelope::stringify(&outer);
+            }
+            return Ok(decoded || prepared);
+        }
+        self.prepare_registered_arguments(registry, call).await
+    }
+
+    async fn prepare_registered_arguments(
+        &self,
+        registry: &ToolRegistry,
+        call: &mut ToolCall,
+    ) -> Result<bool, CoreError> {
+        let Some(tool) = registry.get(&registry.canonical_name(&call.name)) else {
             return Ok(false);
         };
         if !tool.prepares_arguments() {
@@ -1031,9 +1060,9 @@ impl State {
                         let Some(object) = value.as_object_mut() else {
                             continue;
                         };
-                        if object.get("name").and_then(Value::as_str) != Some("write_file") {
+                        let Some(name) = object.get("name").and_then(Value::as_str) else {
                             continue;
-                        }
+                        };
                         let Some(arguments_json) =
                             object.get("argumentsJson").and_then(Value::as_str)
                         else {
@@ -1045,19 +1074,13 @@ impl State {
                                 .and_then(Value::as_str)
                                 .unwrap_or_default()
                                 .into(),
-                            name: "write_file".into(),
+                            name: name.into(),
                             arguments_json: arguments_json.into(),
                         };
-                        if normalize_literal_write_call(registry, &mut call)
-                            .is_ok_and(|changed| changed)
-                        {
-                            object
-                                .insert("argumentsJson".into(), call.arguments_json.clone().into());
-                        }
-                        if self
-                            .prepare_call_arguments(registry, &mut call)
-                            .await
-                            .is_ok()
+                        if let Ok(decoded) = normalize_literal_write_call(registry, &mut call)
+                            && let Ok(prepared) =
+                                self.prepare_call_arguments(registry, &mut call).await
+                            && (decoded || prepared)
                         {
                             object.insert("argumentsJson".into(), call.arguments_json.into());
                         }
@@ -1190,6 +1213,7 @@ impl State {
         self.emit("run.progress", json!({"phase":phase,"step":self.iteration}))
             .await
     }
+    #[allow(clippy::too_many_arguments)]
     async fn tools(
         &mut self,
         registry: &ToolRegistry,

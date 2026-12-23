@@ -257,12 +257,11 @@ impl PackEnv {
                         && read.get("lines").and_then(Value::as_u64)
                             == Some(crate::truncate::split_lines(&snapshot.text).len() as u64)
                 })
-        }) {
-            if let Some(entry) = cache.entries.remove(index) {
-                let result = entry.1.clone();
-                cache.entries.push_front(entry);
-                return Ok(result);
-            }
+        }) && let Some(entry) = cache.entries.remove(index)
+        {
+            let result = entry.1.clone();
+            cache.entries.push_front(entry);
+            return Ok(result);
         }
         // A partial, masked, clipped or otherwise stale result is not enough
         // to retain source bytes for a later write proposal.
@@ -417,6 +416,9 @@ struct WrappedTool {
     definition: ToolDefinition,
     body: BoxBody,
     preparer: Option<BoxPreparer>,
+    /// The argument shape `preparer` produces, when it differs from the
+    /// model-facing `definition.input_schema`.
+    prepared_schema: Option<Value>,
     /// The tool's real execution environment (workspace root, sandbox and
     /// network policy, runner selection): the durable receipt binds to it
     /// so a recorded result replays only for the SAME environment. `None`
@@ -517,6 +519,10 @@ impl Tool for WrappedTool {
 
     fn prepares_arguments(&self) -> bool {
         self.preparer.is_some()
+    }
+
+    fn prepared_input_schema(&self) -> Option<Value> {
+        self.prepared_schema.clone()
     }
 
     async fn prepare_arguments(
@@ -651,8 +657,11 @@ where
 /// Defines a tool with a pure, tool-owned argument preparation step. The
 /// preparer may only use already-visible context and must not perform I/O or
 /// other effects; effects belong in `run` after authorization.
+/// `prepared_schema` describes what the preparer returns, which the model
+/// never sees.
 pub fn define_tool_with_preparer<P, PFut, F, Fut>(
     spec: ToolSpec,
+    prepared_schema: Value,
     prepare: P,
     run: F,
 ) -> Arc<dyn Tool>
@@ -662,14 +671,8 @@ where
     F: Fn(ToolContext, Value) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<Outcome, CodingError>> + Send + 'static,
 {
-    build_tool(
-        spec,
-        None,
-        Some(Arc::new(move |context, input| {
-            Box::pin(prepare(context, input))
-        })),
-        run,
-    )
+    let preparer: BoxPreparer = Arc::new(move |context, input| Box::pin(prepare(context, input)));
+    build_tool(spec, None, Some((preparer, prepared_schema)), run)
 }
 
 /// As `define_tool`, but the tool declares the real environment its effect
@@ -692,7 +695,7 @@ where
 fn build_tool<F, Fut>(
     spec: ToolSpec,
     effect_context: Option<Value>,
-    preparer: Option<BoxPreparer>,
+    preparer: Option<(BoxPreparer, Value)>,
     run: F,
 ) -> Arc<dyn Tool>
 where
@@ -728,10 +731,15 @@ where
             }
         })
     });
+    let (preparer, prepared_schema) = match preparer {
+        Some((preparer, schema)) => (Some(preparer), Some(schema)),
+        None => (None, None),
+    };
     Arc::new(WrappedTool {
         definition,
         body,
         preparer,
+        prepared_schema,
         effect_context,
         constraints: spec.constraints,
         aliases,

@@ -310,7 +310,9 @@ export type AiRunToolFailedEvent = Static<typeof AiRunToolFailedEventSchema>;
  *   (`empty_after_tools`: asked once to continue, with its tools and only the
  *   steps it has left), after a reply cut at the output limit before it gave
  *   an answer or a tool call (`length_rescue`: asked once, with its tools, to
- *   take one concrete step at a lower reasoning effort), and once more per
+ *   take one concrete step at a lower reasoning effort and, when the host
+ *   authorized a ceiling, a higher output limit; cut again, the run fails with
+ *   `errorCode: "output_exhausted"`), and once more per
  *   correction round (`correction`), and
  *   each pass writes its own `run.started` … terminal pair onto the same log.
  *   This warning is the boundary between them: `data.pass` is the 1-based
@@ -318,6 +320,9 @@ export type AiRunToolFailedEvent = Static<typeof AiRunToolFailedEventSchema>;
  *   "empty_response" | "empty_after_tools" | "length_rescue" | "correction"`. A consumer must treat the run as LIVE again — the terminal
  *   event it just saw belonged to the previous pass — and RESET the text it has
  *   streamed so far, mirroring the host's own reset of the stored answer.
+ *   `data.keepsToolWork: true` (`empty_after_tools`, `length_rescue`,
+ *   `correction`) says the earlier passes' tool calls ran and stay part of the
+ *   turn: keep their tool rows and reset only the text.
  * - `hook_timeout` — host-emitted: one of the host's own hooks
  *   (`ContextProvider`, `AttachmentResolver`, `ToolSetContributor.contribute`,
  *   `VerificationHook`) did not answer inside its deadline, so the turn went on
@@ -368,8 +373,15 @@ export type AiRunToolFailedEvent = Static<typeof AiRunToolFailedEventSchema>;
  *   `length` cut in a turn that has tools; after tool use, when the
  *   final reply is empty on a `stop` or `length` end, after one re-ask with
  *   tools (`retry_pass` reason `empty_after_tools` for `stop`, `length_rescue`
- *   for `length`; none when the budget has no room for it).
+ *   for `length`; none when the budget has no room for it). A length rescue
+ *   cut at the limit again fails the run (`output_exhausted`) instead.
  *   Never for a step-limit (`max_iterations`) or `repeated_failure` end.
+ * - `intent_without_action` — emitted by the Rust chat host, measure only: the
+ *   turn had tools, made no tool call, and the final sentence of its final
+ *   reply (a `stop` end) announces an operation on the environment ("Let me
+ *   check the logs.", "Najprv vytvorím scénu…") that nothing ran. Not re-asked; a consumer may offer the user a
+ *   Continue action. Questions, offers, refusals and replies that wait for
+ *   the user are not reported.
  * - `emulated_tool_call` — host-emitted. The runtime does not produce it, but
  *   hosts layering their own provider adapters on top of this contract do, so
  *   it is part of the shared vocabulary.
@@ -421,7 +433,8 @@ export type AiRunWarningCode =
   | "prefix_refrozen"
   | "repeated_failure"
   | "finish_normalized"
-  | "quoted_call_refused";
+  | "quoted_call_refused"
+  | "intent_without_action";
 
 export const AiRunWarningEventSchema = Type.Object({
   type: Type.Literal("run.warning"),

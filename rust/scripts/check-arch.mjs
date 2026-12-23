@@ -87,6 +87,7 @@ const LAYERS = {
   "agentkit-memory": 3,
   "agentkit-native-exec": 3,
   "agentkit-workspaces": 3,
+  "agentkit-hosts": 3,
   "agentkit-screen": 3,
   "agentkit-store": 4,
   "agentkit-providers": 4,
@@ -142,6 +143,7 @@ const CONTEXT_DEPS = {
   "agentkit-memory": ["agentkit-engine", "agentkit-sessions"],
   "agentkit-native-exec": ["agentkit-engine", "agentkit-sessions"],
   "agentkit-workspaces": ["agentkit-engine"],
+  "agentkit-hosts": [],
 };
 const SKIP_DIRS = new Set(["tests", "benches", "examples", "target"]);
 // R5 (G1): a static is process-global mutable state when its type has

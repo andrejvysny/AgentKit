@@ -46,6 +46,14 @@
 //!    "tool_use_id":S,..}]},"session_id":S,"parent_tool_use_id":S?}`
 //! * `{"type":"stream_event","event":{"type":"content_block_delta",
 //!    "delta":{"type":"text_delta","text":S}},...}` with partial messages
+//! * `{"type":"stream_event","event":{"type":"content_block_delta",
+//!    "index":N,"delta":{"type":"thinking_delta","thinking":S}},...}` —
+//!   root reasoning streamed when the launch pins `showThinkingSummaries`
+//!   (seen live on 2.1.353; empty while it is off). Each non-empty delta is
+//!   a [`NativeEvent::ReasoningDelta`]; the complete `thinking` block of
+//!   the same message then adds only what the deltas did not carry, so no
+//!   reasoning is emitted twice. Empty thinking (the signature alone) is
+//!   never an event; `signature_delta` is ignored
 //! * `{"type":"system","subtype":"api_retry","attempt":N,"max_retries":N,
 //!    "error":S|null,...}`
 //! * `{"type":"system","subtype":"permission_denied","tool_name":S?}`
@@ -149,6 +157,18 @@ struct TextSegment {
     message_id: Option<String>,
 }
 
+/// One root thinking block seen on the partial-message stream: the message
+/// it opened in and the text its `thinking_delta`s carried so far. The
+/// complete `thinking` block claims it, so text already streamed is never
+/// emitted twice.
+#[derive(Clone, Debug)]
+struct StreamedThinking {
+    message_id: Option<String>,
+    /// Content index from `content_block_start`/`content_block_delta`.
+    index: Option<u64>,
+    text: String,
+}
+
 /// Incremental decoder from framed stdout lines to normalized events.
 ///
 /// Text accumulation rule (AGENTKIT-111, segment model): the user-visible
@@ -194,6 +214,11 @@ pub struct ClaudeStreamAdapter {
     /// `tool_result` (which carries no name) can be labelled. FIFO-bounded
     /// at [`MAX_TOOL_NAMES`]; root and child scopes alike.
     tool_names: std::collections::VecDeque<(String, String)>,
+    /// Root thinking blocks streamed but not yet claimed by their complete
+    /// block, oldest first. Cleared at each `message_start` (and the current
+    /// message's blocks at each `api_retry`); bounded at
+    /// [`MAX_STREAMED_THINKING`].
+    streamed_thinking: std::collections::VecDeque<StreamedThinking>,
 }
 
 /// Maps the init frame's `apiKeySource` to an auth route. Spikes on CLI
@@ -371,6 +396,95 @@ impl ClaudeStreamAdapter {
             self.redacted_thinking_dropped += 1;
         }
     }
+
+    /// Open a root thinking block seen on the stream.
+    fn open_streamed_thinking(&mut self, index: Option<u64>) {
+        if self.streamed_thinking.len() >= MAX_STREAMED_THINKING {
+            self.streamed_thinking.pop_front();
+        }
+        self.streamed_thinking.push_back(StreamedThinking {
+            message_id: self.current_message_id.clone(),
+            index,
+            text: String::new(),
+        });
+    }
+
+    /// Record a root `thinking_delta`; returns the reasoning to emit (none
+    /// for the empty deltas the CLI streams while summaries are off).
+    fn record_thinking_delta(&mut self, index: Option<u64>, text: &str) -> Option<NativeEvent> {
+        // The block is identified by (message, index), not by its position:
+        // another block of the message may have opened since.
+        let open = self
+            .streamed_thinking
+            .iter()
+            .rposition(|block| block.index == index && block.message_id == self.current_message_id);
+        let at = match open {
+            Some(at) => at,
+            None => {
+                // A delta without its `content_block_start`: open the block here.
+                self.open_streamed_thinking(index);
+                self.streamed_thinking.len() - 1
+            }
+        };
+        if text.is_empty() {
+            return None;
+        }
+        self.streamed_thinking[at].text.push_str(text);
+        Some(NativeEvent::ReasoningDelta {
+            text: text.to_owned(),
+        })
+    }
+
+    /// Reasoning a complete root `thinking` block adds to what its streamed
+    /// deltas already emitted: all of it when nothing was streamed, the
+    /// missing remainder when the deltas are a prefix, nothing when they
+    /// cover it. Text that diverged from the deltas is not re-emitted
+    /// (counted instead): the reader has already seen the streamed version.
+    ///
+    /// A streamed block belongs to the complete block when their message
+    /// ids are equal (both absent counts as equal). When exactly one side
+    /// has an id, identity is unproven: the streamed block is claimed only
+    /// when its text is a prefix of the complete text, so the reader gets
+    /// the rest once; otherwise nothing is claimed and the complete text is
+    /// emitted whole, as without streaming.
+    fn complete_thinking(&mut self, text: String, message_id: Option<&str>) -> Option<String> {
+        let same_message = self
+            .streamed_thinking
+            .iter()
+            .position(|block| block.message_id.as_deref() == message_id);
+        let unproven_prefix = || {
+            self.streamed_thinking.iter().position(|block| {
+                block.message_id.is_none() != message_id.is_none()
+                    && !block.text.is_empty()
+                    && text.starts_with(block.text.as_str())
+            })
+        };
+        let claimed = same_message
+            .or_else(unproven_prefix)
+            .and_then(|at| self.streamed_thinking.remove(at));
+        let remainder = match claimed {
+            None => text,
+            Some(block) => match text.strip_prefix(block.text.as_str()) {
+                Some(rest) => rest.to_owned(),
+                None => {
+                    self.note_ignored("thinking:diverged".to_owned());
+                    String::new()
+                }
+            },
+        };
+        (!remainder.is_empty()).then_some(remainder)
+    }
+
+    /// An `api_retry` abandons the in-flight request: its streamed thinking
+    /// can no longer be completed, and the retried attempt's complete block
+    /// must not be deduplicated against it. Whether every retried attempt
+    /// opens with its own `message_start` (which clears this too) is not
+    /// established from a capture, so the retry clears it itself.
+    fn abandon_streamed_thinking(&mut self) {
+        let current = self.current_message_id.clone();
+        self.streamed_thinking
+            .retain(|block| block.message_id != current);
+    }
 }
 
 impl StreamFrameAdapter for ClaudeStreamAdapter {
@@ -467,7 +581,11 @@ impl ClaudeStreamAdapter {
             })?;
         match subtype {
             "init" => self.on_init(frame),
-            "api_retry" => on_api_retry(frame),
+            "api_retry" => {
+                let events = on_api_retry(frame)?;
+                self.abandon_streamed_thinking();
+                Ok(events)
+            }
             // Documented progress metadata: the vendor's current stream
             // status (`"compacting"` or null = cleared) and the compaction
             // boundary marker. Never terminal-affecting (AGENTKIT-111).
@@ -646,8 +764,17 @@ impl ClaudeStreamAdapter {
                             violation("thinking_missing_text", "thinking block without text")
                         })?
                         .to_owned();
+                    // Child-scoped reasoning stays in its substream. Empty
+                    // text (summaries off: only the signature is shared) is
+                    // not an event.
                     if parent.is_none() {
-                        events.push(NativeEvent::ReasoningDelta { text });
+                        let message_id = frame
+                            .get("message")
+                            .and_then(|m| m.get("id"))
+                            .and_then(Value::as_str);
+                        if let Some(text) = self.complete_thinking(text, message_id) {
+                            events.push(NativeEvent::ReasoningDelta { text });
+                        }
                     }
                 }
                 // Public SDK withheld-reasoning block (review round-4 F9):
@@ -775,10 +902,27 @@ impl ClaudeStreamAdapter {
                 "stream_event event without string type",
             ));
         };
-        if event_type != "content_block_delta" {
-            // message_start / content_block_start / stop / message_delta /
-            // message_stop: framing metadata, ignored.
-            return Ok(Vec::new());
+        let index = event.get("index").and_then(Value::as_u64);
+        match event_type {
+            "message_start" => {
+                // A new message: unclaimed blocks of the previous one can
+                // no longer be completed.
+                self.streamed_thinking.clear();
+                return Ok(Vec::new());
+            }
+            "content_block_start" => {
+                let block_type = event
+                    .get("content_block")
+                    .and_then(|b| b.get("type"))
+                    .and_then(Value::as_str);
+                if block_type == Some("thinking") {
+                    self.open_streamed_thinking(index);
+                }
+                return Ok(Vec::new());
+            }
+            "content_block_delta" => {}
+            // stop / message_delta / message_stop: framing metadata.
+            _ => return Ok(Vec::new()),
         }
         let delta = event
             .get("delta")
@@ -792,10 +936,23 @@ impl ClaudeStreamAdapter {
                 "content_block_delta without delta type",
             )
         })?;
+        if delta_type == "thinking_delta" {
+            // Root reasoning summary text (`showThinkingSummaries`). A
+            // malformed delta is counted, never fatal: the complete block
+            // still carries the reasoning.
+            let Some(text) = delta.get("thinking").and_then(Value::as_str) else {
+                self.note_ignored("delta:thinking_delta".to_owned());
+                return Ok(Vec::new());
+            };
+            return Ok(self
+                .record_thinking_delta(index, text)
+                .into_iter()
+                .collect());
+        }
         if delta_type != "text_delta" {
-            // thinking_delta / input_json_delta / signature_delta and any
-            // future delta kinds: the authoritative complete frames carry
-            // this content; ignored.
+            // input_json_delta / signature_delta and any future delta
+            // kinds: the authoritative complete frames carry this content;
+            // ignored.
             return Ok(Vec::new());
         }
         let text = delta.get("text").and_then(Value::as_str).ok_or_else(|| {
@@ -1170,6 +1327,8 @@ const MAX_ERROR_DETAIL_CHARS: usize = 300;
 const MAX_IGNORED_KEYS: usize = 32;
 /// Cap on remembered `tool_use_id -> name` pairs.
 const MAX_TOOL_NAMES: usize = 256;
+/// Cap on streamed root thinking blocks awaiting their complete block.
+const MAX_STREAMED_THINKING: usize = 16;
 /// Cap on the textual tool result carried by a `ToolObservation`.
 const MAX_TOOL_RESULT_BYTES: usize = 16 * 1024;
 /// Appended when a tool result was clipped.
@@ -1749,6 +1908,9 @@ fn classify_result(ev: &ResultEvidence) -> FailureClass {
 
 #[cfg(test)]
 mod advisor_tests;
+
+#[cfg(test)]
+mod thinking_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,9 +1,9 @@
-# ADR 0055: Sandbox protocol v3 compatibility boundary
+# ADR 0060: Sandbox protocol v3 compatibility boundary
 
 Status: proposed, implements B01 and B02 on 2026-12-13.
 Amends [ADR 0038, decision 16](0038-agent-sandbox-workspaces.md),
 [ADR 0039](0039-sandbox-track-b-server-backend.md), and
-[ADR 0054](0054-sandbox-dispatch-fencing.md).
+[ADR 0059](0059-sandbox-dispatch-fencing.md).
 
 ## Context
 
@@ -16,7 +16,7 @@ feature branch's exec and write messages do not carry the v2 fencing fields.
 ## Decision
 
 B02 uses protocol v3 for the reviewed fencing contract already implemented by
-ADR 0054. The guest and adapter must report exactly v3 in `hello`. Every launcher
+ADR 0059. The guest and adapter must report exactly v3 in `hello`. Every launcher
 request carries a `v3_`-prefixed type tag. An older client cannot name one
 of these tags, and an older launcher rejects them as unknown before the
 request can run. There is no downgrade or compatibility mode.

@@ -4,6 +4,10 @@ use agentkit_core::{
     ChatMessage, ChatRequest, CoreError, ModelFacts, ProfileQuery, ToolLane, resolve_profile,
 };
 use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 const FRAMING_HEADROOM: u64 = 256;
 const RECOVERY_PROFILE: &str = "qwen4-35b-a3b-openrouter";
@@ -17,6 +21,37 @@ pub(crate) struct ContextBudget {
     /// The session's calibration factor for this model (roadmap 2.5): the
     /// estimate E is `rho * chars / 4`. 1 until a request has been observed.
     pub(super) rho: f64,
+    /// An output ceiling the turn authorized for its current pass (the
+    /// length rescue). Shared by the clones of this turn's budget.
+    pub(super) output_raise: Arc<OutputRaise>,
+}
+
+/// The ceiling a length rescue authorizes for the requests of its pass.
+/// Zero means none: requests keep the turn's initial output allowance.
+#[derive(Default)]
+pub(crate) struct OutputRaise(AtomicU64);
+
+impl OutputRaise {
+    /// Authorizes `ceiling` until the returned guard drops. The guard resets
+    /// the raise also when the pass's future is dropped (cancelled), so no
+    /// later request of the turn inherits it.
+    pub(crate) fn authorize(self: &Arc<Self>, ceiling: Option<u64>) -> OutputRaiseGuard {
+        self.0.store(ceiling.unwrap_or(0), Ordering::SeqCst);
+        OutputRaiseGuard(Arc::clone(self))
+    }
+    fn ceiling(&self) -> Option<u64> {
+        Some(self.0.load(Ordering::SeqCst)).filter(|ceiling| *ceiling > 0)
+    }
+}
+
+/// Clears an [`OutputRaise`] when dropped.
+#[must_use = "the raise is cleared when the guard drops"]
+pub(crate) struct OutputRaiseGuard(Arc<OutputRaise>);
+
+impl Drop for OutputRaiseGuard {
+    fn drop(&mut self) {
+        self.0.0.store(0, Ordering::SeqCst);
+    }
 }
 
 /// A native connection snapshot binds model metadata independently of live catalogs.
@@ -180,6 +215,7 @@ impl ContextBudget {
             reserve,
             explicit_reserve: explicit_reserve.is_some(),
             rho,
+            output_raise: Arc::default(),
         }))
     }
 
@@ -343,12 +379,12 @@ impl ContextBudget {
         }
         let budget = self.window as i128 - reserve as i128 - tools as i128 - extra as i128;
         let available = self.window.saturating_sub(estimated).saturating_sub(extra);
-        let output = input
+        let allowance = input
             .max_output_tokens
             .unwrap_or(reserve)
             .min(reserve)
             .min(available);
-        if i128::from(messages) > budget || output == 0 {
+        if i128::from(messages) > budget || allowance == 0 {
             return Err(CoreError::new(
                 "context_overflow",
                 &format!(
@@ -358,6 +394,15 @@ impl ContextBudget {
             ));
         }
         let forwards_limit = input.max_output_tokens.is_some() || implicit_limit;
+        // The raise must fit what the server will count, not the raw
+        // chars/4 estimate: charge calibration and any observed usage.
+        let calibrated = ((estimated as f64) * self.rho.max(1.0)).ceil() as u64;
+        let prompt = calibrated.max(observed_estimate.unwrap_or(0));
+        let room = self.window.saturating_sub(prompt).saturating_sub(extra);
+        let raised = forwards_limit
+            .then(|| self.raised_output(input, allowance, room))
+            .flatten();
+        let output = raised.unwrap_or(allowance);
         if forwards_limit {
             input.max_output_tokens = Some(output);
         }
@@ -370,12 +415,38 @@ impl ContextBudget {
         if forwards_limit {
             admission["maxOutputTokens"] = output.into();
         }
+        if let (Some(_), Some(ceiling)) = (raised, self.output_raise.ceiling()) {
+            admission["initialOutputTokens"] = allowance.into();
+            admission["authorizedOutputTokens"] = ceiling.into();
+        }
         if reserve != self.reserve {
             admission["requestedReserveTokens"] = self.reserve.into();
             admission["replyBudgetReason"] = "profile_output_ceiling".into();
             admission["observedPromptTokens"] = observed.map(|sample| sample.actual).into();
         }
         Ok(admission)
+    }
+
+    /// The output a length rescue may ask for above the initial allowance:
+    /// up to its authorized ceiling, the model profile's output limit when
+    /// the request has a profile that states one, and the window left
+    /// (`room`) after the calibrated prompt and framing. Without a known
+    /// profile limit the raise is bounded by the host's ceiling and the
+    /// window only. `None` when nothing is authorized or no more fits. Only a
+    /// request that forwards a limit is raised: without one the cut was the
+    /// provider's own default.
+    fn raised_output(&self, input: &ChatRequest, allowance: u64, room: u64) -> Option<u64> {
+        let ceiling = self.output_raise.ceiling()?;
+        let model_limit = input
+            .profile
+            .as_ref()
+            .map(|profile| profile.limits.max_output)
+            .filter(|limit| *limit >= 1.0 && limit.fract() == 0.0)
+            .map_or(u64::MAX, |limit| limit as u64);
+        let raised = ceiling
+            .min(model_limit)
+            .min(room.saturating_sub(FRAMING_HEADROOM));
+        (raised > allowance).then_some(raised)
     }
 
     /// Keep a complete near-limit request by honoring the smaller model-profile
