@@ -79,7 +79,7 @@ impl Service {
         let _guard = self.locks.lock(&ws).await;
         self.refuse_if_held(&ws)?;
         let _slot = self.creating.lock().await;
-        self.admit_storage(&ws)?;
+        self.admit_reset(&ws)?;
         self.disks
             .reset_home(&ws)
             .map_err(|error| ServiceError::Local(format!("home disk not reset: {error}")))

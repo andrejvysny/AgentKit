@@ -16,11 +16,12 @@ use crate::budget::{Ledger, Spent};
 use crate::config::EgressConfig;
 use crate::connection;
 use crate::denials::{DenialBatch, DenialLog, DenialReason, DenialRecord};
+use crate::durable::Offload;
 use crate::error::EgressError;
 use crate::ports::EgressPorts;
 use crate::stats::{Counters, EgressStats, bump};
 use crate::target::Target;
-use crate::workspace_budget::Budget;
+use crate::workspace_budget::{Budget, SharedBudget};
 
 /// Mode of the socket file: the guest's user must be able to connect.
 /// Who can reach the file is decided by its directory, which the caller
@@ -41,10 +42,10 @@ pub(crate) struct Shared {
     policy_epoch: Mutex<u64>,
     pub(crate) tunnels: Arc<Semaphore>,
     pub(crate) counters: Counters,
-    pub(crate) budget: Budget,
+    pub(crate) budget: SharedBudget,
     pub(crate) cancel: CancellationToken,
     /// Upload bytes of the current budget window.
-    pub(crate) ledger: Mutex<Ledger>,
+    pub(crate) ledger: Offload<Ledger>,
     operation: Mutex<Option<String>>,
     denials: Mutex<DenialLog>,
 }
@@ -65,16 +66,21 @@ impl Shared {
     }
 
     /// The upload budget already spent for `target`'s host, if any.
-    pub(crate) fn budget_spent(&self, target: &Target) -> Option<Spent> {
+    pub(crate) async fn budget_spent(&self, target: &Target) -> Option<Spent> {
         let now = self.ports.runtime.now_ms();
-        lock(&self.ledger).exhausted(target.host(), now)
+        self.ledger.lock().await.exhausted(target.host(), now)
     }
 
     /// Reserve `bytes` of upload to `target`'s host, all or none.
-    pub(crate) fn charge_all(&self, target: &Target, bytes: usize) -> Result<(), Spent> {
+    pub(crate) async fn charge_all(&self, target: &Target, bytes: usize) -> Result<(), Spent> {
         let now = self.ports.runtime.now_ms();
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-        lock(&self.ledger).take_all(target.host(), bytes, now)
+        let host = target.host().to_owned();
+        let charged = self.ledger.run(
+            |ledger| ledger.writes(target.host(), bytes, now),
+            move |ledger| ledger.take_all(&host, bytes, now),
+        );
+        charged.await.unwrap_or(Err(Spent::Total))
     }
 }
 
@@ -135,7 +141,12 @@ impl EgressProxy {
             .extra_blocked
             .extend(host_addresses.into_iter().map(crate::net::IpNet::host));
         config.validate()?;
-        let budget = Budget::new(config.max_bytes_total, ledger)?;
+        let budget = Budget::new(
+            config.max_bytes_total,
+            config.budget_window,
+            ledger,
+            ports.runtime.now_ms(),
+        )?;
         let uploads = Ledger::new(
             config.budget_window,
             config.max_upload_bytes_total,
@@ -159,8 +170,8 @@ impl EgressProxy {
             policy_epoch: Mutex::new(0),
             operation: Mutex::new(None),
             counters: Counters::default(),
-            budget,
-            ledger: Mutex::new(uploads),
+            budget: SharedBudget::new(budget, ports.runtime.clone()),
+            ledger: Offload::new(uploads),
             cancel: CancellationToken::new(),
             config,
             ports,
@@ -285,6 +296,10 @@ async fn accept_loop(listener: UnixListener, shared: Arc<Shared>) {
     }
     drop(listener);
     while tasks.join_next().await.is_some() {}
+    // A write a dropped connection left behind must not land in the ledger
+    // of the next proxy: the workspace lock goes last.
+    let _ = shared.ledger.run(|_| true, Ledger::close).await;
+    shared.budget.close().await;
 }
 
 /// The head-phase slot of one connection.

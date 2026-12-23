@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,11 +38,19 @@ pub async fn within<T>(fut: impl Future<Output = T>) -> T {
     tokio::time::timeout(WAIT, fut).await.expect("timed out")
 }
 
-struct FixedClock;
+/// Stands at [`NOW_MS`] until a test moves it.
+pub struct TestClock(AtomicI64);
 
-impl Runtime for FixedClock {
+impl TestClock {
+    pub fn advance(&self, by: Duration) {
+        let by = i64::try_from(by.as_millis()).expect("fits");
+        self.0.fetch_add(by, Ordering::SeqCst);
+    }
+}
+
+impl Runtime for TestClock {
     fn now_ms(&self) -> i64 {
-        NOW_MS
+        self.0.load(Ordering::SeqCst)
     }
 
     fn id(&self) -> String {
@@ -127,24 +136,32 @@ pub struct Harness {
     pub proxy: EgressProxy,
     pub resolver: Arc<FakeResolver>,
     pub connector: Arc<FakeConnector>,
+    pub clock: Arc<TestClock>,
     pub dir: tempfile::TempDir,
 }
 
 pub fn start(config: EgressConfig) -> Harness {
+    start_with(config, None)
+}
+
+/// [`start`] with the byte counts kept in `ledger`.
+pub fn start_with(config: EgressConfig, ledger: Option<&Path>) -> Harness {
     let dir = tempfile::tempdir().expect("temp dir");
+    let clock = Arc::new(TestClock(AtomicI64::new(NOW_MS)));
     let resolver = Arc::new(FakeResolver::default());
     let connector = Arc::new(FakeConnector::default());
     let ports = EgressPorts {
         resolver: resolver.clone(),
         connector: connector.clone(),
-        runtime: Arc::new(FixedClock),
+        runtime: clock.clone(),
     };
     let path = dir.path().join("egress.sock");
-    let proxy = EgressProxy::bind(&path, config, ports).expect("bind");
+    let proxy = EgressProxy::bind_with_ledger(&path, config, ports, ledger).expect("bind");
     Harness {
         proxy,
         resolver,
         connector,
+        clock,
         dir,
     }
 }

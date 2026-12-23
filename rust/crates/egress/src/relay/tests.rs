@@ -1,7 +1,14 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use super::{Bounds, Flow, TunnelBudget, pump};
-use crate::workspace_budget::Budget;
+use crate::workspace_budget::{Budget, SharedBudget};
+
+fn workspace(limit: u64) -> SharedBudget {
+    let budget = Budget::new(limit, Duration::from_secs(3600), None, 0).unwrap();
+    SharedBudget::new(budget, Arc::new(agentkit_kernel::SystemRuntime))
+}
 
 #[test]
 fn budget_never_grants_past_its_limit() {
@@ -16,7 +23,7 @@ fn budget_never_grants_past_its_limit() {
 #[tokio::test]
 async fn pump_forwards_early_bytes_then_stops_at_the_bound() {
     let budget = TunnelBudget::new(5);
-    let total = Budget::new(100, None).unwrap();
+    let total = workspace(100);
     let moved = AtomicU64::new(0);
     let mut out = Vec::new();
     let source: &[u8] = b"cdefgh";
@@ -35,7 +42,7 @@ async fn pump_forwards_early_bytes_then_stops_at_the_bound() {
 #[tokio::test]
 async fn pump_reports_eof_within_the_bound() {
     let budget = TunnelBudget::new(100);
-    let total = Budget::new(1000, None).unwrap();
+    let total = workspace(1000);
     let moved = AtomicU64::new(0);
     let mut out = Vec::new();
     let source: &[u8] = b"hello";
@@ -52,7 +59,7 @@ async fn pump_reports_eof_within_the_bound() {
 
 async fn limited(source: &[u8], early: &[u8], limit: u64) -> (Flow, Vec<u8>, u64) {
     let budget = TunnelBudget::new(100);
-    let total = Budget::new(1000, None).unwrap();
+    let total = workspace(1000);
     let moved = AtomicU64::new(0);
     let mut out = Vec::new();
     let bounds = Bounds {

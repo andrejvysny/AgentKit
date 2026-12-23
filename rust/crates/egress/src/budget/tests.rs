@@ -107,3 +107,59 @@ fn corrupt_or_unwritable_upload_ledger_cannot_grant_bytes() {
     assert_eq!(ledger.take("a.test", 1, 0), (0, Some(Spent::Total)));
     assert_eq!(ledger.take_all("a.test", 1, HOUR_MS), Err(Spent::Total));
 }
+
+const MIB: u64 = 1 << 20;
+
+#[test]
+fn uploads_are_saved_once_per_block_and_other_hosts_keep_the_total() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace");
+    let open = || {
+        let ledger = Ledger::new(HOUR, 16 * MIB, 4 * MIB);
+        ledger.restore(Some(&path)).unwrap()
+    };
+    let mut ledger = open();
+    // A host's block is 64 KiB here, the total's 256 KiB.
+    let chunk = 16 * 1024;
+    assert!(ledger.writes("a.test", chunk, 0));
+    assert_eq!(ledger.take("a.test", chunk, 0), (chunk, None));
+    for _ in 1..4 {
+        assert!(!ledger.writes("a.test", chunk, 0));
+        assert_eq!(ledger.take("a.test", chunk, 0), (chunk, None));
+    }
+    assert!(ledger.writes("a.test", 1, 0), "the next block");
+    // Blocks reserved for many hosts are not charged to the total.
+    for n in 0..400 {
+        assert_eq!(ledger.take(&format!("h{n}.test"), 1, 0), (1, None));
+    }
+    assert_eq!(ledger.total_used, 4 * chunk + 400);
+    // A crash loses less than a block of each count.
+    drop(ledger);
+    let mut restarted = open();
+    assert_eq!(restarted.total_used, 256 * 1024);
+    assert_eq!(restarted.take("a.test", 4 * MIB, 0).0, 4 * MIB - 64 * 1024);
+    // A clean end is exact.
+    assert_eq!(restarted.take("b.test", 5, 0), (5, None));
+    restarted.close();
+    assert_eq!(restarted.take("b.test", 5, 0), (0, Some(Spent::Total)));
+    let mut reopened = open();
+    assert_eq!(reopened.take("b.test", 4 * MIB, 0).0, 4 * MIB - 5);
+}
+
+#[test]
+fn a_changed_window_keeps_upload_counts_until_the_old_window_ends() {
+    let day = 24 * HOUR;
+    for (from, to) in [(day, HOUR), (HOUR, day)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace");
+        let open = |window| Ledger::new(window, 15, 10).restore(Some(&path));
+        let mut ledger = open(from).unwrap();
+        assert_eq!(ledger.take("a.test", 8, 2 * HOUR_MS), (8, None));
+        drop(ledger);
+        let mut changed = open(to).expect("a changed window is no corruption");
+        let late = 24 * HOUR_MS - 1;
+        assert_eq!(changed.take("a.test", 9, 2 * HOUR_MS).0, 2);
+        assert_eq!(changed.take("b.test", 9, late), (5, Some(Spent::Total)));
+        assert_eq!(changed.take("a.test", 10, late + 1), (10, None));
+    }
+}

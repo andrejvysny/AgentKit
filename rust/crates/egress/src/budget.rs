@@ -10,19 +10,22 @@
 //! The window is fixed and aligned to the injected clock's epoch
 //! milliseconds (`now / window`), so a guest can send up to twice a budget
 //! across a window boundary. A clock that goes backwards never resets the
-//! counts; only a later window does. Persisted proxies save reservations
-//! under the workspace lock before allowing the corresponding bytes.
+//! counts; only a later window does. Persisted proxies save reservations,
+//! a block at a time, under the workspace lock before allowing the
+//! corresponding bytes.
 //!
 //! Bytes are reserved before they are written, under one lock for both
 //! budgets, so neither is ever exceeded. Hosts are keyed by their
 //! normalised name (or IP literal text) without the port.
 
 use std::collections::HashMap;
+use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 mod snapshot;
 
 use crate::denials::DenialReason;
+use crate::durable;
 
 /// Which budget ran out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +34,9 @@ pub(crate) enum Spent {
     Host,
     /// The proxy's total budget.
     Total,
+    /// The workspace's budget for both directions
+    /// ([`crate::workspace_budget`]).
+    Workspace,
 }
 
 impl Spent {
@@ -38,6 +44,7 @@ impl Spent {
         match self {
             Self::Host => DenialReason::HostBudget,
             Self::Total => DenialReason::TotalBudget,
+            Self::Workspace => DenialReason::WorkspaceBudget,
         }
     }
 }
@@ -54,20 +61,24 @@ pub(crate) struct Ledger {
     total_used: u64,
     /// Only hosts that carried bytes this window; cleared with the window.
     host_used: HashMap<String, u64>,
+    /// The counts in the file: the used ones or up to a block more.
+    total_saved: u64,
+    host_saved: HashMap<String, u64>,
     path: Option<PathBuf>,
     failed: bool,
 }
 
 impl Ledger {
     pub(crate) fn new(window: Duration, total_limit: u64, host_limit: u64) -> Self {
-        let window_ms = i64::try_from(window.as_millis()).unwrap_or(i64::MAX).max(1);
         Self {
-            window_ms,
+            window_ms: durable::window_ms(window),
             total_limit,
             host_limit,
             window: None,
             total_used: 0,
             host_used: HashMap::new(),
+            total_saved: 0,
+            host_saved: HashMap::new(),
             path: None,
             failed: false,
         }
@@ -80,6 +91,8 @@ impl Ledger {
             self.window = Some(index);
             self.total_used = 0;
             self.host_used.clear();
+            self.total_saved = 0;
+            self.host_saved.clear();
         }
     }
 
@@ -91,7 +104,7 @@ impl Ledger {
         if self.host_used.len() >= snapshot::MAX_HOSTS && !self.host_used.contains_key(&key) {
             return (0, 0);
         }
-        let host_used = self.host_used.get(&key).copied().unwrap_or(0);
+        let host_used = count(&self.host_used, &key);
         (
             self.host_limit.saturating_sub(host_used),
             self.total_limit.saturating_sub(self.total_used),
@@ -109,6 +122,30 @@ impl Ledger {
         }
     }
 
+    /// Whether taking up to `want` bytes to `host` will write the file.
+    pub(crate) fn writes(&mut self, host: &str, want: u64, now_ms: i64) -> bool {
+        self.roll(now_ms);
+        let (host_left, total_left) = self.left(host);
+        let granted = want.min(host_left).min(total_left);
+        let key = agentkit_kernel::sha256_hex(host);
+        self.path.is_some()
+            && granted > 0
+            && (self.total_used + granted > self.total_saved
+                || count(&self.host_used, &key) + granted > count(&self.host_saved, &key))
+    }
+
+    /// Give the unused rest of the saved blocks back. Nothing is granted,
+    /// so nothing is written, any more.
+    pub(crate) fn close(&mut self) {
+        if !self.failed && self.path.is_some() && self.total_saved > 0 {
+            self.total_saved = self.total_used;
+            self.host_saved.clone_from(&self.host_used);
+            // A failed write leaves the higher counts.
+            let _ = self.save();
+        }
+        self.failed = true;
+    }
+
     /// Reserve up to `want` upload bytes to `host`. Answers how many were
     /// reserved and, when fewer than `want`, which budget stopped them.
     pub(crate) fn take(&mut self, host: &str, want: u64, now_ms: i64) -> (u64, Option<Spent>) {
@@ -116,12 +153,10 @@ impl Ledger {
         let (host_left, total_left) = self.left(host);
         let granted = want.min(host_left).min(total_left);
         if granted > 0 {
+            let key = agentkit_kernel::sha256_hex(host);
             self.total_used += granted;
-            *self
-                .host_used
-                .entry(agentkit_kernel::sha256_hex(host))
-                .or_insert(0) += granted;
-            if self.save().is_err() {
+            *self.host_used.entry(key.clone()).or_insert(0) += granted;
+            if self.reserve(key).is_err() {
                 self.failed = true;
                 return (0, Some(Spent::Total));
             }
@@ -138,6 +173,24 @@ impl Ledger {
         (granted, Some(spent))
     }
 
+    /// Save a count that passed the one in the file, a block ahead.
+    fn reserve(&mut self, key: String) -> io::Result<()> {
+        let host_used = count(&self.host_used, &key);
+        let host_behind = host_used > count(&self.host_saved, &key);
+        let total_behind = self.total_used > self.total_saved;
+        if self.path.is_none() || !(host_behind || total_behind) {
+            return Ok(());
+        }
+        if total_behind {
+            self.total_saved = durable::reserved(self.total_limit, self.total_used);
+        }
+        if host_behind {
+            let saved = durable::reserved(self.host_limit, host_used);
+            self.host_saved.insert(key, saved);
+        }
+        self.save()
+    }
+
     /// Reserve all of `want` bytes to `host` or none of them.
     pub(crate) fn take_all(&mut self, host: &str, want: u64, now_ms: i64) -> Result<(), Spent> {
         self.roll(now_ms);
@@ -150,6 +203,10 @@ impl Ledger {
         }
         self.take(host, want, now_ms).1.map_or(Ok(()), Err)
     }
+}
+
+fn count(counts: &HashMap<String, u64>, key: &str) -> u64 {
+    counts.get(key).copied().unwrap_or(0)
 }
 
 #[cfg(test)]

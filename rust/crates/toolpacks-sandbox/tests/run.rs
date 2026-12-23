@@ -27,7 +27,7 @@ async fn the_operation_id_is_the_admitted_execution_id() {
     assert_eq!(data(&result)["operationId"], "exec-42");
     assert_eq!(
         text(&result),
-        "[guest output] hi [/guest output]\n[exit code 0]"
+        "[guest output]\n| hi\n[/guest output]\n[exit code 0]"
     );
     let details = data(&result);
     assert_eq!(
@@ -67,7 +67,7 @@ async fn a_non_zero_exit_and_a_timeout_are_receipts_not_errors() {
     assert!(!failed.ok);
     assert_eq!(
         text(&failed),
-        "[guest output] bad input [/guest output]\n[exit code 3]"
+        "[guest output]\n| bad input\n[/guest output]\n[exit code 3]"
     );
     assert_eq!(data(&failed)["exitCode"], 3);
     assert!(data(&failed).get("errorCode").is_none());

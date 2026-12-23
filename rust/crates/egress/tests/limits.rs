@@ -105,6 +105,11 @@ async fn workspace_budget_is_shared_by_every_tunnel() {
 
     let (_second, head) = h.connect("example.test:443").await;
     assert!(head.starts_with("HTTP/1.1 503 "), "{head}");
+    // The sink reads on a task of its own, so it can lag behind the tunnel.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while received.load(Ordering::SeqCst) < 20 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(received.load(Ordering::SeqCst), 20);
     assert_eq!(h.proxy.stats().bytes_up, 20);
 }

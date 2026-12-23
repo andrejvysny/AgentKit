@@ -243,7 +243,8 @@ fn report_denial(reason: DenialReason) -> bool {
         DenialReason::Limit
         | DenialReason::SniMismatch
         | DenialReason::HostBudget
-        | DenialReason::TotalBudget => false,
+        | DenialReason::TotalBudget
+        | DenialReason::WorkspaceBudget => false,
     }
 }
 
@@ -260,6 +261,7 @@ mod tests {
             DenialReason::SniMismatch,
             DenialReason::HostBudget,
             DenialReason::TotalBudget,
+            DenialReason::WorkspaceBudget,
         ] {
             assert!(!report_denial(reason), "{reason} must not prompt a grant");
         }

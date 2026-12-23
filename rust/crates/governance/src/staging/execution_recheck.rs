@@ -46,6 +46,17 @@ impl DispatchGuard for ExecutionRecheck {
         Ok(())
     }
 
+    async fn authorize_effect(
+        &self,
+        request: &agentkit_core::EffectRequest,
+    ) -> Result<(), CoreError> {
+        self.check().await?;
+        match &self.original {
+            Some(original) => original.authorize_effect(request).await,
+            None => Ok(()),
+        }
+    }
+
     fn fence(&self) -> DispatchFence {
         self.original
             .as_ref()

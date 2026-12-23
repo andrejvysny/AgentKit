@@ -23,16 +23,17 @@ const ALLOWED_TYPES: [&str; 7] = [
 ];
 const SNIFF_BYTES: usize = 512;
 
-struct SameOriginFetchPolicy;
+/// For callers without a host policy: every hop the client's own checks pass.
+struct AnyDestination;
 
 #[async_trait::async_trait]
-impl FetchBudget for SameOriginFetchPolicy {
+impl FetchBudget for AnyDestination {
     fn try_consume_fetch(&self, _run_id: &str) -> bool {
         true
     }
 }
 
-static SAME_ORIGIN_POLICY: SameOriginFetchPolicy = SameOriginFetchPolicy;
+static ANY_DESTINATION: AnyDestination = AnyDestination;
 
 #[derive(Debug)]
 pub struct FetchedBody {
@@ -134,7 +135,7 @@ impl SafeHttpClient {
             () = cancel.cancelled() => Err(FetchError::Cancelled),
             result = tokio::time::timeout(
                 self.cfg.total_timeout,
-                self.get_following_redirects(url, "", &SAME_ORIGIN_POLICY, None),
+                self.get_following_redirects(url, "", &ANY_DESTINATION, None),
             ) => result.unwrap_or(Err(FetchError::Timeout)),
         }
     }
@@ -169,7 +170,7 @@ impl SafeHttpClient {
             () = context.cancellation.cancelled() => Err(FetchError::Cancelled),
             result = tokio::time::timeout(
                 self.cfg.total_timeout,
-                self.get_following_redirects(url, &context.run_id, policy.unwrap_or(&SAME_ORIGIN_POLICY), Some(context)),
+                self.get_following_redirects(url, &context.run_id, policy.unwrap_or(&ANY_DESTINATION), Some(context)),
             ) => result.unwrap_or(Err(FetchError::Timeout)),
         }
     }

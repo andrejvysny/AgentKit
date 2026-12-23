@@ -3,7 +3,9 @@
 //! The same lock protects floor changes and the last check before an
 //! effect. Never hold it while waiting for frames, process exit or a
 //! reply. A permit is redeemed once, then its authorization stays in the
-//! operation's task and is checked again before each later effect.
+//! operation's task and is checked again before each later effect. The
+//! permit's age bounds the admission; an unpack, whose stream may take far
+//! longer to arrive, is held only to its epoch from then on.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -164,6 +166,18 @@ impl Fence {
     ) -> Result<T, StaleEpoch> {
         let floor = self.lock();
         floor.check(authorization)?;
+        Ok(effect())
+    }
+
+    /// [`Self::effect`] of admitted work that may outlast its permit: a
+    /// newer epoch or a close stops it, the permit's age does not.
+    pub(crate) fn effect_in_epoch<T>(
+        &self,
+        authorization: Authorization,
+        effect: impl FnOnce() -> T,
+    ) -> Result<T, StaleEpoch> {
+        let floor = self.lock();
+        floor.check_epoch(authorization.epoch)?;
         Ok(effect())
     }
 

@@ -5,7 +5,6 @@
 //! request's tunnel also stops reading the client once the request's body
 //! has gone upstream.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -16,10 +15,11 @@ use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::watch;
 
 use crate::budget::{Ledger, Spent};
-use crate::proxy::{Policy, lock};
+use crate::durable::Offload;
+use crate::proxy::Policy;
 use crate::stats::Counters;
 use crate::target::Target;
-use crate::workspace_budget::Budget;
+use crate::workspace_budget::SharedBudget;
 
 const CHUNK: usize = 16 * 1024;
 
@@ -36,7 +36,8 @@ pub(crate) enum End {
     Lifetime,
     /// The byte bound was reached.
     Bytes,
-    /// The client tried to send past an upload budget of the proxy.
+    /// The client tried to send past an upload budget of the proxy, or the
+    /// workspace budget was spent.
     Budget(Spent),
 }
 
@@ -50,7 +51,7 @@ pub(crate) struct Tunnel<'a> {
     pub(crate) lifetime: Duration,
     pub(crate) max_bytes: u64,
     /// Aggregate workspace budget, shared by every tunnel and restart-backed.
-    pub(crate) budget: &'a Budget,
+    pub(crate) budget: &'a SharedBudget,
     /// Most client bytes sent upstream, early bytes included: the body of
     /// a plain HTTP request. `None` for a CONNECT tunnel.
     pub(crate) up_limit: Option<u64>,
@@ -62,7 +63,7 @@ pub(crate) struct Tunnel<'a> {
 /// Charges client bytes to the proxy's upload budgets for one host.
 #[derive(Clone, Copy)]
 pub(crate) struct Meter<'a> {
-    pub(crate) ledger: &'a Mutex<Ledger>,
+    pub(crate) ledger: &'a Offload<Ledger>,
     pub(crate) host: &'a str,
     pub(crate) clock: &'a dyn Runtime,
 }
@@ -70,10 +71,15 @@ pub(crate) struct Meter<'a> {
 impl Meter<'_> {
     /// Reserve up to `want` bytes; answers how many and, when fewer, which
     /// budget stopped them.
-    fn take(&self, want: usize) -> (usize, Option<Spent>) {
+    async fn take(&self, want: usize) -> (usize, Option<Spent>) {
         let want = u64::try_from(want).unwrap_or(u64::MAX);
         let now = self.clock.now_ms();
-        let (granted, spent) = lock(self.ledger).take(self.host, want, now);
+        let host = self.host.to_owned();
+        let taken = self.ledger.run(
+            |ledger| ledger.writes(self.host, want, now),
+            move |ledger| ledger.take(&host, want, now),
+        );
+        let (granted, spent) = taken.await.unwrap_or((0, Some(Spent::Total)));
         (usize::try_from(granted).unwrap_or(usize::MAX), spent)
     }
 }
@@ -191,7 +197,8 @@ enum Flow {
     Done,
     /// The tunnel's byte bound was reached.
     Spent,
-    /// An upload budget of the proxy stopped the client's bytes.
+    /// An upload budget of the proxy stopped the client's bytes, or the
+    /// workspace budget is spent.
     OverBudget(Spent),
     /// A read or write failed.
     Failed,
@@ -202,7 +209,7 @@ enum Flow {
 /// side the proxy's upload budgets.
 struct Bounds<'a> {
     budget: &'a TunnelBudget,
-    total: &'a Budget,
+    total: &'a SharedBudget,
     limit: Option<u64>,
     meter: Option<Meter<'a>>,
 }
@@ -257,13 +264,16 @@ where
         None => chunk,
     };
     let local_allowed = bounds.budget.take(chunk.len());
-    let mut allowed = bounds.total.take(local_allowed);
+    // Asked with the reservation, not after the write: the other direction
+    // must not end the tunnel over bytes this one still has to write.
+    let tunnel_spent = !chunk.is_empty() && bounds.budget.spent();
+    let (mut allowed, total_spent) = bounds.total.take(local_allowed).await;
     // Charged after the tunnel's own bound: bytes that bound refuses never
     // count against the proxy. Bytes the meter refuses were reserved from
     // the tunnel's budget, but the tunnel ends below.
     let mut over = None;
     if let Some(meter) = bounds.meter {
-        (allowed, over) = meter.take(allowed);
+        (allowed, over) = meter.take(allowed).await;
     }
     if allowed > 0 {
         if to.write_all(&chunk[..allowed]).await.is_err() {
@@ -274,8 +284,11 @@ where
     if let Some(spent) = over {
         return Some(Flow::OverBudget(spent));
     }
-    if bounds.budget.spent() || bounds.total.spent() {
+    if tunnel_spent {
         return Some(Flow::Spent);
+    }
+    if total_spent {
+        return Some(Flow::OverBudget(Spent::Workspace));
     }
     let left = left.as_mut()?;
     *left -= allowed as u64;

@@ -10,10 +10,14 @@
 //! reply of the wrong kind, a malformed or oversized stream) closes the
 //! channel; the machine is then unreachable for good.
 //!
-//! A caller that times out leaves a bounded slot behind so a late complete
-//! reply can be discarded. A late data stream for an abandoned request is
-//! rejected before buffering, and repeated timeouts close the channel. A
-//! guest that leaves [`SLOTS_MAX`] requests unanswered is treated as broken.
+//! A caller that was cancelled (an aborted read) leaves its slot behind: the
+//! guest's answer still comes, so its data stream is checked to its end,
+//! within the bytes the request allowed, and dropped unbuffered. A caller
+//! that times out leaves a slot too, so a late complete reply can be
+//! discarded, but a late data stream for it is rejected before buffering,
+//! and a second timeout without an answered request in between closes the
+//! channel. A guest that leaves [`SLOTS_MAX`] requests unanswered is treated
+//! as broken.
 
 use std::collections::HashMap;
 use std::io;
@@ -23,8 +27,8 @@ use std::time::Duration;
 
 use agentkit_sandbox_proto::guest::{Reply, ReplyEnvelope, Request};
 use agentkit_sandbox_proto::{
-    DataFrame, DataReceiver, Envelope, Frame, FrameDecoder, data_frames, encode_control,
-    encode_data, parse_control,
+    DataFrame, DataReceiver, Envelope, Frame, FrameDecoder, StreamError, data_frames,
+    encode_control, encode_data, parse_control,
 };
 
 /// The data stream that follows a request.
@@ -77,16 +81,54 @@ pub(crate) enum ChannelError {
 
 struct Slot {
     expect: Expect,
+    /// Closed once the caller is gone, timed out or cancelled.
     tx: oneshot::Sender<Response>,
-    stream: Option<(Reply, DataReceiver, u64)>,
+    stream: Option<Stream>,
+    /// The caller timed out.
     abandoned: bool,
+}
+
+/// The data stream of one reply.
+struct Stream {
+    header: Reply,
+    /// `None` once the caller was cancelled: the rest is only checked.
+    receiver: Option<DataReceiver>,
+    len: u64,
+    next_seq: u64,
+    got: u64,
+}
+
+impl Stream {
+    /// The framing rules of [`DataReceiver`] without keeping the bytes.
+    fn check(&mut self, data: &DataFrame) -> Result<(), StreamError> {
+        if data.seq != self.next_seq {
+            return Err(StreamError::OutOfOrder {
+                expected: self.next_seq,
+                got: data.seq,
+            });
+        }
+        self.next_seq = self.next_seq.saturating_add(1);
+        if data.bytes.is_empty() && self.got != self.len {
+            return Err(StreamError::TooShort {
+                expected: self.len,
+                got: self.got,
+            });
+        }
+        self.got += data.bytes.len() as u64;
+        if self.got > self.len {
+            return Err(StreamError::TooLong { expected: self.len });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
 struct Pending {
     closed: Option<String>,
     slots: HashMap<u64, Slot>,
+    /// Timeouts since a request was last answered in time.
     timeouts: usize,
+    /// Announced bytes of the streams being collected.
     stream_bytes: u64,
 }
 
@@ -146,7 +188,6 @@ impl Pending {
             .slots
             .get_mut(&id)
             .ok_or_else(|| format!("a reply to no request ({id})"))?;
-        slot.abandoned |= slot.tx.is_closed();
         if slot.stream.is_some() {
             return Err(format!("a second reply to request {id}"));
         }
@@ -156,13 +197,24 @@ impl Pending {
                 if slot.abandoned {
                     return Err(format!("a data stream arrived for abandoned request {id}"));
                 }
-                if self.stream_bytes.saturating_add(len) > STREAM_BUDGET {
-                    return Err(format!(
-                        "reply streams exceed the {STREAM_BUDGET}-byte channel budget"
-                    ));
+                // A cancelled caller's stream is not kept, so it takes
+                // nothing from the budget; its request bounds it.
+                let kept = !slot.tx.is_closed();
+                if kept {
+                    if self.stream_bytes.saturating_add(len) > STREAM_BUDGET {
+                        return Err(format!(
+                            "reply streams exceed the {STREAM_BUDGET}-byte channel budget"
+                        ));
+                    }
+                    self.stream_bytes += len;
                 }
-                self.stream_bytes += len;
-                slot.stream = Some((envelope.body, DataReceiver::new(id, len), len));
+                slot.stream = Some(Stream {
+                    header: envelope.body,
+                    receiver: kept.then(|| DataReceiver::new(id, len)),
+                    len,
+                    next_seq: 0,
+                    got: 0,
+                });
                 Ok(())
             }
             Verdict::Complete => {
@@ -174,36 +226,39 @@ impl Pending {
 
     fn on_data(&mut self, data: DataFrame) -> Result<(), String> {
         let id = data.id;
-        if self.slots.get(&id).is_some_and(|slot| slot.tx.is_closed()) {
-            return Err(format!("data arrived for abandoned request {id}"));
-        }
-        let receiver = match self.slots.get_mut(&id) {
-            Some(Slot {
-                stream: Some((_, receiver, _)),
-                ..
-            }) => receiver,
-            _ => return Err(format!("data for no open stream ({id})")),
+        let Some(Slot {
+            tx,
+            stream: Some(stream),
+            ..
+        }) = self.slots.get_mut(&id)
+        else {
+            return Err(format!("data for no open stream ({id})"));
         };
-        match receiver.accept(data) {
-            Err(error) => Err(format!("a broken data stream: {error}")),
-            Ok(None) => Ok(()),
-            Ok(Some(bytes)) => {
-                let (header, _, reserved) =
-                    match self.slots.get_mut(&id).and_then(|slot| slot.stream.take()) {
-                        Some(stream) => stream,
-                        None => return Err(format!("data for no open stream ({id})")),
-                    };
-                self.stream_bytes -= reserved;
-                self.complete(id, header, bytes);
-                Ok(())
-            }
+        if tx.is_closed() && stream.receiver.take().is_some() {
+            self.stream_bytes -= stream.len;
         }
+        let broken = |error| format!("a broken data stream: {error}");
+        let ended = data.bytes.is_empty();
+        stream.check(&data).map_err(broken)?;
+        let bytes = match &mut stream.receiver {
+            Some(receiver) => receiver.accept(data).map_err(broken)?,
+            None => None,
+        };
+        if ended && let Some(stream) = self.slots.get_mut(&id).and_then(|s| s.stream.take()) {
+            if stream.receiver.is_some() {
+                self.stream_bytes -= stream.len;
+            }
+            self.complete(id, stream.header, bytes.unwrap_or_default());
+        }
+        Ok(())
     }
 
     /// Hand the reply on; a caller that gave up no longer listens.
     fn complete(&mut self, id: u64, reply: Reply, bytes: Vec<u8>) {
-        if let Some(slot) = self.slots.remove(&id) {
-            let _ = slot.tx.send(Response { reply, bytes });
+        if let Some(slot) = self.slots.remove(&id)
+            && slot.tx.send(Response { reply, bytes }).is_ok()
+        {
+            self.timeouts = 0;
         }
     }
 }
@@ -522,6 +577,194 @@ mod tests {
                 .contains("channel budget")
         );
         assert_eq!(pending.stream_bytes, STREAM_BUDGET);
+    }
+
+    /// The guest's end of a channel, driven frame by frame.
+    struct Peer {
+        stream: UnixStream,
+        decoder: FrameDecoder,
+    }
+
+    impl Peer {
+        /// The id of the next request.
+        async fn request(&mut self) -> u64 {
+            let mut buf = vec![0; 4096];
+            loop {
+                if let Some(Frame::Control(json)) = self.decoder.next_frame().unwrap() {
+                    let envelope: agentkit_sandbox_proto::guest::RequestEnvelope =
+                        parse_control(&json).unwrap();
+                    return envelope.id;
+                }
+                let read = self.stream.read(&mut buf).await.unwrap();
+                assert!(read > 0, "the host closed the channel");
+                self.decoder.push(&buf[..read]);
+            }
+        }
+
+        async fn header(&mut self, id: u64, len: u64) {
+            let reply = Reply::OutputData(OutputData {
+                state: OperationState::Running,
+                next_seq: len,
+                truncated: false,
+                eof: false,
+                len,
+            });
+            self.send(&encode_control(&ReplyEnvelope::new(id, reply)).unwrap())
+                .await;
+        }
+
+        async fn data(&mut self, id: u64, seq: u64, bytes: &[u8]) {
+            self.send(&encode_data(id, seq, bytes).unwrap()).await;
+        }
+
+        async fn send(&mut self, frame: &[u8]) {
+            self.stream.write_all(frame).await.unwrap();
+        }
+    }
+
+    fn channel() -> (Arc<Channel>, Peer) {
+        let (stream, peer) = UnixStream::pair().unwrap();
+        let peer = Peer {
+            stream: peer,
+            decoder: FrameDecoder::new(),
+        };
+        (Arc::new(Channel::start(stream)), peer)
+    }
+
+    /// An `output` request of at most 8 bytes, waiting `ms` for its answer.
+    fn ask(
+        channel: &Arc<Channel>,
+        ms: u64,
+    ) -> tokio::task::JoinHandle<Result<Response, ChannelError>> {
+        let channel = channel.clone();
+        tokio::spawn(async move {
+            let request = Request::Output {
+                op: "op".to_owned(),
+                after_seq: 0,
+                max_bytes: 8,
+            };
+            let wait = Duration::from_millis(ms);
+            channel
+                .request(&request, None, Expect::Output { max: 8 }, wait)
+                .await
+        })
+    }
+
+    const LONG_MS: u64 = 10_000;
+
+    /// Cancel `asked` and wait until its slot knows.
+    async fn cancel(asked: tokio::task::JoinHandle<Result<Response, ChannelError>>) {
+        asked.abort();
+        assert!(asked.await.unwrap_err().is_cancelled());
+    }
+
+    /// The guest answers one more request on `channel`.
+    async fn answers(channel: &Arc<Channel>, peer: &mut Peer) {
+        let asked = ask(channel, LONG_MS);
+        let id = peer.request().await;
+        peer.header(id, 2).await;
+        peer.data(id, 0, b"ok").await;
+        peer.data(id, 1, b"").await;
+        assert_eq!(asked.await.unwrap().unwrap().bytes, b"ok");
+        assert_eq!(channel.failure(), None);
+        let pending = lock(&channel.shared.pending);
+        assert_eq!((pending.slots.len(), pending.stream_bytes), (0, 0));
+    }
+
+    /// Why the channel closed.
+    async fn closed(channel: &Arc<Channel>) -> String {
+        let cancelled = channel.shared.cancel.cancelled();
+        tokio::time::timeout(Duration::from_secs(5), cancelled)
+            .await
+            .expect("the channel stays open");
+        channel.failure().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_callers_stream_is_drained_and_the_channel_stays() {
+        let (channel, mut peer) = channel();
+        // Cancelled before the reply starts, with another request running.
+        let running = ask(&channel, LONG_MS);
+        let other = peer.request().await;
+        let asked = ask(&channel, LONG_MS);
+        let id = peer.request().await;
+        cancel(asked).await;
+        peer.header(id, 5).await;
+        peer.data(id, 0, b"hel").await;
+        peer.data(id, 1, b"lo").await;
+        peer.data(id, 2, b"").await;
+        peer.header(other, 1).await;
+        peer.data(other, 0, b"x").await;
+        peer.data(other, 1, b"").await;
+        assert_eq!(running.await.unwrap().unwrap().bytes, b"x");
+        answers(&channel, &mut peer).await;
+
+        // Cancelled in the middle of the stream.
+        let asked = ask(&channel, LONG_MS);
+        let id = peer.request().await;
+        peer.header(id, 5).await;
+        peer.data(id, 0, b"hel").await;
+        while lock(&channel.shared.pending).stream_bytes == 0 {
+            tokio::task::yield_now().await;
+        }
+        cancel(asked).await;
+        peer.data(id, 1, b"lo").await;
+        peer.data(id, 2, b"").await;
+        answers(&channel, &mut peer).await;
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_callers_stream_keeps_its_bounds() {
+        type Frames = &'static [(u64, &'static [u8])];
+        let cases: [(u64, Frames, &str); 4] = [
+            (9, &[], "longer than the request allows"),
+            (3, &[(0, b"four")], "longer than the announced 3"),
+            (3, &[(0, b"a"), (1, b"")], "ended after 1 of 3"),
+            (3, &[(1, b"abc")], "sequence 1, expected 0"),
+        ];
+        for (len, frames, why) in cases {
+            let (channel, mut peer) = channel();
+            let asked = ask(&channel, LONG_MS);
+            let id = peer.request().await;
+            cancel(asked).await;
+            peer.header(id, len).await;
+            for (seq, bytes) in frames {
+                peer.data(id, *seq, bytes).await;
+            }
+            let reason = closed(&channel).await;
+            assert!(reason.contains(why), "{reason}");
+        }
+        // Drained once: more data for it belongs to no request.
+        let (channel, mut peer) = channel();
+        let asked = ask(&channel, LONG_MS);
+        let id = peer.request().await;
+        cancel(asked).await;
+        peer.header(id, 0).await;
+        peer.data(id, 0, b"").await;
+        peer.data(id, 1, b"more").await;
+        assert!(closed(&channel).await.contains("no open stream"));
+    }
+
+    #[tokio::test]
+    async fn an_answered_request_forgives_an_earlier_timeout() {
+        let (channel, mut peer) = channel();
+        for _ in 0..3 {
+            let timed_out = ask(&channel, 20).await.unwrap();
+            assert_eq!(timed_out.unwrap_err(), ChannelError::Timeout);
+            peer.request().await;
+            let asked = ask(&channel, LONG_MS);
+            let id = peer.request().await;
+            peer.header(id, 0).await;
+            peer.data(id, 0, b"").await;
+            assert!(asked.await.unwrap().is_ok());
+            assert_eq!(channel.failure(), None);
+        }
+        // Two in a row still close it.
+        for _ in 0..2 {
+            let timed_out = ask(&channel, 20).await.unwrap();
+            assert_eq!(timed_out.unwrap_err(), ChannelError::Timeout);
+        }
+        assert!(closed(&channel).await.contains("repeatedly timed out"));
     }
 
     #[tokio::test]

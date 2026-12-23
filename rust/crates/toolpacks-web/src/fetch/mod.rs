@@ -50,12 +50,15 @@ pub trait FetchBudget: Send + Sync {
     fn try_consume_fetch(&self, run_id: &str) -> bool;
 
     /// Authorizes the next destination before the client sends a request.
-    /// The initial URL is checked too (`from == to`). By default, redirects
-    /// may stay on the same origin; hosts with a finer approval policy can
-    /// override this and consult their per-run grants. Returning `false`
-    /// stops the request before DNS resolution or network I/O.
-    async fn authorize_fetch_hop(&self, _run_id: &str, from: &url::Url, to: &url::Url) -> bool {
-        from.origin() == to.origin()
+    /// The initial URL is checked too (`from == to`). The default allows every
+    /// hop, because sites redirect across origins all the time (http to https,
+    /// apex to www, short links); the address filter, the downgrade block and
+    /// the run's disclosure guard still apply to each one. A host with a finer
+    /// approval policy overrides this and consults its per-run grants.
+    /// Returning `false` stops the request before DNS resolution or network
+    /// I/O.
+    async fn authorize_fetch_hop(&self, _run_id: &str, _from: &url::Url, _to: &url::Url) -> bool {
+        true
     }
 }
 

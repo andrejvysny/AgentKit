@@ -42,10 +42,10 @@ async fn handle(mut client: UnixStream, shared: &Shared, pending: PendingPermit)
     let Some(grant_epoch) = policy.borrow_and_update().get(&target).copied() else {
         return refuse(&mut client, shared, &target, DenialReason::NotGranted).await;
     };
-    if shared.budget.spent() {
-        return refuse(&mut client, shared, &target, DenialReason::Limit).await;
+    if shared.budget.spent().await {
+        return refuse(&mut client, shared, &target, DenialReason::WorkspaceBudget).await;
     }
-    if let Some(spent) = shared.budget_spent(&target) {
+    if let Some(spent) = shared.budget_spent(&target).await {
         return refuse(&mut client, shared, &target, spent.reason()).await;
     }
     let Ok(_slot) = shared.tunnels.clone().try_acquire_owned() else {
@@ -138,6 +138,10 @@ async fn refuse(client: &mut UnixStream, shared: &Shared, target: &Target, reaso
         DenialReason::SniMismatch => ("403 Forbidden", "TLS server name not granted\n"),
         DenialReason::HostBudget => ("429 Too Many Requests", "host upload budget spent\n"),
         DenialReason::TotalBudget => ("429 Too Many Requests", "upload budget spent\n"),
+        DenialReason::WorkspaceBudget => (
+            "503 Service Unavailable",
+            "workspace network budget spent for this window\n",
+        ),
     };
     reply(client, shared, status, body).await;
 }
@@ -262,12 +266,17 @@ async fn establish(
             body_len,
             target,
         } => {
-            if shared.budget.take(head.len()) != head.len() {
-                shared.deny(target, DenialReason::Limit);
+            if shared.budget.take(head.len()).await.0 != head.len() {
+                refuse(client, shared, target, DenialReason::WorkspaceBudget).await;
                 return None;
             }
-            if let Err(spent) = shared.charge_all(target, head.len()) {
+            if let Err(spent) = shared.charge_all(target, head.len()).await {
                 refuse(client, shared, target, spent.reason()).await;
+                return None;
+            }
+            // A revoke while the ledgers were written: nothing has been sent.
+            if policy.borrow_and_update().get(target) != Some(&grant_epoch) {
+                refuse(client, shared, target, DenialReason::NotGranted).await;
                 return None;
             }
             let sent = timeout(bound, upstream.write_all(head)).await;

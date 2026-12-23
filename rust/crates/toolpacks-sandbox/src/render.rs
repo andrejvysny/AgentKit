@@ -176,12 +176,12 @@ fn command_text(outcome: &OperationOutcome, state: OperationState, interrupted: 
     let output = String::from_utf8_lossy(&outcome.output);
     let output = output.trim_end_matches('\n');
     if !output.is_empty() {
-        // Guest text is untrusted. Escaping all controls (including line
-        // breaks), bidi marks and zero-width characters prevents it from
-        // impersonating the host annotations below.
+        // Guest text is untrusted: every line is marked, and hidden
+        // characters are escaped, so none can pass for the host
+        // annotations below.
         lines.push(format!(
-            "[guest output] {} [/guest output]",
-            agentkit_workspaces::escape_path(output)
+            "[guest output]\n{}\n[/guest output]",
+            crate::card::guest_block(output)
         ));
     }
     if outcome.replayed {

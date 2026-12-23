@@ -11,6 +11,10 @@ const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f2001
 
 /// A service over scratch files whose disk release wait is short.
 fn service(scratch: &Path) -> Service {
+    service_with(scratch, |_| {})
+}
+
+fn service_with(scratch: &Path, tune: impl FnOnce(&mut VmLauncherConfig)) -> Service {
     let uid = agentkit_sys::effective_uid().unwrap();
     let image = |name: &str| {
         let path = scratch.join(name);
@@ -20,13 +24,14 @@ fn service(scratch: &Path) -> Service {
             sha256: ABC.to_owned(),
         }
     };
-    let config = VmLauncherConfig::new(
+    let mut config = VmLauncherConfig::new(
         scratch.join("data"),
         scratch.join("sockets"),
         scratch.join("helper"),
         image("Image"),
         image("root.ext4"),
     );
+    tune(&mut config);
     let images = Images::verify(&config.kernel, &config.root_disk).unwrap();
     let state_dir = scratch.join("state");
     std::fs::create_dir_all(&state_dir).unwrap();
@@ -179,6 +184,64 @@ async fn held_disks_refuse_a_stop_proof_and_a_start() {
         matches!(proven, Reply::Stopped { proven: true, .. }),
         "{proven:?}"
     );
+}
+
+#[tokio::test]
+async fn a_low_disk_refuses_a_start_but_not_the_reset_that_frees_space() {
+    let scratch = tempfile::tempdir().unwrap();
+    std::fs::create_dir(scratch.path().join("data")).unwrap();
+    // No disk has this much free, so every free-space admission fails.
+    let launcher = service_with(scratch.path(), |config| {
+        config.recovery_reserve_bytes = u64::MAX;
+    });
+    let ws = WorkspaceId::parse("ws").unwrap();
+    let files = launcher.disks.prepare(&ws).unwrap();
+    std::fs::write(&files.home_disk, vec![7_u8; 2 << 20]).unwrap();
+    let home = std::fs::File::options()
+        .write(true)
+        .open(&files.home_disk)
+        .unwrap();
+    home.set_len(launcher.config.home_disk_bytes).unwrap();
+    drop(home);
+    assert!(launcher.disks.usage(&ws).unwrap().1 >= 2 << 20);
+
+    let digest = launcher.config.image_digest();
+    match launcher.handle(ensure("ws", &digest, 1)).await {
+        Reply::Error(error) => {
+            assert_eq!(error.code, LauncherErrorCode::RuntimeFailed);
+            let said = &error.message;
+            assert!(said.starts_with("not enough free disk space"), "{said}");
+            assert!(said.ends_with("for recovery_reserve_bytes"), "{said}");
+        }
+        other => panic!("expected a refused start, got {other:?}"),
+    }
+    let reset = |ws: &str| Request::ResetHome {
+        workspace_id: ws.to_owned(),
+    };
+    assert_eq!(launcher.handle(reset("ws")).await, Reply::Done);
+    assert!(launcher.disks.usage(&ws).unwrap().1 < 1 << 20, "freed");
+}
+
+#[tokio::test]
+async fn a_reset_that_would_make_new_disks_keeps_the_aggregate_limit() {
+    let scratch = tempfile::tempdir().unwrap();
+    let launcher = service_with(scratch.path(), |config| {
+        config.aggregate_disk_bytes = config.workspace_disk_bytes + config.home_disk_bytes;
+    });
+    let ws = WorkspaceId::parse("ws").unwrap();
+    launcher.disks.prepare(&ws).unwrap();
+    let reset = |ws: &str| Request::ResetHome {
+        workspace_id: ws.to_owned(),
+    };
+    assert_eq!(launcher.handle(reset("ws")).await, Reply::Done);
+    match launcher.handle(reset("other")).await {
+        Reply::Error(error) => assert!(
+            error.message.starts_with("aggregate_disk_bytes reached"),
+            "{}",
+            error.message
+        ),
+        other => panic!("expected a refused reset, got {other:?}"),
+    }
 }
 
 #[tokio::test]

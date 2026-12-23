@@ -156,13 +156,28 @@ impl BackendRouter {
                 break;
             };
             if let Some((context, payload)) = approval {
+                let check = crate::authorize_disclosure(
+                    context,
+                    "web_search",
+                    backend.id().as_str(),
+                    payload,
+                );
                 let authorized = tokio::select! {
                     biased;
-                    () = cancel.cancelled() => false,
-                    result = tokio::time::timeout(left,crate::authorize_disclosure(context,"web_search",backend.id().as_str(),payload)) => result.unwrap_or(false),
+                    () = cancel.cancelled() => Err(BackendError::Cancelled),
+                    checked = tokio::time::timeout(left, check) => checked.map_err(|_| BackendError::Timeout),
                 };
-                if !authorized {
-                    return Err(RouterError::Authority);
+                match authorized {
+                    Ok(true) => {}
+                    Ok(false) if cancel.is_cancelled() => {
+                        failed.push((backend.id(), BackendError::Cancelled));
+                        break;
+                    }
+                    Ok(false) => return Err(RouterError::Authority),
+                    Err(error) => {
+                        failed.push((backend.id(), error));
+                        break;
+                    }
                 }
             }
             let Some(left) = deadline

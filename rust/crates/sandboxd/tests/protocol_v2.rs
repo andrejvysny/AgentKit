@@ -7,14 +7,15 @@ mod support;
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use agentkit_sandbox_proto::guest::{
     EXIT_STALE, EXIT_UNPACK_REFUSED, EXIT_UNPACK_TOO_LARGE, FindRequest, GuestErrorCode,
-    OperationState, PathRoot, Reply, Request, SEARCH_MAX_BYTES, SearchData, SearchMode,
-    SearchRequest, SearchStatus, UNPACK_STREAM_MAX_BYTES, UnpackRequest,
+    OperationState, PERMIT_TTL_MS, PathRoot, Reply, Request, SEARCH_MAX_BYTES, SearchData,
+    SearchMode, SearchRequest, SearchStatus, UNPACK_STREAM_MAX_BYTES, UnpackRequest,
 };
 use agentkit_sandbox_proto::tar::TarBuilder;
-use agentkit_sandbox_proto::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
+use agentkit_sandbox_proto::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, encode_data};
 use agentkit_sandboxd::ProcessMode;
 use support::{
     GENERATION, Guest, Host, assert_new, connect, failed, path_exists, read_request, sha256_hex,
@@ -458,6 +459,63 @@ async fn takeover_invalidates_an_issued_unpack_permit_before_staging() {
         Reply::Error(error) if matches!(error.code, GuestErrorCode::StaleEpoch { current: 2 })
     ));
     assert!(!guest.workspace.join("clones").exists());
+}
+
+/// Send `archive` in two halves, `between` them after the first one was
+/// staged; answers the receipt.
+async fn unpack_in_halves(
+    guest: &Guest,
+    host: &mut Host,
+    op: &str,
+    archive: &[u8],
+    between: impl AsyncFnOnce(&mut Host),
+) -> OperationState {
+    let mut req = unpack_request(op, "proj", archive);
+    req.permit = host.permit(req.fence_epoch).await;
+    let id = host.send(Request::Unpack(req)).await;
+    let (first, rest) = archive.split_at(archive.len() / 2);
+    host.send_frame(&encode_data(id, 0, first).unwrap()).await;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let staged = |entry: std::io::Result<std::fs::DirEntry>| entry.unwrap().path().join("a");
+    while !std::fs::read_dir(&guest.workspace)
+        .unwrap()
+        .any(|entry| path_exists(&staged(entry)))
+    {
+        assert!(Instant::now() < deadline, "nothing was staged");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    between(host).await;
+    host.send_frame(&encode_data(id, 1, rest).unwrap()).await;
+    host.send_frame(&encode_data(id, 2, b"").unwrap()).await;
+    assert_new(&host.reply_to(id).await);
+    host.finish(op).await.state
+}
+
+#[tokio::test]
+async fn an_unpack_admitted_in_time_may_outlast_its_permit_but_not_its_epoch() {
+    let guest = Guest::new(ENV);
+    let mut host = start(&guest).await;
+    let archive = TarBuilder::new()
+        .file("a", false, b"a")
+        .file("b", false, &[b'b'; 4096])
+        .finish();
+
+    let state = unpack_in_halves(&guest, &mut host, "overtaken", &archive, async |host| {
+        host.fence(2).await;
+    })
+    .await;
+    assert_eq!(state, failed(1));
+    assert_eq!(std::fs::read_dir(&guest.workspace).unwrap().count(), 0);
+
+    let guest = Guest::new(ENV);
+    let mut host = start(&guest).await;
+    let state = unpack_in_halves(&guest, &mut host, "slow", &archive, async |_| {
+        tokio::time::sleep(Duration::from_millis(PERMIT_TTL_MS + 50)).await;
+    })
+    .await;
+    assert_eq!(state, OperationState::Succeeded { exit: 0 });
+    let landed = std::fs::read(guest.workspace.join("proj/b")).unwrap();
+    assert_eq!(landed, [b'b'; 4096]);
 }
 
 /// Unpack `archive` at `path` as a new operation; answers the receipt.

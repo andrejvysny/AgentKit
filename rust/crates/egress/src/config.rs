@@ -24,8 +24,11 @@ pub struct EgressConfig {
     /// head itself is not counted). Never exceeded; the tunnel closes when
     /// it is reached.
     pub max_bytes_per_tunnel: u64,
-    /// Total bytes forwarded by this workspace's proxy. When the proxy is
-    /// bound with a durable ledger, spent bytes survive proxy restarts.
+    /// Bytes this workspace's proxy forwards within one `budget_window`,
+    /// both directions of every tunnel together. When spent, new tunnels
+    /// are refused (`503`, denial `workspace_budget`) and open ones closed
+    /// with the same denial, until the next window. When the proxy is bound
+    /// with a durable ledger, spent bytes survive proxy restarts.
     pub max_bytes_total: u64,
     /// Time to receive a complete request head, and separately the TLS
     /// ClientHello of a CONNECT tunnel; also bounds writing a refusal back.
@@ -43,9 +46,10 @@ pub struct EgressConfig {
     /// its addresses (mapped, NAT64, 6to4). Refused like any other blocked
     /// address: `502`, denial `blocked_address`. Empty by default.
     pub extra_blocked: Vec<IpNet>,
-    /// Length of the fixed window the upload budgets count in, aligned to
-    /// the injected clock's epoch. Between 1 s and 30 days. The counts are
-    /// durable when bound with a workspace ledger.
+    /// Length of the fixed window `max_bytes_total` and the upload budgets
+    /// count in, aligned to the injected clock's epoch. Between 1 s and 30
+    /// days. The counts are durable when bound with a workspace ledger; a
+    /// changed length keeps them at least until their old window ends.
     pub budget_window: Duration,
     /// Bytes the guest may send upstream within one window, across every
     /// tunnel and host of this proxy (exfiltration bound, plan item 0.5).

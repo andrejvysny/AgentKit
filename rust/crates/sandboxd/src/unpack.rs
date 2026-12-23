@@ -209,7 +209,7 @@ async fn commit(
             }
             shared
                 .fence
-                .effect(authorization, || publish(&staging))
+                .effect_in_epoch(authorization, || publish(&staging))
                 .map_err(|_| Failure::Superseded)?
         });
         if result.is_err() {
@@ -298,7 +298,7 @@ async fn receive(
                     let pushed = tokio::task::spawn_blocking(move || {
                         let result = shared
                             .fence
-                            .effect(authorization, || reader.push(&bytes, &mut writer));
+                            .effect_in_epoch(authorization, || reader.push(&bytes, &mut writer));
                         let result = result
                             .map_err(|_| Failure::Superseded)
                             .and_then(|result| result.map_err(from_tar));

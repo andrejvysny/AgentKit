@@ -221,7 +221,7 @@ fn shown_lines(dir: &FileRef, output: &SearchOutput) -> Vec<String> {
             if line == "--" {
                 line.to_owned()
             } else {
-                agentkit_workspaces::escape_path(&format!("{root}/{line}"))
+                crate::card::guest_line(&format!("{root}/{line}"))
             }
         })
         .collect()
@@ -242,8 +242,8 @@ fn grep_result(
         let said = String::from_utf8_lossy(&output.output);
         let excerpt: String = said.trim().chars().take(240).collect();
         let message = format!(
-            "ripgrep refused the pattern, glob or file type: {}",
-            agentkit_workspaces::escape_path(&excerpt)
+            "ripgrep refused the pattern, glob or file type:\n{}",
+            crate::card::guest_block(&excerpt)
         );
         return failed("invalid_arguments", &message, Value::Object(data), limits);
     }
@@ -302,12 +302,16 @@ mod tests {
         let dir = FileRef::workspace(RelPath::root());
         let output = SearchOutput {
             status: SearchStatus::Matched,
-            output: b"a.rs:1:x\n--\nb.rs-2-y\nc.rs:3:partial".to_vec(),
+            output: b"a.rs:1:\tx(\"\\n\")\n--\nb.rs-2-y\x1b[0m\nc.rs:3:partial".to_vec(),
             truncated: true,
         };
         assert_eq!(
             shown_lines(&dir, &output),
-            ["/workspace/a.rs:1:x", "--", "/workspace/b.rs-2-y"]
+            [
+                "/workspace/a.rs:1:\tx(\"\\n\")",
+                "--",
+                "/workspace/b.rs-2-y\\u{1b}[0m"
+            ]
         );
         let home = FileRef {
             root: PathRoot::Home,

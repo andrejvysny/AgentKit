@@ -28,7 +28,8 @@ pub struct EgressStats {
     /// Tunnels closed at their byte bound.
     pub closed_bytes: u64,
     /// Tunnels closed when the client tried to send past an upload budget
-    /// (each also recorded as a denial).
+    /// or when the workspace budget was spent (each also recorded as a
+    /// denial).
     pub closed_budget: u64,
     /// Bytes forwarded from the guest to upstream.
     pub bytes_up: u64,

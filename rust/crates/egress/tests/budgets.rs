@@ -5,13 +5,14 @@
 mod support;
 
 use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use agentkit_egress::{DenialReason, DenialRecord, EgressConfig, EgressError};
 use support::{
     Harness, client_hello, closes_within, config, echo_upstream, greet, ip, read_all, round_trip,
-    sink_upstream, start, target, within,
+    sink_upstream, start, start_with, target, within,
 };
 use tokio::io::AsyncWriteExt;
 
@@ -184,6 +185,89 @@ async fn a_plain_http_head_over_the_budget_never_reaches_upstream() {
     assert_eq!(received.load(Ordering::SeqCst), 0);
     let stats = h.proxy.stats();
     assert_eq!((stats.bytes_up, stats.tunnels_established), (0, 0));
+}
+
+/// Connect to `a.test`, spend what the workspace budget has left, and
+/// answer once the tunnel was cut for it.
+async fn spend_workspace(h: &Harness) {
+    let (mut a, head) = h.connect("a.test:443").await;
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    within(a.write_all(&client_hello(Some("a.test"))))
+        .await
+        .expect("hello");
+    // The ledger is synced to disk first, which a busy disk can hold up.
+    assert!(closes_within(&mut a, Duration::from_secs(30)).await);
+    assert_eq!(
+        denials_with(h, DenialReason::WorkspaceBudget).await.len(),
+        1
+    );
+}
+
+async fn refused_for_the_workspace(h: &Harness) {
+    let (mut client, head) = h.connect("a.test:443").await;
+    assert!(head.starts_with("HTTP/1.1 503 "), "{head}");
+    let body = read_all(&mut client).await;
+    assert_eq!(body, "workspace network budget spent for this window\n");
+    let denials = h.proxy.drain(0).denials;
+    let last = denials.last().expect("a denial");
+    assert_eq!(last.reason, DenialReason::WorkspaceBudget);
+    assert_eq!(last.reason.as_str(), "workspace_budget");
+}
+
+#[tokio::test]
+async fn a_spent_workspace_budget_is_named_and_returns_with_the_next_window() {
+    let ledgers = tempfile::tempdir().expect("ledgers");
+    std::fs::set_permissions(ledgers.path(), std::fs::Permissions::from_mode(0o700))
+        .expect("private");
+    let ledger = ledgers.path().join("ws");
+    let limits = EgressConfig {
+        max_bytes_total: 20,
+        ..config()
+    };
+    let window = limits.budget_window;
+    let run = async || {
+        let h = start_with(limits.clone(), Some(&ledger));
+        h.route_name("a.test", 443, sink_upstream().await.0);
+        h.proxy.set_policy(vec![target("a.test", 443)]);
+        h
+    };
+
+    let h = run().await;
+    spend_workspace(&h).await;
+    let stats = h.proxy.stats();
+    assert_eq!((stats.bytes_up, stats.closed_budget), (20, 1));
+    refused_for_the_workspace(&h).await;
+    within(h.proxy.shutdown()).await;
+
+    // A restart gets the ledger at once, and no new budget with it.
+    let h = run().await;
+    refused_for_the_workspace(&h).await;
+    h.clock.advance(window);
+    let (_client, head) = h.connect("a.test:443").await;
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+}
+
+#[tokio::test]
+async fn a_plain_http_head_over_the_workspace_budget_is_refused_by_name() {
+    let h = start(EgressConfig {
+        max_bytes_total: 16,
+        ..config()
+    });
+    let (sink, received) = sink_upstream().await;
+    h.route_name("a.test", 80, sink);
+    h.proxy.set_policy(vec![target("a.test", 80)]);
+    let mut client = h.client().await;
+    let request = "GET http://a.test/a-long-path HTTP/1.1\r\nHost: a.test\r\n\r\n";
+    within(client.write_all(request.as_bytes()))
+        .await
+        .expect("send");
+    let answer = read_all(&mut client).await;
+    assert!(answer.starts_with("HTTP/1.1 503 "), "{answer}");
+    assert_eq!(
+        denials_with(&h, DenialReason::WorkspaceBudget).await.len(),
+        1
+    );
+    assert_eq!(received.load(Ordering::SeqCst), 0);
 }
 
 #[test]

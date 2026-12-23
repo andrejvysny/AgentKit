@@ -1,7 +1,10 @@
 //! A bounded, versioned upload snapshot alongside the existing aggregate
 //! counter. The parent proxy holds the workspace lock throughout its lifetime.
 //! A digest detects accidental corruption. Directory ownership protects integrity.
+//! Each count is saved ahead of its use on its own, so the hosts' counts need
+//! not add up to the total.
 use super::Ledger;
+use crate::durable;
 use crate::workspace_budget::{check_private_file_if_exists, write_snapshot};
 use agentkit_kernel::sha256_hex;
 use std::fs::File;
@@ -40,17 +43,17 @@ impl Ledger {
             return Err(invalid());
         }
         let (data, hash) = bytes.split_at(bytes.len() - 64);
+        let saved_ms = i64::from_le_bytes(data[8..16].try_into().map_err(|_| invalid())?);
         if sha256_hex(data).as_bytes() != hash
             || !data.starts_with(MAGIC)
-            || data[8..16] != self.window_ms.to_le_bytes()
+            || saved_ms < 1
             || !(data.len() - HEADER).is_multiple_of(ROW)
         {
             return Err(invalid());
         }
-        self.window = Some(i64::from_le_bytes(
-            data[16..24].try_into().map_err(|_| invalid())?,
-        ));
-        let total = u64::from_le_bytes(data[24..32].try_into().map_err(|_| invalid())?);
+        let window = i64::from_le_bytes(data[16..24].try_into().map_err(|_| invalid())?);
+        self.window = Some(durable::carried(saved_ms, window, self.window_ms));
+        self.total_used = u64::from_le_bytes(data[24..32].try_into().map_err(|_| invalid())?);
         for row in data[HEADER..].chunks_exact(ROW) {
             let key = std::str::from_utf8(&row[..64]).map_err(|_| invalid())?;
             let used = u64::from_le_bytes(row[64..].try_into().map_err(|_| invalid())?);
@@ -62,11 +65,9 @@ impl Ledger {
             {
                 return Err(invalid());
             }
-            self.total_used = self.total_used.checked_add(used).ok_or_else(invalid)?;
         }
-        if total != self.total_used {
-            return Err(invalid());
-        }
+        self.total_saved = self.total_used;
+        self.host_saved = self.host_used.clone();
         Ok(self)
     }
 
@@ -74,14 +75,14 @@ impl Ledger {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let mut data = Vec::with_capacity(HEADER + ROW * self.host_used.len() + 64);
+        let mut data = Vec::with_capacity(HEADER + ROW * self.host_saved.len() + 64);
         data.extend_from_slice(MAGIC);
         data.extend_from_slice(&self.window_ms.to_le_bytes());
         data.extend_from_slice(&self.window.ok_or_else(invalid)?.to_le_bytes());
-        data.extend_from_slice(&self.total_used.to_le_bytes());
-        for (key, used) in &self.host_used {
+        data.extend_from_slice(&self.total_saved.to_le_bytes());
+        for (key, saved) in &self.host_saved {
             data.extend_from_slice(key.as_bytes());
-            data.extend_from_slice(&used.to_le_bytes());
+            data.extend_from_slice(&saved.to_le_bytes());
         }
         data.extend_from_slice(sha256_hex(&data).as_bytes());
         write_snapshot(path, &data)

@@ -39,24 +39,60 @@ impl Demand {
     }
 
     fn check(&self, available: u64, limit: u64, reserve: u64) -> Result<(), ServiceError> {
-        if self.logical > u128::from(limit) {
-            return Err(ServiceError::AtCapacity(
-                "aggregate retained disk limit reached".into(),
-            ));
-        }
+        self.check_aggregate(limit)?;
         if self.growth + u128::from(reserve) > u128::from(available) {
-            return Err(ServiceError::AtCapacity(
-                "insufficient space for sparse disks and recovery reserve".into(),
-            ));
+            return Err(ServiceError::AtCapacity(format!(
+                "not enough free disk space: {} MiB free, {} MiB needed for disk growth and \
+                 {} MiB for recovery_reserve_bytes",
+                mib(available.into()),
+                self.growth.div_ceil(MIB),
+                u128::from(reserve).div_ceil(MIB),
+            )));
+        }
+        Ok(())
+    }
+
+    fn check_aggregate(&self, limit: u64) -> Result<(), ServiceError> {
+        if self.logical > u128::from(limit) {
+            return Err(ServiceError::AtCapacity(format!(
+                "aggregate_disk_bytes reached: the disks of all workspaces would take {} MiB of \
+                 {} MiB; destroy a workspace to free some",
+                self.logical.div_ceil(MIB),
+                mib(limit.into()),
+            )));
         }
         Ok(())
     }
 }
 
+const MIB: u128 = 1024 * 1024;
+
+fn mib(bytes: u128) -> u128 {
+    bytes / MIB
+}
+
 impl Service {
+    /// Refuse a start that could outgrow the disk limits.
     pub(super) fn admit_storage(&self, ws: &WorkspaceId) -> Result<(), ServiceError> {
-        let unavailable =
-            |e: io::Error| ServiceError::Local(format!("storage inventory failed: {e}"));
+        let demand = self.demand(ws)?;
+        let dir = agentkit_sys::open_dir_nofollow(&self.config.data_root).map_err(unavailable)?;
+        let available = agentkit_sys::fs::available_bytes(&dir).map_err(unavailable)?;
+        demand.check(
+            available,
+            self.config.aggregate_disk_bytes,
+            self.config.recovery_reserve_bytes,
+        )
+    }
+
+    /// Admit a home reset. It frees space and no disk grows until the next
+    /// start, so a low disk does not refuse it.
+    pub(super) fn admit_reset(&self, ws: &WorkspaceId) -> Result<(), ServiceError> {
+        self.demand(ws)?
+            .check_aggregate(self.config.aggregate_disk_bytes)
+    }
+
+    /// What every retained disk and `ws`'s own may take.
+    fn demand(&self, ws: &WorkspaceId) -> Result<Demand, ServiceError> {
         let mut held = self.disks.held().map_err(unavailable)?;
         if !held.contains(ws) {
             held.push(ws.clone());
@@ -80,14 +116,12 @@ impl Service {
                     .map_err(unavailable)?;
             }
         }
-        let dir = agentkit_sys::open_dir_nofollow(&self.config.data_root).map_err(unavailable)?;
-        let available = agentkit_sys::fs::available_bytes(&dir).map_err(unavailable)?;
-        demand.check(
-            available,
-            self.config.aggregate_disk_bytes,
-            self.config.recovery_reserve_bytes,
-        )
+        Ok(demand)
     }
+}
+
+fn unavailable(error: io::Error) -> ServiceError {
+    ServiceError::Local(format!("storage inventory failed: {error}"))
 }
 
 #[cfg(test)]
@@ -104,6 +138,32 @@ mod tests {
         assert!(demand.check(99, 200, 20).is_err());
         assert!(demand.check(100, 199, 20).is_err());
         assert!(demand.check(u64::MAX, 200, u64::MAX).is_err());
+    }
+
+    #[test]
+    fn a_refusal_names_the_limit_it_hit() {
+        let demand = Demand {
+            logical: 300 * MIB,
+            growth: 80 * MIB,
+        };
+        let mib = 1024 * 1024;
+        let text = |result: Result<(), ServiceError>| result.unwrap_err().to_wire().message;
+        assert_eq!(
+            text(demand.check(99 * mib, 300 * mib, 20 * mib)),
+            "not enough free disk space: 99 MiB free, 80 MiB needed for disk growth and \
+             20 MiB for recovery_reserve_bytes"
+        );
+        assert_eq!(
+            text(demand.check(99 * mib, 200 * mib, 20 * mib)),
+            "aggregate_disk_bytes reached: the disks of all workspaces would take 300 MiB of \
+             200 MiB; destroy a workspace to free some"
+        );
+        let huge = Demand {
+            logical: u128::from(u64::MAX) * 64,
+            growth: u128::from(u64::MAX) * 64,
+        };
+        assert!(text(huge.check(0, u64::MAX, 0)).ends_with("free some"));
+        assert!(text(huge.check(0, 0, u64::MAX)).ends_with("free some"));
     }
 
     #[test]
