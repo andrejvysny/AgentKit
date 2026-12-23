@@ -1332,6 +1332,26 @@ pub fn write_file_tool(env: &Arc<PackEnv>) -> Arc<dyn Tool> {
                 },
                 ConstraintSpec {
                     constraint: agentkit_core::ToolConstraint {
+                        code: "write_final_newline_needs_content".to_owned(),
+                        params: vec![
+                            "final_newline".to_owned(),
+                            "content".to_owned(),
+                            "segments".to_owned(),
+                        ],
+                        rule: "final_newline is given only with content, never with segments".to_owned(),
+                        teaching_error: "write_final_newline_needs_content: final_newline works only with content. Why: segments are assembled exactly as sent, so their ending is already explicit. Next: drop final_newline and put the ending in the last segment, or send the whole file as content.".to_owned(),
+                        violating_example: json!({
+                            "file_path": "a.txt",
+                            "segments": [{ "text": "a" }],
+                            "final_newline": "lf",
+                        }),
+                    },
+                    violated: |input| {
+                        input.contains_key("final_newline") && input.contains_key("segments")
+                    },
+                },
+                ConstraintSpec {
+                    constraint: agentkit_core::ToolConstraint {
                         code: "write_segment_shape".to_owned(),
                         params: vec![
                             "text".to_owned(),
@@ -2322,6 +2342,40 @@ mod tests {
                 Some("write_content_or_segments")
             );
         }
+        assert!(!h.root.join("a.txt").exists());
+        h.env.dispose().await;
+        h.remove();
+    }
+
+    #[tokio::test]
+    async fn write_file_takes_final_newline_only_with_content() {
+        let h = Harness::new(CodingLimits::default());
+        let context = h.context_with_live_reads("ending-call", vec![]);
+        let args = json!({
+            "file_path":"a.txt","segments":[{"text":"a"}],"final_newline":"lf"
+        });
+        let error = h
+            .write_file
+            .prepare_arguments(context.clone(), args.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "invalid_arguments");
+        assert!(
+            error
+                .message
+                .contains("final_newline is only for literal content"),
+            "{}",
+            error.message
+        );
+        assert_eq!(
+            h.write_file.check_constraints(&args).as_deref(),
+            Some("write_final_newline_needs_content")
+        );
+
+        let fine = json!({"file_path":"a.txt","content":"a","final_newline":"lf"});
+        assert_eq!(h.write_file.check_constraints(&fine), None);
+        let prepared = h.write_file.prepare_arguments(context, fine).await.unwrap();
+        assert_eq!(prepared, json!({"file_path":"a.txt","content":"a\n"}));
         assert!(!h.root.join("a.txt").exists());
         h.env.dispose().await;
         h.remove();

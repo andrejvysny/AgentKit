@@ -829,6 +829,8 @@ async fn resume_re_dispatches_a_failed_assignment() {
     .await;
 
     h.child.fail.store(false, Ordering::SeqCst);
+    // Held, so the resumed turn cannot settle before the checks below.
+    h.hold(true);
     let resumed = h
         .subagents
         .resume(&child.child_chat_id, "r1")
@@ -838,10 +840,20 @@ async fn resume_re_dispatches_a_failed_assignment() {
         resumed.turn_task_id, child.turn_task_id,
         "resume dispatches a fresh turn"
     );
-    // The reactivated row is RUNNING the moment resume returns: a parent
-    // that polls right after resuming must see a live child, not the stale
-    // `failed` status the row carried before re-dispatch.
-    assert_eq!(resumed.status, "running", "resume must flip the row live");
+    // The reactivated row is LIVE the moment resume returns: a parent that
+    // polls right after resuming must see a live child, not the stale
+    // `failed` status the row carried before re-dispatch. Live is `queued`
+    // until a worker claims the turn, `running` after.
+    assert!(
+        matches!(resumed.status.as_str(), "queued" | "running"),
+        "resume must flip the row live: {resumed:?}"
+    );
+    wait_until(
+        || async { h.status(&child.child_chat_id).await.status == "running" },
+        "resumed child running",
+    )
+    .await;
+    h.release();
     wait_until(
         || async { h.status(&child.child_chat_id).await.status == "completed" },
         "resumed child completed",
@@ -1409,7 +1421,9 @@ async fn writer_children_require_a_parent_workspace() {
         .await
         .expect_err("no workspace for a writing role");
     assert!(error.to_string().contains("workspace_required"));
-    // Read-only children are fine without a workspace.
+    // Read-only children are fine without a workspace. The provider is held,
+    // so the child cannot settle before the checks below.
+    h.hold(true);
     let spawned = h
         .subagents
         .spawn(&SpawnRequest {
@@ -1419,8 +1433,26 @@ async fn writer_children_require_a_parent_workspace() {
         })
         .await
         .expect("read-only child needs no workspace");
-    assert_eq!(spawned.status, "running");
-    h.await_all().await;
+    // `spawn` reports the child's task as the store has it: `queued` until a
+    // worker claims the turn, `running` after. Either one is an admitted child.
+    assert!(
+        matches!(spawned.status.as_str(), "queued" | "running"),
+        "the child was not admitted: {spawned:?}"
+    );
+    assert!(spawned.turn_task_id.is_some(), "the turn was dispatched");
+    wait_until(
+        || async { h.status(&spawned.child_chat_id).await.status == "running" },
+        "read-only child running",
+    )
+    .await;
+    h.release();
+    let outcome = h
+        .subagents
+        .await_children("parent2", None, Some(10_000), &CancellationToken::new())
+        .await
+        .expect("await");
+    assert_eq!(outcome.results.len(), 1, "{outcome:?}");
+    assert_eq!(outcome.results[0].status, "completed", "{outcome:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
