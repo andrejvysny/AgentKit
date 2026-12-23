@@ -1,9 +1,8 @@
-//! The launcher's durable per-workspace generation fences, in one JSON file
-//! in its state directory, replaced atomically (temp file, `fsync`,
-//! rename, directory `fsync`). A record only ever grows, and nothing
-//! removes one: `destroy` keeps it, so a destroyed and recreated workspace
-//! id still refuses its old generations. A file that cannot be read stops
-//! the launcher from starting (fail closed).
+//! The launcher's durable per-workspace generation and ownership fences,
+//! in one JSON file in its state directory, replaced atomically (temp file,
+//! `fsync`, rename, directory `fsync`). A record only ever grows, and
+//! `destroy` keeps it, so a recreated workspace id still refuses its old
+//! generations and epochs. An unreadable file stops the launcher from starting.
 //!
 //! A second file, `runtime.json`, records that the launcher created a
 //! container under runsc (ADR 0057 §3): from then on `oci_runtime: "auto"`
@@ -12,13 +11,14 @@
 //! `generations.json`, still starts on the same directory.
 //!
 //! One launcher per state directory: the store holds an exclusive `flock`
-//! on `launcher.lock` for its whole life. A second launcher on the same
-//! directory would keep its own copy of the fences in memory and overwrite
-//! the first one's records, so it refuses to start.
+//! on `launcher.lock` for its whole life and through any pending writes.
+//! A second launcher on the same directory would keep its own copy of the
+//! fences in memory and overwrite the first one's records, so it refuses to start.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use agentkit_sandbox_proto::valid_workspace_id;
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,9 @@ pub(crate) struct Fence {
     /// outside the launcher.
     #[serde(default)]
     pub created_through: u64,
+    /// Highest backend ownership epoch seen for the workspace.
+    #[serde(default)]
+    pub fence_epoch: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -85,11 +88,11 @@ pub(crate) enum StateError {
 #[derive(Debug)]
 pub(crate) struct StateStore {
     dir: PathBuf,
-    fences: Mutex<BTreeMap<String, Fence>>,
+    fences: Arc<Mutex<BTreeMap<String, Fence>>>,
     /// `runtime.json`'s record; only ever set.
     runsc_created: Mutex<bool>,
-    /// Holds the directory's lock until the store is dropped.
-    _lock: std::fs::File,
+    /// The directory lock lives through pending writes and the store.
+    lock: Arc<std::fs::File>,
 }
 
 impl StateStore {
@@ -110,9 +113,9 @@ impl StateStore {
         };
         Ok(Self {
             dir: dir.to_path_buf(),
-            fences: Mutex::new(fences),
+            fences: Arc::new(Mutex::new(fences)),
             runsc_created: Mutex::new(runsc_created),
-            _lock: lock,
+            lock: Arc::new(lock),
         })
     }
 
@@ -175,6 +178,18 @@ impl StateStore {
         .await
     }
 
+    /// Raise the ownership epoch of `ws` to at least `fence_epoch`, durably.
+    pub(crate) async fn record_fence_epoch(
+        &self,
+        ws: &WorkspaceId,
+        fence_epoch: u64,
+    ) -> Result<(), StateError> {
+        self.update(ws, |fence| {
+            fence.fence_epoch = fence.fence_epoch.max(fence_epoch);
+        })
+        .await
+    }
+
     /// Number of workspaces with a record.
     pub(crate) async fn len(&self) -> usize {
         self.fences.lock().await.len()
@@ -185,26 +200,30 @@ impl StateStore {
         ws: &WorkspaceId,
         change: impl FnOnce(&mut Fence),
     ) -> Result<(), StateError> {
-        let mut fences = self.fences.lock().await;
-        let mut next = fences.clone();
-        let entry = next.entry(ws.as_str().to_string()).or_default();
-        let before = *entry;
-        change(entry);
-        if *entry == before {
+        let mut fences = Arc::clone(&self.fences).lock_owned().await;
+        let before = fences.get(ws.as_str()).copied().unwrap_or_default();
+        let mut entry = before;
+        change(&mut entry);
+        if entry == before {
             return Ok(());
         }
+        let mut next = fences.clone();
+        next.insert(ws.as_str().to_owned(), entry);
         let file = StateFile {
             version: VERSION,
             workspaces: next,
         };
         let bytes = serde_json::to_vec_pretty(&file)
             .map_err(|error| StateError::Invalid(error.to_string()))?;
-        let dir = self.dir.clone();
-        tokio::task::spawn_blocking(move || write_atomic(&dir, TEMP_NAME, FILE_NAME, &bytes))
-            .await
-            .map_err(|error| StateError::Io(io::Error::other(error.to_string())))??;
-        *fences = file.workspaces;
-        Ok(())
+        let (dir, lock) = (self.dir.clone(), Arc::clone(&self.lock));
+        tokio::task::spawn_blocking(move || {
+            write_atomic(&dir, TEMP_NAME, FILE_NAME, &bytes)?;
+            *fences = file.workspaces;
+            drop(lock);
+            Ok(())
+        })
+        .await
+        .map_err(|error| StateError::Io(io::Error::other(error.to_string())))?
     }
 }
 

@@ -156,12 +156,9 @@ proven against ports and a fake.
       one is cancelled and observed, no answer is uncertain), never by
       dispatching it. A fence write that fails after an unproven stop
       still reports uncertain (not fenced); the next use proves the stop
-      again. The renewal right before the dispatch means a worker whose
-      lease ran out after writing the row dispatches nothing. What
-      remains is a dispatch that reaches the backend after the lease ran
-      out, because the worker stalled (a suspended laptop) between that
-      renewal and the call; closing it needs a fence epoch the backend
-      checks (not decided). (d) Generations: a
+      again. Decision 16 covers a stall between the final renewal and
+      dispatch, including a refusal that arrives after takeover.
+      (d) Generations: a
       proven stop of an uncertain operation's machine leaves the workspace
       `Busy` with the uncertain row; the next use (a write, or a read that
       finds the lease free) asks the backend for a fresh proof and only
@@ -319,7 +316,7 @@ proven against ports and a fake.
       changes which segment a `..` removes, so an escape is still refused.
     - **Mode table.** `SandboxPermissionGuard` applies the spec's table:
       read tools always; run and write refused in Read-only and Plan
-      (final); export asks in Ask and Edit, runs in Full access (D-29);
+      (final); export asks in every writable mode (supersedes D-29);
       new hosts ask in every mode that may change. The live mode comes
       from an optional `CodingPermissionAuthority` (an `Err` fails closed),
       else from the binding (a chat turn is `SandboxMode::CHAT`, Ask before
@@ -434,6 +431,45 @@ proven against ports and a fake.
     `Refusal::new` and `refusal_text` codes, and the runtime's
     `tests/sandbox_lane.rs` checks every `SandboxError` and
     `ExportSinkError` code. No event type and no DTO changed.
+
+16. **Fence dispatch at the backend and guest (AGENTKIT-204).**
+
+    - The workspace row's existing `lease_fencing` is the fence epoch.
+      Grant and takeover increment it in the same transaction that issues
+      `LeaseToken.fencing`. Renewal keeps it and release never resets it.
+      A machine generation can serve many epochs. The workspace's
+      `Fenced` state still means an unproven stop.
+    - A database grant reserves the epoch. Both waiting and opportunistic
+      acquisition call `SandboxBackend::fence` and revalidate the lease
+      before returning it, even for an owner who dispatches nothing.
+      Failure releases the reservation where possible. A read can ensure
+      a machine at the last issued epoch. The first read bootstraps a
+      never-leased workspace under a lease.
+    - Fence, ensure and dispatch raise the launcher's durable per-workspace
+      maximum under its workspace lock. Older state files start at zero,
+      which grants no authority. The adapter also obtains a live guest's
+      acknowledgement. For an unreachable guest or a previous adapter's
+      running generation it requires a proven stop conditional on the
+      current epoch. An older worker cannot send new work after takeover.
+      Already running work still needs adoption, observation and cancellation.
+    - The final renewal supplies the dispatch epoch and expiry. The host
+      checks that more than five seconds remain when it receives a one-use
+      guest permit. The guest measures the five seconds from issuance on
+      its own clocks and serializes revocation with effect checks, including
+      spawn and file publication. This avoids comparing absolute host and
+      guest times. Expiry alone assumes at least one guest clock advances
+      during suspension. A newer acknowledged epoch invalidates all older
+      permits regardless of elapsed time.
+    - Only an explicit `StaleEpoch` on the original dispatch proves
+      non-execution. Record `Terminal(NotDispatched)` and replay that
+      receipt without running the operation. If the sender lost its lease,
+      it must acquire a new one to reconcile the evidence, including a row
+      adopted as uncertain. A running or terminal receipt cannot be
+      replaced. Lost replies, failures after possible effects and failure
+      to persist the receipt retain conservative uncertainty.
+    - Deploy the adapter, launcher and rebuilt guest image together.
+      [Protocol v3](0060-sandbox-protocol-v3.md) requires epochs and permits. A v1 guest cannot safely
+      accept these dispatches. Update consumer pins with the rebuilt image.
 
 ## Consequences
 
@@ -675,9 +711,6 @@ Moot with Track A gone: push config delivery for the 5 s revoke,
 
 ## Not decided
 
-- A fence epoch the backend checks on `dispatch` (the lease's fencing
-  number, refused when lower than the highest seen), to close the window
-  of a dispatch that reaches the backend after the worker's lease ran out.
 - A drop guard for a dropped mutating call (see decision 10 (m)).
 - More than one live service per host id; the lease's host and boot ids
   assume one.

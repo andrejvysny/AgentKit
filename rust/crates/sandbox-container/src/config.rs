@@ -45,6 +45,10 @@ pub struct ContainerBackendConfig {
     /// launcher creates. The server's user must be able to search
     /// `socket_dir` (the launcher's `server_gid`).
     pub socket_dir: PathBuf,
+    /// Persistent, private host directory for workspace network byte ledgers.
+    /// `None` keeps legacy offline configurations usable; any live network
+    /// policy is refused until a durable directory is configured.
+    pub network_budget_dir: Option<PathBuf>,
     /// Time from the launcher's `ensured` to a greeted control channel: the
     /// one control connection must arrive and answer `hello` within it.
     pub handshake_timeout: Duration,
@@ -93,6 +97,7 @@ impl ContainerBackendConfig {
         Self {
             launcher_socket,
             socket_dir,
+            network_budget_dir: None,
             handshake_timeout: Duration::from_secs(15),
             request_timeout: Duration::from_secs(30),
             launcher_timeout: Duration::from_secs(120),
@@ -122,6 +127,12 @@ impl ContainerBackendConfig {
             (
                 self.socket_dir.as_os_str().len() <= socket_dir_max_bytes(SUN_PATH_BYTES),
                 "socket_dir is too long for its machine sockets to fit a unix socket path",
+            ),
+            (
+                self.network_budget_dir
+                    .as_ref()
+                    .is_none_or(|path| path.is_absolute()),
+                "network_budget_dir must be absolute",
             ),
             (
                 !self.handshake_timeout.is_zero(),
@@ -183,7 +194,11 @@ mod tests {
             microvm_disk_bytes: Some(0),
             ..config()
         };
-        for bad in [relative, short, zero, no_disk] {
+        let relative_budget = ContainerBackendConfig {
+            network_budget_dir: Some("budget".into()),
+            ..config()
+        };
+        for bad in [relative, short, zero, no_disk, relative_budget] {
             assert!(matches!(
                 bad.validate(),
                 Err(ContainerConfigError::Invalid(_))

@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use agentkit_egress::{DenialReason, EgressConfig, IpNet};
 use support::{PUBLIC, config, echo_upstream, greet, ip, read_all, round_trip, start, target};
 
-const REFUSED: [&str; 12] = [
+const REFUSED: [&str; 14] = [
     "10.0.0.1",
     "127.0.0.1",
     "169.254.169.254",
@@ -22,6 +22,8 @@ const REFUSED: [&str; 12] = [
     "fe80::1",
     "::ffff:127.0.0.1",
     "64:ff9b::a00:1",
+    "168.63.129.16",
+    "::ffff:168.63.129.16",
 ];
 
 #[tokio::test]

@@ -7,6 +7,7 @@ mod http;
 mod repository;
 mod secrets;
 mod types;
+mod vault;
 
 pub use credentials::*;
 pub use discovery::*;
@@ -16,3 +17,10 @@ pub use http::*;
 pub use repository::*;
 pub use secrets::*;
 pub use types::*;
+pub use vault::{
+    AuditOutcome, EncryptedScopedSecretProvider, MemoryScopedSecretProvider,
+    MemorySealedSecretRecordStore, OperatorKey, ScopedSecretHandle, ScopedSecretProvider,
+    SealedSecretRecordStore, SecretAuditEvent, SecretGrantBroker, SecretScope,
+    SyntheticBrokerTransport, SyntheticDispatchOutcome, SyntheticDispatchRecord,
+    SyntheticDispatchResult, SyntheticToolRequest, UseGrant, VaultError, migrate_secret,
+};

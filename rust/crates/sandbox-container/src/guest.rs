@@ -3,19 +3,21 @@
 //! the port.
 
 use std::io::Read;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use agentkit_sandbox_proto::guest::{
-    self, FindRequest, GuestErrorCode, ListRequest, ReadRequest, Reply, Request, SearchRequest,
+    self, FindRequest, GuestError, GuestErrorCode, ListRequest, PERMIT_TTL_MS, ReadRequest, Reply,
+    Request, SearchRequest,
 };
 use agentkit_sandbox_proto::{DATA_MAX_BYTES, valid_operation_id};
 use agentkit_workspaces::{
-    ArchiveSource, COPY_IN_MAX_BYTES, DispatchAck, EXPORT_FILE_MAX_BYTES, FIND_MAX_RESULTS,
-    FileChunk, FindFiles, FoundFiles, LIST_DEPTH_MAX, LIST_DEPTH_MIN, LIST_MAX_ENTRIES,
-    ListEntries, Listing, OBSERVE_CHUNK_MAX_BYTES, Observation, OperationId, OperationKind,
-    OperationRequest, OperationState, ReadFile, SEARCH_CONTEXT_MAX, SEARCH_MAX_BYTES,
-    SEARCH_PATTERN_MAX_BYTES, SandboxError, SearchFiles, SearchMode, SearchOutput, SearchStatus,
-    UNPACK_STREAM_MAX_BYTES,
+    ArchiveSource, ByteSource, COPY_IN_MAX_BYTES, DispatchAck, EXPORT_FILE_MAX_BYTES,
+    FIND_MAX_RESULTS, FileChunk, FindFiles, FoundFiles, LIST_DEPTH_MAX, LIST_DEPTH_MIN,
+    LIST_MAX_ENTRIES, ListEntries, Listing, OBSERVE_CHUNK_MAX_BYTES, Observation, OperationId,
+    OperationKind, OperationRequest, OperationState, ReadFile, SEARCH_CONTEXT_MAX,
+    SEARCH_MAX_BYTES, SEARCH_PATTERN_MAX_BYTES, SandboxError, SearchFiles, SearchMode,
+    SearchOutput, SearchStatus, UNPACK_STREAM_MAX_BYTES,
 };
 use tokio::sync::mpsc;
 
@@ -66,6 +68,12 @@ fn stream_archive(source: ArchiveSource, size: u64) -> mpsc::Receiver<Vec<u8>> {
     rx
 }
 
+/// A permit's full lifetime must fit before the host's lease deadline.
+pub(crate) fn lease_allows_dispatch(expires_at: i64, now: i64) -> bool {
+    let remaining = expires_at.saturating_sub(now);
+    u64::try_from(remaining).unwrap_or_default() > PERMIT_TTL_MS
+}
+
 fn unknown(after_seq: u64) -> Observation {
     Observation {
         state: OperationState::Unknown,
@@ -102,10 +110,77 @@ impl Machine {
             .map_err(|error| self.channel_error(error, what))
     }
 
-    /// Refuse, before anything is sent, a request this guest's protocol
-    /// does not carry: a guest of protocol 1 would ignore the fields it
-    /// does not know (a compare-and-swap write would land unchecked) or
-    /// break on a request it does not know.
+    /// Advance the guest's epoch before admitting work or acknowledging a fence.
+    /// Calls are serialized by the workspace lifecycle lock.
+    pub(crate) async fn fence(&self, requested: u64) -> Result<(), SandboxError> {
+        if let Some(why) = self.unreachable() {
+            return Err(self.unavailable(&why));
+        }
+        let current = self.fence_epoch.load(Ordering::Acquire);
+        if requested == 0 || requested < current {
+            return Err(SandboxError::StaleEpoch { requested, current });
+        }
+        if requested == current {
+            return Ok(());
+        }
+        let response = self
+            .call(
+                &Request::Fence {
+                    fence_epoch: requested,
+                },
+                None,
+                Expect::Fence,
+                "fence",
+            )
+            .await?;
+        match response.reply {
+            Reply::Fenced { fence_epoch } if fence_epoch == requested => {
+                self.fence_epoch.store(fence_epoch, Ordering::Release);
+                Ok(())
+            }
+            Reply::Error(error) => Err(self.epoch_error("fence", requested, &error)),
+            _ => Err(self.violation("an invalid fence acknowledgement")),
+        }
+    }
+
+    async fn dispatch_permit(&self, requested: u64) -> Result<u64, SandboxError> {
+        let response = self
+            .call(
+                &Request::Permit {
+                    fence_epoch: requested,
+                },
+                None,
+                Expect::Permit,
+                "permit",
+            )
+            .await?;
+        match response.reply {
+            Reply::Permit { permit } if permit > 0 => Ok(permit),
+            Reply::Error(error) => Err(self.epoch_error("permit", requested, &error)),
+            _ => Err(self.violation("an invalid dispatch permit")),
+        }
+    }
+
+    fn epoch_error(&self, what: &str, requested: u64, error: &GuestError) -> SandboxError {
+        match error.code {
+            GuestErrorCode::StaleEpoch { current } if current >= requested => {
+                SandboxError::StaleEpoch { requested, current }
+            }
+            GuestErrorCode::StaleEpoch { .. } => self.violation("the guest's epoch regressed"),
+            _ => mapping::guest_failure(what, error),
+        }
+    }
+
+    fn check_dispatch_lease(&self, op: &OperationRequest) -> Result<(), SandboxError> {
+        let requested = op.fence_epoch;
+        let current = self.fence_epoch.load(Ordering::Acquire);
+        if current > requested || !lease_allows_dispatch(op.lease_expires_at, self.now_ms()) {
+            return Err(SandboxError::StaleEpoch { requested, current });
+        }
+        Ok(())
+    }
+
+    /// Refuse requests this guest protocol cannot safely carry.
     fn require_protocol(&self, required: u32) -> Result<(), SandboxError> {
         if self.protocol < required {
             return Err(SandboxError::ImageOutdated {
@@ -116,8 +191,7 @@ impl Machine {
         Ok(())
     }
 
-    /// `exec`, `write` or `unpack`. The operation is marked current for
-    /// egress before it is sent, so a refusal it causes at once names it.
+    /// Dispatch an operation only after its lease and guest permit are current.
     pub(crate) async fn dispatch(
         &self,
         op: &OperationRequest,
@@ -129,15 +203,21 @@ impl Machine {
             });
         }
         self.require_protocol(op.kind.guest_protocol())?;
-        let (request, payload) = mapping::dispatch_request(op);
-        let (limit, size) = match &payload {
-            Some(mapping::Payload::Bytes(bytes)) => (COPY_IN_MAX_BYTES, bytes.len() as u64),
-            Some(mapping::Payload::Archive { size, .. }) => (UNPACK_STREAM_MAX_BYTES, *size),
-            None => (u64::MAX, 0),
+        let (limit, size) = match &op.kind {
+            OperationKind::WriteFile {
+                bytes: ByteSource::Inline(bytes),
+                ..
+            } => (COPY_IN_MAX_BYTES, bytes.len() as u64),
+            OperationKind::Unpack { size, .. } => (UNPACK_STREAM_MAX_BYTES, *size),
+            OperationKind::Exec { .. } => (u64::MAX, 0),
         };
         if size > limit {
             return Err(SandboxError::FileTooLarge { size, limit });
         }
+        self.check_dispatch_lease(op)?;
+        let permit = self.dispatch_permit(op.fence_epoch).await?;
+        let (request, payload) = mapping::dispatch_request(op, permit);
+        self.check_dispatch_lease(op)?;
         let previous = self.mark_current(id);
         let dispatched_ms = self.now_ms();
         let (data, timeout) = match payload {
@@ -150,7 +230,6 @@ impl Machine {
                 UNPACK_TIMEOUT.max(self.request_timeout),
             ),
         };
-        // On a lost answer the operation may run: the mark stays.
         let response = self
             .call_within(&request, data, Expect::Dispatch, "dispatch", timeout)
             .await?;
@@ -160,10 +239,15 @@ impl Machine {
                 self.record_ack(id, state, existing)
                     .map_err(|broken| self.violation(broken))?;
                 if state.is_terminal() {
-                    // A replay of a settled operation started nothing.
                     self.restore_current(id, previous);
-                } else if let OperationKind::Exec { timeout_ms, .. } = &op.kind {
-                    self.set_deadline(id, dispatched_ms, *timeout_ms);
+                } else {
+                    let timeout_ms = match &op.kind {
+                        OperationKind::Exec { timeout_ms, .. } => *timeout_ms,
+                        OperationKind::WriteFile { .. } | OperationKind::Unpack { .. } => {
+                            u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)
+                        }
+                    };
+                    self.set_deadline(id, dispatched_ms, timeout_ms);
                 }
                 Ok(DispatchAck { state, existing })
             }
@@ -171,11 +255,6 @@ impl Machine {
                 self.restore_current(id, previous);
                 Err(SandboxError::OperationConflict(op.id.clone()))
             }
-            // A compare-and-swap write that found the file changed: the
-            // guest recorded its receipt (`failed`, `EXIT_STALE`) and
-            // wrote nothing. It is a new operation whose receipt `observe`
-            // reads, never a failed dispatch (which would leave the
-            // service unsure whether it ran).
             Reply::Error(error) if error.code == GuestErrorCode::Stale && cas_write(&op.kind) => {
                 let state = OperationState::Accepted;
                 self.record_ack(id, state, false)
@@ -187,7 +266,7 @@ impl Machine {
             }
             Reply::Error(error) => {
                 self.restore_current(id, previous);
-                Err(mapping::guest_failure("the dispatch", &error))
+                Err(self.epoch_error("the dispatch", op.fence_epoch, &error))
             }
             _ => Err(self.violation("a reply of the wrong kind")),
         }
@@ -244,14 +323,15 @@ impl Machine {
         })
     }
 
-    /// An exec the guest still reports running after its timeout and the
-    /// grace: ask it to cancel (best effort, its answer awaited at most
+    /// An operation the guest still reports running after its host timeout
+    /// and grace: ask it to cancel (best effort, its answer awaited at most
     /// [`OVERDUE_CANCEL_WAIT`]), then close the channel as a protocol
     /// violation, also when the caller stops waiting during the cancel. The
     /// service's observe fails, so it makes the operation uncertain and
     /// stops the machine instead of waiting on the guest's word for ever.
     async fn past_deadline(&self, op: &str) -> SandboxError {
-        const OVERDUE: Broken = "an exec was still reported running past its timeout and grace";
+        const OVERDUE: Broken =
+            "an operation was still reported running past its timeout and grace";
         let closing = self.close_on_drop(OVERDUE);
         let cancel = Request::Cancel { op: op.to_owned() };
         let wait = self.request_timeout.min(OVERDUE_CANCEL_WAIT);

@@ -62,7 +62,7 @@ async fn reset_and_destroy_refuse_while_any_container_exists() {
 }
 
 #[tokio::test]
-async fn usage_reads_both_volumes_from_one_cached_call() {
+async fn usage_refreshes_volume_sizes_for_each_quota_check() {
     let h = Harness::new();
     h.fake.with(|s| {
         s.sizes.insert("aks-ws-ws-1".into(), Some(1_024_000_000));
@@ -82,10 +82,10 @@ async fn usage_reads_both_volumes_from_one_cached_call() {
             home_bytes: 0
         }
     );
-    assert_eq!(h.fake.count("df"), 1, "served from the cache");
+    assert_eq!(h.fake.count("df"), 3, "each quota check is fresh");
     assert_eq!(h.simple(reset("ws-1")).await, Reply::Done);
     h.simple(usage("ws-1")).await;
-    assert_eq!(h.fake.count("df"), 2, "reset_home invalidates the cache");
+    assert_eq!(h.fake.count("df"), 4, "usage is fresh after reset_home");
 }
 
 #[tokio::test]

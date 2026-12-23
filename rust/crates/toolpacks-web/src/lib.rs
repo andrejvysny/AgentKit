@@ -121,3 +121,31 @@ impl WebToolPack {
         }
     }
 }
+
+/// Refresh the host lease and destination authority at each boundary, even
+/// when the initial tool call was already allowed. No raw query is retained.
+async fn authorize_disclosure(
+    context: &agentkit_core::ToolContext,
+    action: &str,
+    destination: &str,
+    payload: &[u8],
+) -> bool {
+    use sha2::{Digest, Sha256};
+    if context.cancellation.is_cancelled() {
+        return false;
+    }
+    if let Some(guard) = &context.dispatch_guard {
+        let request = agentkit_core::EffectRequest {
+            run_id: context.run_id.clone(),
+            call_id: context.tool_call_id.clone(),
+            action: action.to_owned(),
+            effect: agentkit_core::ToolEffect::Disclosure,
+            destination: destination.to_owned(),
+            payload_sha256: Sha256::digest(payload).into(),
+        };
+        if guard.authorize_effect(&request).await.is_err() {
+            return false;
+        }
+    }
+    !context.cancellation.is_cancelled()
+}

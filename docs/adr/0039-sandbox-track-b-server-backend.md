@@ -144,6 +144,9 @@ onemind-server ──unix──▶ launcher ──unix──▶ Docker / Podman 
   environment) and answers `{ protocol, generation, image_digest,
   channel_token }` or closes. The adapter checks the digest against
   `MachineSpec` and the token against the launcher's `ensured`.
+- Protocol v3 adds `fence` and `permit` before dispatch (ADR 0038,
+  decision 16). Both `exec` and `write` require the current `fence_epoch`
+  and a one-use `permit`. Observe and cancel remain available for adoption.
 - Output sequence numbers are byte offsets in the operation's log.
 
 ### Supervisor (`agentkit-sandboxd`)
@@ -189,7 +192,7 @@ onemind-server ──unix──▶ launcher ──unix──▶ Docker / Podman 
 ### Launcher (`agentkit-sandbox-launcher`)
 
 - Listens on one unix socket; speaks length-prefixed JSON frames from
-  `agentkit-sandbox-proto::launcher`. API: `ensure`, `stop`, `inspect`,
+  `agentkit-sandbox-proto::launcher`. API: `fence`, `ensure`, `stop`, `inspect`,
   `usage`, `reset_home`, `destroy`. Nothing else: no caller-chosen image,
   mount, device, flag or network.
 - Talks to the runtime API over its unix socket (Docker Engine API; Podman

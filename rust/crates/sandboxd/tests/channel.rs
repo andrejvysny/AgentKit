@@ -47,7 +47,30 @@ async fn hello_with_another_generation_is_refused_and_closed() {
 }
 
 #[tokio::test]
-async fn hello_with_another_protocol_is_refused() {
+async fn hello_with_older_protocols_is_refused() {
+    // Older protocol peers do not carry the dispatch fences required for
+    // mutations, even if they support the newer filesystem operations.
+    for protocol in [1, 2] {
+        let guest = Guest::new(ENV);
+        let mut host = connect(&guest, ProcessMode::Embedded);
+        let reply = host
+            .request(Request::Hello {
+                protocol,
+                generation: GENERATION,
+                max_protocol: None,
+            })
+            .await;
+        assert_eq!(
+            error_code(&reply),
+            GuestErrorCode::ProtocolMismatch,
+            "protocol {protocol} must be refused"
+        );
+        assert!(matches!(
+            host.serving.await.unwrap(),
+            Err(HandshakeError::ProtocolMismatch { got, expected })
+                if got == protocol && expected == PROTOCOL_VERSION
+        ));
+    }
     let guest = Guest::new(ENV);
     let mut host = connect(&guest, ProcessMode::Embedded);
     let reply = host

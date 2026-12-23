@@ -50,9 +50,18 @@ pub(crate) struct AskKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Shown {
     /// An export of exactly this content.
-    Export { path: String, sha256: Sha256 },
+    Export {
+        path: String,
+        sha256: Sha256,
+        binding: Box<crate::ports::SandboxBinding>,
+        chat_id: Option<String>,
+    },
     /// Exactly these pending network requests.
-    Network { requests: Vec<RequestId> },
+    Network {
+        requests: Vec<RequestId>,
+        binding: Box<crate::ports::SandboxBinding>,
+        chat_id: Option<String>,
+    },
 }
 
 /// One ask as the guard raised it. Re-presented verbatim: the same call
@@ -60,9 +69,18 @@ pub(crate) enum Shown {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ask {
     pub(crate) created: u64,
+    raised_at: std::time::Instant,
     pub(crate) reason: String,
     pub(crate) preview: String,
     pub(crate) shown: Shown,
+}
+
+impl Ask {
+    /// An owner must review a new card after fifteen minutes. Re-presenting
+    /// the same card never restarts its lifetime.
+    pub(crate) fn fresh(&self) -> bool {
+        self.raised_at.elapsed() < std::time::Duration::from_secs(15 * 60)
+    }
 }
 
 /// The answers the raising staging carried.
@@ -222,7 +240,7 @@ impl Asks {
             preview,
             shown,
         } = ask;
-        if let Shown::Network { requests } = &shown
+        if let Shown::Network { requests, .. } = &shown
             && run.shown.len() + requests.len() <= MAX_SHOWN_PER_RUN
         {
             run.shown.extend(requests.iter().cloned());
@@ -232,6 +250,7 @@ impl Asks {
         }
         let ask = Ask {
             created,
+            raised_at: std::time::Instant::now(),
             reason,
             preview,
             shown,
@@ -267,7 +286,7 @@ impl Asks {
         if ask.created < staged {
             return Some(Taken { ask, answers });
         }
-        if let Shown::Network { requests } = &ask.shown {
+        if let Shown::Network { requests, .. } = &ask.shown {
             for id in requests {
                 run.shown.remove(id);
             }
@@ -302,9 +321,29 @@ mod tests {
             reason: text.into(),
             preview: text.into(),
             shown: Shown::Network {
+                binding: Box::new(crate::ports::SandboxBinding {
+                    binding: agentkit_workspaces::Binding {
+                        key: agentkit_workspaces::WorkspaceKey::new("test"),
+                        kind: agentkit_workspaces::WorkspaceKind::ProjectChats,
+                        owner_scope: "test".into(),
+                        folder: None,
+                    },
+                    agent_id: agentkit_workspaces::AgentId::new("test"),
+                    mode: crate::SandboxMode::CHAT,
+                }),
+                chat_id: None,
                 requests: ids.iter().map(|id| RequestId::new(*id)).collect(),
             },
         }
+    }
+
+    #[test]
+    fn an_expired_card_is_never_fresh() {
+        let asks = Asks::default();
+        let mut ask = asks.raise("r", key("a"), card("test", &[]), None);
+        assert!(ask.fresh());
+        ask.raised_at -= std::time::Duration::from_secs(900);
+        assert!(!ask.fresh());
     }
 
     #[test]

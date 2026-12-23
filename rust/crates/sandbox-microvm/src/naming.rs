@@ -38,6 +38,16 @@ pub(crate) fn check_generation(generation: u64) -> Result<u64, ServiceError> {
     Ok(generation)
 }
 
+/// Check a requested ownership epoch, which starts at 1.
+pub(crate) fn check_fence_epoch(fence_epoch: u64) -> Result<u64, ServiceError> {
+    if fence_epoch == 0 {
+        return Err(ServiceError::Invalid(
+            "fence epoch must be at least 1".into(),
+        ));
+    }
+    Ok(fence_epoch)
+}
+
 /// A fresh channel token for one generation (a v4 UUID as 32 lowercase hex
 /// characters, 122 random bits). It goes into the kernel command line and
 /// the `ensured` reply only; never into the state file, a log or an error.

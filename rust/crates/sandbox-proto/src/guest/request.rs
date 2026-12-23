@@ -29,6 +29,17 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_protocol: Option<u32>,
     },
+    /// Install the minimum epoch for new effects. Answers `fenced` or
+    /// `stale_epoch`. The epoch is nonzero and cannot decrease.
+    Fence {
+        /// The epoch acquired from the workspace lease.
+        fence_epoch: u64,
+    },
+    /// Request one short-lived permit for a dispatch at the installed epoch.
+    Permit {
+        /// The exact installed epoch.
+        fence_epoch: u64,
+    },
     /// Start a command. Answers `accepted` or `conflict`.
     Exec(ExecRequest),
     /// Replace a file. `size` bytes follow as a data stream with this
@@ -64,10 +75,10 @@ pub enum Request {
     /// Paths below a directory that match a glob, newest first (protocol
     /// 2). Answers `found`.
     Find(FindRequest),
-    /// A ripgrep search below a directory (protocol 2). Answers `searched`
+    /// A ripgrep search below a directory. Answers `searched`
     /// then its data stream.
     Search(SearchRequest),
-    /// Unpack a tar stream into a new directory (protocol 2). `size` bytes
+    /// Unpack a tar stream into a new directory. `size` bytes
     /// follow as a data stream with this envelope's id, as for `write`;
     /// the guest answers after the stream ends.
     Unpack(UnpackRequest),
@@ -78,6 +89,10 @@ pub enum Request {
 /// Run shell text through the image's non-login shell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExecRequest {
+    /// The installed epoch under which the permit was issued.
+    pub fence_epoch: u64,
+    /// A single-use permit issued by the guest.
+    pub permit: u64,
     /// Operation id (the ledger's `execution_id`).
     pub op: String,
     /// The ledger's argument hash, 64 lowercase hex characters; the same
@@ -99,6 +114,10 @@ pub struct ExecRequest {
 /// Atomically replace one file, creating parent directories.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriteRequest {
+    /// The installed epoch under which the permit was issued.
+    pub fence_epoch: u64,
+    /// A single-use permit issued by the guest.
+    pub permit: u64,
     /// Operation id.
     pub op: String,
     /// The ledger's argument hash.
@@ -114,12 +133,13 @@ pub struct WriteRequest {
     pub size: u64,
     /// Permission bits, at most `0o777`.
     pub mode: u32,
-    /// Compare and swap (protocol 2): replace the file only while its
+    /// Compare and swap: replace the file only while its
     /// current content hashes to this SHA-256. A missing file or another
     /// digest refuses the write with `stale`, records the receipt
     /// `failed { exit: EXIT_STALE }` and leaves the file alone. Absent for
-    /// an unconditional write, so a protocol 1 write is unchanged on the
-    /// wire. A host never sends it to a protocol 1 guest, which would
+    /// an unconditional write, so peers that omit this field retain
+    /// unconditional-write behavior. A host never sends it to a guest that
+    /// does not support this protocol, which would
     /// ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_sha256: Option<String>,
@@ -232,6 +252,10 @@ pub struct SearchRequest {
 /// nothing is left at `path` unless it succeeded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnpackRequest {
+    /// The installed epoch under which the permit was issued.
+    pub fence_epoch: u64,
+    /// A single-use permit issued by the guest.
+    pub permit: u64,
     /// Operation id.
     pub op: String,
     /// The ledger's argument hash.

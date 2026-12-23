@@ -10,7 +10,7 @@
 
 mod support;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agentkit_testkit::FakeSandboxBackend;
@@ -226,6 +226,7 @@ struct Racing {
     inner: FakeSandboxBackend,
     change: Mutex<Option<Vec<u8>>>,
     strip_mode: AtomicBool,
+    epoch: AtomicU64,
 }
 
 impl Racing {
@@ -234,6 +235,7 @@ impl Racing {
             inner,
             change: Mutex::new(None),
             strip_mode: AtomicBool::new(false),
+            epoch: AtomicU64::new(0),
         })
     }
 
@@ -245,6 +247,8 @@ impl Racing {
             id: id.clone(),
             workspace_id: m.workspace_id.clone(),
             generation: m.generation,
+            fence_epoch: self.epoch.load(Ordering::SeqCst),
+            lease_expires_at: i64::MAX,
             args_sha256: Sha256::of(&bytes),
             kind: OperationKind::WriteFile {
                 root: req.root,
@@ -281,7 +285,14 @@ impl SandboxBackend for Racing {
         self.inner.describe()
     }
     async fn ensure_machine(&self, spec: &MachineSpec) -> Result<MachineHandle, SandboxError> {
-        self.inner.ensure_machine(spec).await
+        let machine = self.inner.ensure_machine(spec).await?;
+        self.epoch.fetch_max(spec.fence_epoch, Ordering::SeqCst);
+        Ok(machine)
+    }
+    async fn fence(&self, ws: &WorkspaceId, fence_epoch: u64) -> Result<(), SandboxError> {
+        self.inner.fence(ws, fence_epoch).await?;
+        self.epoch.fetch_max(fence_epoch, Ordering::SeqCst);
+        Ok(())
     }
     async fn guest_protocol(&self, m: &MachineHandle) -> Result<u32, SandboxError> {
         self.inner.guest_protocol(m).await

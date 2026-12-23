@@ -16,6 +16,7 @@ workspace = true
 agentkit-workspaces.workspace = true
 agentkit-sandbox-proto.workspace = true
 agentkit-egress.workspace = true
+agentkit-sys.workspace = true
 # The backend port is an object-safe async trait.
 async-trait.workspace = true
 thiserror.workspace = true

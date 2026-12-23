@@ -194,3 +194,51 @@ async fn a_card_raised_after_the_answer_grants_nothing() {
         ["example.com:443", "other.example.org:443"]
     );
 }
+
+#[tokio::test]
+async fn network_answers_cannot_cross_run_or_chat_boundaries() {
+    for different_chat in [true, false] {
+        let (world, ws) = refused_once().await;
+        let tools = world.stage().await;
+        assert_eq!(
+            card(world.verdict(tools["sandbox_run"].as_ref(), echo()).await),
+            CARD
+        );
+        world.grants.approve("c2", &echo());
+        let tools = world.stage().await;
+        let mut context = call("c2", Some("e2"));
+        if different_chat {
+            context.chat_id = Some("different".into());
+        } else {
+            context.run_id = "different".into();
+        }
+        let _ = tools["sandbox_run"].execute(context, echo()).await.unwrap();
+        assert_eq!(pending(&world, &ws).await, ["example.com:443"]);
+    }
+}
+
+#[tokio::test]
+async fn two_pending_hosts_require_separate_decisions() {
+    let (world, ws) = refused_once().await;
+    let tools = world.stage().await;
+    let tool = tools["sandbox_run"].as_ref();
+    run(tool, "c3", "e3", json!({"command": CURL_OTHER})).await;
+    let before = pending(&world, &ws).await;
+    assert_eq!(before.len(), 2);
+    let preview = card(world.verdict(tool, echo()).await);
+    assert_eq!(
+        before
+            .iter()
+            .filter(|host| preview.contains(host.as_str()))
+            .count(),
+        1
+    );
+    world.grants.approve("c2", &echo());
+    let tools = world.stage().await;
+    let resumed = tools["sandbox_run"].as_ref();
+    assert_eq!(card(world.verdict(resumed, echo()).await), preview);
+    run(resumed, "c2", "e2", echo()).await;
+    let after = pending(&world, &ws).await;
+    assert_eq!(after.len(), 1);
+    assert!(!preview.contains(&after[0]));
+}

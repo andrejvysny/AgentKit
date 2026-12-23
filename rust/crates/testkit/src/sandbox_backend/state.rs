@@ -41,6 +41,9 @@ pub(super) struct Counters {
 
 pub(super) struct WorkspaceRec {
     pub(super) served: Generation,
+    /// Highest lease epoch observed for this workspace. Unlike generation
+    /// records, this survives storage destruction and machine replacement.
+    pub(super) fence_epoch: u64,
     /// The highest generation a stop answered `Stopped` for: no generation
     /// at or below it starts again.
     pub(super) proven: Option<Generation>,
@@ -61,6 +64,7 @@ impl WorkspaceRec {
     pub(super) fn new(served: Generation, quota_bytes: u64) -> Self {
         Self {
             served,
+            fence_epoch: 0,
             proven: None,
             quota_bytes,
             volume: Volume::default(),
@@ -162,6 +166,7 @@ fn handle(ws: &WorkspaceId, generation: Generation, machine: &Machine) -> Machin
 impl State {
     pub(super) fn ensure(&mut self, spec: &MachineSpec) -> Result<MachineHandle, SandboxError> {
         let (ws, generation) = (&spec.workspace_id, spec.generation);
+        self.raise_fence_epoch(ws, spec.fence_epoch)?;
         let served = self.workspaces.get(ws).map(|rec| rec.served);
         if let Some(current) = served.filter(|current| generation < *current) {
             return Err(SandboxError::StaleGeneration {
@@ -196,6 +201,40 @@ impl State {
             });
         }
         Ok(self.start(spec))
+    }
+
+    /// Record a newer workspace owner epoch. This is serialized by the
+    /// backend state mutex with ensure and dispatch.
+    pub(super) fn raise_fence_epoch(
+        &mut self,
+        ws: &WorkspaceId,
+        requested: u64,
+    ) -> Result<(), SandboxError> {
+        let current = self.workspaces.get(ws).map_or(0, |rec| rec.fence_epoch);
+        if requested == 0 || requested < current {
+            return Err(SandboxError::StaleEpoch { requested, current });
+        }
+        let rec = self.workspaces.entry(ws.clone()).or_insert_with(|| {
+            WorkspaceRec::new(Generation::FIRST, quota_of(&ResourceLimits::DEFAULT))
+        });
+        rec.fence_epoch = requested;
+        Ok(())
+    }
+
+    pub(super) fn check_operation_epoch(
+        &mut self,
+        ws: &WorkspaceId,
+        requested: u64,
+        lease_expires_at: i64,
+        now: i64,
+    ) -> Result<(), SandboxError> {
+        if lease_expires_at <= now {
+            return Err(SandboxError::StaleEpoch {
+                requested,
+                current: self.workspaces.get(ws).map_or(0, |rec| rec.fence_epoch),
+            });
+        }
+        self.raise_fence_epoch(ws, requested)
     }
 
     fn start(&mut self, spec: &MachineSpec) -> MachineHandle {

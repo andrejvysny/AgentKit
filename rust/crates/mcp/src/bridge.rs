@@ -232,6 +232,29 @@ struct RemoteTool {
     binding: Option<ToolBinding>,
     model_capabilities: crate::ModelContentCapabilities,
 }
+/// Preserve the existing single wire check while supplying the pinned tool
+/// identity and argument digest to effect-aware host guards.
+struct InvocationGuard {
+    lease: Arc<dyn agentkit_core::DispatchGuard>,
+    effect: agentkit_core::EffectRequest,
+}
+
+impl std::fmt::Debug for InvocationGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InvocationGuard").finish_non_exhaustive()
+    }
+}
+
+#[async_trait]
+impl agentkit_core::DispatchGuard for InvocationGuard {
+    fn fence(&self) -> agentkit_core::DispatchFence {
+        self.lease.fence()
+    }
+    async fn check(&self) -> Result<(), CoreError> {
+        self.lease.authorize_effect(&self.effect).await
+    }
+}
+
 #[async_trait]
 impl Tool for RemoteTool {
     fn definition(&self) -> &ToolDefinition {
@@ -253,9 +276,21 @@ impl Tool for RemoteTool {
         }
         // Missing guard fails closed: the client cannot attest authority on
         // its own, only the host's DispatchGuard can (core::DispatchGuard).
-        if context.dispatch_guard.is_none() {
+        let Some(lease) = context.dispatch_guard.clone() else {
             return Ok(self.failure(context, McpClientError::Authority));
-        }
+        };
+        use sha2::{Digest, Sha256};
+        let invocation: Arc<dyn agentkit_core::DispatchGuard> = Arc::new(InvocationGuard {
+            lease,
+            effect: agentkit_core::EffectRequest {
+                run_id: context.run_id.clone(),
+                call_id: context.tool_call_id.clone(),
+                action: self.original.clone(),
+                effect: agentkit_core::ToolEffect::RemoteMutation,
+                destination: self.alias.clone(),
+                payload_sha256: Sha256::digest(candidate.to_string().as_bytes()).into(),
+            },
+        });
         // Pinned dispatch: the connection that answers is the one this
         // descriptor was listed from, never whichever transport the session
         // happens to hold now. An unbound client (no registrations) keeps the
@@ -268,7 +303,7 @@ impl Tool for RemoteTool {
                         &self.original,
                         arguments,
                         context.cancellation.clone(),
-                        context.dispatch_guard.clone(),
+                        Some(invocation),
                     )
                     .await
             }
@@ -278,7 +313,7 @@ impl Tool for RemoteTool {
                         &self.original,
                         arguments,
                         context.cancellation.clone(),
-                        context.dispatch_guard.clone(),
+                        Some(invocation),
                     )
                     .await
             }

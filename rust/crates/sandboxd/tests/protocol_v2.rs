@@ -1,4 +1,4 @@
-//! Protocol 2 over the channel: version negotiation, `find`, `search`
+//! Filesystem protocol features over the channel: version negotiation, `find`, `search`
 //! (with the image's ripgrep), the compare-and-swap write, the file mode
 //! of a read and `unpack`.
 
@@ -46,19 +46,19 @@ async fn hello(host: &mut Host, protocol: u32, max_protocol: Option<u32>) -> Rep
 #[tokio::test]
 async fn the_guest_answers_the_highest_version_both_speak() {
     let guest = Guest::new(ENV);
-    // A host of protocol 1 offers exactly 1 and gets 1.
+    // Older versions cannot perform fenced mutations.
     let mut host = connect(&guest, ProcessMode::Embedded);
     match hello(&mut host, 1, None).await {
-        Reply::Hello { protocol, .. } => assert_eq!(protocol, 1),
-        other => panic!("expected hello, got {other:?}"),
+        Reply::Error(error) => assert_eq!(error.code, GuestErrorCode::ProtocolMismatch),
+        other => panic!("protocol 1 must be refused, got {other:?}"),
     }
-    // An offer of 1..=2 gets 2.
+    // An offer of v3 through v3 gets v3.
     let mut host = connect(&guest, ProcessMode::Embedded);
     match hello(&mut host, MIN_PROTOCOL_VERSION, Some(PROTOCOL_VERSION)).await {
         Reply::Hello { protocol, .. } => assert_eq!(protocol, PROTOCOL_VERSION),
         other => panic!("expected hello, got {other:?}"),
     }
-    // An offer of 1..=9 still gets 2: the guest speaks no newer version.
+    // An offer below v3 through v9 negotiates v3.
     let mut host = connect(&guest, ProcessMode::Embedded);
     match hello(&mut host, 1, Some(9)).await {
         Reply::Hello { protocol, .. } => assert_eq!(protocol, PROTOCOL_VERSION),
@@ -67,7 +67,7 @@ async fn the_guest_answers_the_highest_version_both_speak() {
     // Nothing in common, or an inverted range: refused.
     for (low, high) in [
         (PROTOCOL_VERSION + 1, Some(PROTOCOL_VERSION + 3)),
-        (2, Some(1)),
+        (2, Some(2)),
         (0, None),
     ] {
         let mut host = connect(&guest, ProcessMode::Embedded);
@@ -412,6 +412,8 @@ fn unpack_request(op: &str, path: &str, archive: &[u8]) -> UnpackRequest {
     UnpackRequest {
         op: op.to_owned(),
         args_sha256: sha256_hex(&[path.as_bytes(), archive].concat()),
+        fence_epoch: 1,
+        permit: 1,
         root: WS,
         path: path.to_owned(),
         sha256: sha256_hex(archive),
@@ -419,10 +421,43 @@ fn unpack_request(op: &str, path: &str, archive: &[u8]) -> UnpackRequest {
     }
 }
 
-async fn unpack(host: &mut Host, req: UnpackRequest, bytes: &[u8]) -> Reply {
+async fn unpack(host: &mut Host, mut req: UnpackRequest, bytes: &[u8]) -> Reply {
+    req.permit = host.permit(req.fence_epoch).await;
     let id = host.send(Request::Unpack(req)).await;
     host.send_data(id, bytes).await;
     host.reply_to(id).await
+}
+
+#[tokio::test]
+async fn unpack_without_a_dispatch_permit_is_rejected_before_staging() {
+    let guest = Guest::new(ENV);
+    let mut host = start(&guest).await;
+    let mut req = unpack_request("unfenced-unpack", "clones/proj", b"");
+    req.permit = 0;
+    let id = host.send(Request::Unpack(req)).await;
+    host.send_data(id, b"").await;
+    assert!(matches!(
+        host.reply_to(id).await,
+        Reply::Error(error) if matches!(error.code, GuestErrorCode::StaleEpoch { current: 1 })
+    ));
+    assert!(!guest.workspace.join("clones").exists());
+}
+
+#[tokio::test]
+async fn takeover_invalidates_an_issued_unpack_permit_before_staging() {
+    let guest = Guest::new(ENV);
+    let mut host = start(&guest).await;
+    let archive = TarBuilder::new().file("a", false, b"a").finish();
+    let mut req = unpack_request("old-unpack", "clones/proj", &archive);
+    req.permit = host.permit(req.fence_epoch).await;
+    host.fence(2).await;
+    let id = host.send(Request::Unpack(req)).await;
+    host.send_data(id, &archive).await;
+    assert!(matches!(
+        host.reply_to(id).await,
+        Reply::Error(error) if matches!(error.code, GuestErrorCode::StaleEpoch { current: 2 })
+    ));
+    assert!(!guest.workspace.join("clones").exists());
 }
 
 /// Unpack `archive` at `path` as a new operation; answers the receipt.

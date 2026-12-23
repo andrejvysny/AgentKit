@@ -6,15 +6,15 @@
 //! for a settled id, forgets an acknowledged id, or starts one again
 //! breaks INV-2/INV-7 and the channel is closed.
 //!
-//! It also holds a host-side deadline for each exec: the dispatch time
-//! (the backend's clock) plus the exec's `timeout_ms` plus
-//! [`DEADLINE_GRACE_MS`], set at its first dispatch only. The guest ends an
-//! exec at its own deadline, so one still reported running after the host's
-//! is a guest that lies (it shares the workload's uid), and would hold the
-//! workspace's lease for ever.
+//! It also holds a host-side deadline for each nonterminal operation: the
+//! dispatch time (the backend's clock) plus the operation timeout plus
+//! [`DEADLINE_GRACE_MS`], set at its first dispatch only. A guest that keeps
+//! reporting an operation as running after that point can otherwise hold
+//! the workspace's lease for ever.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -48,7 +48,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct OpBook {
     /// Id -> terminal state, once one was seen.
     ops: HashMap<String, Option<OperationState>>,
-    /// Exec id -> the host's deadline, epoch milliseconds.
+    /// Operation id -> the host's deadline, epoch milliseconds.
     deadlines: HashMap<String, i64>,
     current: Option<String>,
 }
@@ -72,7 +72,9 @@ pub(crate) struct Machine {
     /// The guest protocol agreed at `hello`.
     pub(crate) protocol: u32,
     pub(crate) request_timeout: Duration,
-    egress: Mutex<Option<EgressProxy>>,
+    /// The last epoch acknowledged by the guest.
+    pub(crate) fence_epoch: AtomicU64,
+    egress: Arc<Mutex<Option<EgressProxy>>>,
     book: Mutex<OpBook>,
     control_path: PathBuf,
     now: Now,
@@ -88,12 +90,20 @@ impl Machine {
         control_path: PathBuf,
         now: Now,
     ) -> Self {
+        let egress = Arc::new(Mutex::new(Some(egress)));
+        let close_egress = egress.clone();
+        channel.on_close(Arc::new(move || {
+            if let Some(proxy) = lock(&close_egress).as_ref() {
+                proxy.cancel();
+            }
+        }));
         Self {
             handle,
             channel,
             protocol,
             request_timeout,
-            egress: Mutex::new(Some(egress)),
+            fence_epoch: AtomicU64::new(0),
+            egress,
             book: Mutex::new(OpBook::default()),
             control_path,
             now,
@@ -105,9 +115,9 @@ impl Machine {
         (self.now)()
     }
 
-    /// Set the host deadline of exec `op` dispatched at `dispatched_ms`
-    /// with `timeout_ms`, unless its first dispatch set one already (a
-    /// replay never extends it).
+    /// Set the host deadline of operation `op` dispatched at
+    /// `dispatched_ms` with `timeout_ms`, unless its first dispatch set one
+    /// already (a replay never extends it).
     pub(crate) fn set_deadline(&self, op: &str, dispatched_ms: i64, timeout_ms: u64) {
         let allowed = timeout_ms.saturating_add(DEADLINE_GRACE_MS);
         let deadline = dispatched_ms.saturating_add(i64::try_from(allowed).unwrap_or(i64::MAX));
@@ -117,7 +127,7 @@ impl Machine {
             .or_insert(deadline);
     }
 
-    /// True when exec `op` has a host deadline and it has passed.
+    /// True when operation `op` has a host deadline and it has passed.
     pub(crate) fn overdue(&self, op: &str) -> bool {
         let deadline = lock(&self.book).deadlines.get(op).copied();
         deadline.is_some_and(|deadline| self.now_ms() >= deadline)
@@ -251,6 +261,7 @@ impl Machine {
     /// Clear the mark once `op` settled.
     pub(crate) fn settled(&self, op: &str) {
         let mut book = lock(&self.book);
+        book.deadlines.remove(op);
         if book.current.as_deref() == Some(op) {
             book.current = None;
             self.set_egress_operation(None);

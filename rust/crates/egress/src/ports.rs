@@ -3,6 +3,7 @@
 //! (`agentkit_kernel::is_blocked`) is applied by the proxy between the two
 //! and cannot be replaced.
 
+use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -10,6 +11,9 @@ use std::sync::Arc;
 use agentkit_kernel::{Runtime, SystemRuntime};
 use async_trait::async_trait;
 use tokio::net::TcpStream;
+use tokio::sync::Semaphore;
+
+const SYSTEM_LOOKUP_LIMIT: usize = 16;
 
 /// Resolves a host name on the host side (NET-3). Never asked for an IP
 /// literal. The answer is filtered by the proxy before any address is used;
@@ -25,16 +29,54 @@ pub trait Resolver: Send + Sync {
 
 /// Resolution through the operating system (`getaddrinfo`), always of the
 /// absolute name (`host.`), so `resolv.conf` search domains never apply.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SystemResolver;
+#[derive(Debug, Clone)]
+pub struct SystemResolver {
+    // All proxies using the same host ports share a bounded resolver.
+    slots: Arc<Semaphore>,
+}
+
+impl Default for SystemResolver {
+    fn default() -> Self {
+        Self {
+            slots: Arc::new(Semaphore::new(SYSTEM_LOOKUP_LIMIT)),
+        }
+    }
+}
 
 #[async_trait]
 impl Resolver for SystemResolver {
     async fn resolve(&self, host: &str) -> io::Result<Vec<IpAddr>> {
         let name = absolute(host);
-        let addrs = tokio::net::lookup_host((name.as_str(), 0)).await?;
-        Ok(addrs.map(|addr| addr.ip()).collect())
+        let permit = self
+            .slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| io::Error::other("system resolver unavailable"))?;
+        // Keep the permit in a detached task. Dropping the caller's future on
+        // timeout must not free capacity while lookup_host's blocking system
+        // lookup is still running.
+        spawn_with_lookup_permit(permit, async move {
+            let addrs = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            Ok(addrs.map(|addr| addr.ip()).collect())
+        })
+        .await
+        .map_err(|error| io::Error::other(format!("system resolver task failed: {error}")))?
     }
+}
+
+fn spawn_with_lookup_permit<F>(
+    permit: tokio::sync::OwnedSemaphorePermit,
+    lookup: F,
+) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(async move {
+        let _permit = permit;
+        lookup.await
+    })
 }
 
 /// `host` with exactly one trailing dot: the absolute form of the name.
@@ -76,7 +118,7 @@ impl EgressPorts {
     /// The operating system's resolver, plain TCP and the system clock.
     pub fn system() -> Self {
         Self {
-            resolver: Arc::new(SystemResolver),
+            resolver: Arc::new(SystemResolver::default()),
             connector: Arc::new(TcpConnector),
             runtime: Arc::new(SystemRuntime),
         }

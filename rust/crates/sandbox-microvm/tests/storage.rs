@@ -90,3 +90,58 @@ async fn reset_home_and_destroy_wait_for_a_proven_stop() {
     assert_eq!(refusal(again), stale, "destroy keeps the generation record");
     launcher.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn retained_capacity_survives_restart_and_destroy_frees_it() {
+    let mut fixture = Fixture::new(NORMAL);
+    fixture.config.aggregate_disk_bytes =
+        fixture.config.workspace_disk_bytes + fixture.config.home_disk_bytes;
+    let launcher = fixture.start().await;
+    let digest = launcher.image_digest().to_owned();
+    ensured(call(&launcher, ensure("a", 1, &digest)).await);
+    assert!(proven(call(&launcher, stop("a", 1, 5_000)).await));
+    launcher.shutdown().await.unwrap();
+    let launcher = fixture.start().await;
+    assert_eq!(
+        refusal(call(&launcher, ensure("b", 1, &digest)).await),
+        LauncherErrorCode::RuntimeFailed
+    );
+    assert!(!fixture.workspace_dir("b").exists());
+    assert_eq!(
+        call(
+            &launcher,
+            Request::Destroy {
+                workspace_id: "a".into()
+            }
+        )
+        .await,
+        Reply::Done
+    );
+    ensured(call(&launcher, ensure("b", 1, &digest)).await);
+    launcher.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn competing_workspaces_cannot_both_claim_the_last_disk_slot() {
+    let mut fixture = Fixture::new(NORMAL);
+    fixture.config.aggregate_disk_bytes =
+        fixture.config.workspace_disk_bytes + fixture.config.home_disk_bytes;
+    let launcher = fixture.start().await;
+    let digest = launcher.image_digest().to_owned();
+    let (a, b) = tokio::join!(
+        call(&launcher, ensure("a", 1, &digest)),
+        call(&launcher, ensure("b", 1, &digest))
+    );
+    let (won, lost) = if matches!(a, Reply::Ensured { .. }) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    ensured(won);
+    assert_eq!(refusal(lost), LauncherErrorCode::RuntimeFailed);
+    assert_ne!(
+        fixture.workspace_dir("a").exists(),
+        fixture.workspace_dir("b").exists()
+    );
+    launcher.shutdown().await.unwrap();
+}

@@ -24,6 +24,8 @@ fn request(m: &MachineHandle, id: &str, kind: OperationKind, args: &[u8]) -> Ope
         id: OperationId::new(id),
         workspace_id: m.workspace_id.clone(),
         generation: m.generation,
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(args),
         kind,
     }

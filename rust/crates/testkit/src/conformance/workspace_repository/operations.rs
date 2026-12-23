@@ -232,6 +232,7 @@ pub(super) async fn update_operation_follows_phase_rules<T: WorkspaceRepository>
     moved(&*repo, &lease, &op.id, OperationPhase::Running).await;
     moved(&*repo, &lease, &op.id, OperationPhase::Running).await;
     refused(&*repo, &lease, &op, terminal(OperationState::Running)).await;
+    refused(&*repo, &lease, &op, terminal(OperationState::NotDispatched)).await;
     let done = terminal(OperationState::Succeeded { exit: 0 });
     assert_eq!(moved(&*repo, &lease, &op.id, done).await.phase, done);
     // Settled once (INV-7).
@@ -267,6 +268,19 @@ pub(super) async fn update_operation_follows_phase_rules<T: WorkspaceRepository>
         moved(&*repo, &lease, &direct.id, cancelled).await.phase,
         cancelled
     );
+    let refusal = terminal(OperationState::NotDispatched);
+    for (id, late) in [("op-5", false), ("op-6", true)] {
+        port(repo.mark_ready(&lease, DURING).await);
+        let op = start(&*repo, &lease, id, 5_000).await;
+        if late {
+            moved(&*repo, &lease, &op.id, OperationPhase::Uncertain).await;
+        }
+        moved(&*repo, &lease, &op.id, refusal).await;
+        let stored = port(repo.operation(&op.id).await).expect("refusal");
+        assert_eq!(stored.phase, refusal);
+        assert_eq!(stored.log_path, None);
+        refused(&*repo, &lease, &op, done).await;
+    }
 }
 
 pub(super) async fn update_operation_keeps_unset_fields<T: WorkspaceRepository>(repo: Arc<T>) {

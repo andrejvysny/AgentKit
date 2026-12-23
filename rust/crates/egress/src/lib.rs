@@ -69,6 +69,7 @@ mod request;
 mod sni;
 mod stats;
 mod target;
+mod workspace_budget;
 
 pub use config::EgressConfig;
 pub use denials::{DenialBatch, DenialReason, DenialRecord};

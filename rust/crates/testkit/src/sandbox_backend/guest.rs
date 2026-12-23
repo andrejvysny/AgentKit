@@ -282,6 +282,7 @@ impl FakeOp {
             return None;
         }
         env.denials.push(Denial {
+            blocked_address: false,
             host: host.clone(),
             port: *port,
             operation_id: Some(self.id.clone()),

@@ -133,6 +133,7 @@ dependencies = [
  "async-trait",
  "keyring",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -183,6 +184,7 @@ name = "agentkit-egress"
 version = "0.1.0"
 dependencies = [
  "agentkit-kernel",
+ "agentkit-sys",
  "async-trait",
  "tempfile",
  "thiserror 2.0.18",
@@ -586,6 +588,7 @@ dependencies = [
  "agentkit-egress",
  "agentkit-sandbox-proto",
  "agentkit-sandboxd",
+ "agentkit-sys",
  "agentkit-testkit",
  "agentkit-workspaces",
  "async-trait",
@@ -662,6 +665,16 @@ dependencies = [
  "tokio",
  "tokio-vsock",
  "uuid",
+]
+
+[[package]]
+name = "agentkit-screen"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "ring",
+ "thiserror 2.0.18",
+ "zeroize",
 ]
 
 [[package]]
@@ -2845,6 +2858,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

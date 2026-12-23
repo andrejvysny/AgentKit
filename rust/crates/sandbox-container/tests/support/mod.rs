@@ -38,6 +38,7 @@ impl SandboxDriver for Sleeper {
 /// A config for `launcher` with short waits.
 pub fn config(launcher: &FakeLauncher) -> ContainerBackendConfig {
     ContainerBackendConfig {
+        network_budget_dir: Some(launcher.socket.parent().unwrap().join("network-budgets")),
         handshake_timeout: Duration::from_secs(5),
         request_timeout: Duration::from_secs(5),
         launcher_timeout: Duration::from_secs(10),
@@ -65,6 +66,7 @@ pub fn spec(ws: &str, generation: u64) -> MachineSpec {
     MachineSpec {
         workspace_id: WorkspaceId::new(ws),
         generation: Generation(generation),
+        fence_epoch: 1,
         image_digest: DIGEST.to_owned(),
         limits: ResourceLimits::DEFAULT,
         network: NetworkPolicy::default(),

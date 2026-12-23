@@ -44,9 +44,19 @@ impl Default for FetchConfig {
 }
 
 /// Per-run fetch budget supplied by the host.
+#[async_trait::async_trait]
 pub trait FetchBudget: Send + Sync {
     /// Returns false when the run has no fetches left.
     fn try_consume_fetch(&self, run_id: &str) -> bool;
+
+    /// Authorizes the next destination before the client sends a request.
+    /// The initial URL is checked too (`from == to`). By default, redirects
+    /// may stay on the same origin; hosts with a finer approval policy can
+    /// override this and consult their per-run grants. Returning `false`
+    /// stops the request before DNS resolution or network I/O.
+    async fn authorize_fetch_hop(&self, _run_id: &str, from: &url::Url, to: &url::Url) -> bool {
+        from.origin() == to.origin()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -65,6 +75,8 @@ pub enum FetchError {
     Network(String),
     #[error("cancelled")]
     Cancelled,
+    #[error("fetch destination not authorized")]
+    PolicyDenied,
     #[error("too many redirects")]
     TooManyRedirects,
 }

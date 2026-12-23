@@ -28,7 +28,7 @@ use tokio::task::JoinSet;
 
 use super::{Service, log};
 use crate::error::{ServiceError, VmShutdownError, bounded};
-use crate::naming::{WorkspaceId, check_generation};
+use crate::naming::{WorkspaceId, check_fence_epoch, check_generation};
 
 impl Service {
     pub(super) async fn stop(
@@ -36,11 +36,19 @@ impl Service {
         ws: &str,
         generation: u64,
         grace_ms: u64,
+        if_epoch: Option<u64>,
     ) -> Result<Reply, ServiceError> {
         let ws = WorkspaceId::parse(ws)?;
         let generation = check_generation(generation)?;
         let grace = Duration::from_millis(grace_ms.min(self.config.stop_grace_max_ms));
         let _guard = self.locks.lock(&ws).await;
+        if let Some(expected) = if_epoch {
+            let expected = check_fence_epoch(expected)?;
+            let current = self.state.get(&ws).await.fence_epoch;
+            if expected != current {
+                return Ok(Reply::Fenced { current });
+            }
+        }
         let reply = match self.stop_locked(&ws, generation, grace).await {
             Ok(()) => Reply::Stopped {
                 proven: true,
@@ -70,10 +78,12 @@ impl Service {
             ended = Some(machine.stop(grace).await?);
         }
         if !newer {
-            self.disks_released(ws).await.map_err(|why| match ended {
-                Some(exit) => format!("the helper ended ({exit}), but {why}"),
-                None => why,
-            })?;
+            self.disks_released(ws, self.release_wait)
+                .await
+                .map_err(|why| match ended {
+                    Some(exit) => format!("the helper ended ({exit}), but {why}"),
+                    None => why,
+                })?;
         }
         if let Some(machine) = &held {
             self.remove(ws, machine);
@@ -94,8 +104,12 @@ impl Service {
     }
 
     /// Wait, off the runtime, until no process holds the disks of `ws`.
-    pub(super) async fn disks_released(&self, ws: &WorkspaceId) -> Result<(), String> {
-        let (disks, ws, within) = (self.disks.clone(), ws.clone(), self.release_wait);
+    pub(super) async fn disks_released(
+        &self,
+        ws: &WorkspaceId,
+        within: Duration,
+    ) -> Result<(), String> {
+        let (disks, ws) = (self.disks.clone(), ws.clone());
         tokio::task::spawn_blocking(move || disks.wait_released(&ws, within))
             .await
             .map_err(|error| format!("the disk check failed: {error}"))?
@@ -110,7 +124,7 @@ impl Service {
         for (ws, generation) in held.iter().cloned() {
             let service = Arc::clone(self);
             stops.spawn(async move {
-                let reply = service.stop(&ws, generation, grace).await;
+                let reply = service.stop(&ws, generation, grace, None).await;
                 matches!(reply, Ok(Reply::Stopped { proven: true, .. })).then_some(ws)
             });
         }

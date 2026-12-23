@@ -221,7 +221,7 @@ fn shown_lines(dir: &FileRef, output: &SearchOutput) -> Vec<String> {
             if line == "--" {
                 line.to_owned()
             } else {
-                format!("{root}/{line}")
+                agentkit_workspaces::escape_path(&format!("{root}/{line}"))
             }
         })
         .collect()
@@ -240,9 +240,10 @@ fn grep_result(
     data.insert("pattern".into(), json!(pattern));
     if output.status == SearchStatus::InvalidPattern {
         let said = String::from_utf8_lossy(&output.output);
+        let excerpt: String = said.trim().chars().take(240).collect();
         let message = format!(
             "ripgrep refused the pattern, glob or file type: {}",
-            said.trim()
+            agentkit_workspaces::escape_path(&excerpt)
         );
         return failed("invalid_arguments", &message, Value::Object(data), limits);
     }

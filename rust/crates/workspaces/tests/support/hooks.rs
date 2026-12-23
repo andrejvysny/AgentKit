@@ -19,6 +19,14 @@ use tokio::sync::Notify;
 /// Switches over an inner backend. Every switch is off by default.
 pub struct Hooked {
     inner: Arc<dyn SandboxBackend>,
+    /// Pause after the final renewal, before the inner backend sees the operation.
+    pub gate_dispatch: AtomicBool,
+    /// Refuse the next activation without installing an epoch.
+    pub refuse_fence: AtomicBool,
+    /// Hold a fence acknowledgement until the test releases it.
+    pub gate_fence: AtomicBool,
+    /// Last writer floor the service attempted to install.
+    pub epoch: AtomicU64,
     /// After the next dispatch, observe, cancel, drain and stop never answer.
     pub hang_after_dispatch: AtomicBool,
     hanging: AtomicBool,
@@ -45,6 +53,10 @@ impl Hooked {
     pub fn new(inner: Arc<dyn SandboxBackend>) -> Arc<Self> {
         Arc::new(Self {
             inner,
+            gate_dispatch: AtomicBool::new(false),
+            refuse_fence: AtomicBool::new(false),
+            gate_fence: AtomicBool::new(false),
+            epoch: AtomicU64::new(0),
             hang_after_dispatch: AtomicBool::new(false),
             hanging: AtomicBool::new(false),
             gate_policy: AtomicBool::new(false),
@@ -81,6 +93,20 @@ impl SandboxBackend for Hooked {
         self.inner.describe()
     }
 
+    async fn fence(&self, ws: &WorkspaceId, fence_epoch: u64) -> Result<(), SandboxError> {
+        self.epoch.store(fence_epoch, SeqCst);
+        if self.refuse_fence.swap(false, SeqCst) {
+            return Err(SandboxError::Unavailable {
+                reason: "refused fence".into(),
+            });
+        }
+        self.inner.fence(ws, fence_epoch).await?;
+        if self.gate_fence.swap(false, SeqCst) {
+            self.gate().await;
+        }
+        Ok(())
+    }
+
     async fn ensure_machine(&self, spec: &MachineSpec) -> Result<MachineHandle, SandboxError> {
         let generation = spec.generation.0;
         if self
@@ -98,6 +124,9 @@ impl SandboxBackend for Hooked {
         m: &MachineHandle,
         op: &OperationRequest,
     ) -> Result<DispatchAck, SandboxError> {
+        if self.gate_dispatch.swap(false, SeqCst) {
+            self.gate().await;
+        }
         let ack = self.inner.dispatch(m, op).await;
         if self.hang_after_dispatch.swap(false, SeqCst) {
             self.hanging.store(true, SeqCst);

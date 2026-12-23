@@ -58,11 +58,18 @@ fn next_fencing(db: &Connection, workspace_id: &WorkspaceId) -> Work<u64> {
         "UPDATE sandbox_workspace SET lease_fencing=lease_fencing+1 WHERE id=?",
         [workspace_id.as_str()],
     )?;
-    let fencing: i64 = db.query_row(
-        "SELECT lease_fencing FROM sandbox_workspace WHERE id=?",
-        [workspace_id.as_str()],
-        |row| row.get(0),
-    )?;
+    last_fencing(db, workspace_id)
+}
+
+pub(super) fn last_fencing(db: &Connection, workspace_id: &WorkspaceId) -> Work<u64> {
+    let fencing: i64 = db
+        .query_row(
+            "SELECT lease_fencing FROM sandbox_workspace WHERE id=?",
+            [workspace_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| RepositoryError::WorkspaceNotFound(workspace_id.clone()))?;
     u64::try_from(fencing).map_err(|error| super::backend(error).into())
 }
 

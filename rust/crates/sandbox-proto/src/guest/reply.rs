@@ -22,6 +22,16 @@ pub enum Reply {
         /// as the guest.
         channel_token: String,
     },
+    /// The epoch is now installed.
+    Fenced {
+        /// The installed epoch.
+        fence_epoch: u64,
+    },
+    /// A single-use permit that expires after [`crate::guest::PERMIT_TTL_MS`].
+    Permit {
+        /// The guest-issued permit.
+        permit: u64,
+    },
     /// Answer to `exec` or `write`.
     Accepted {
         /// State right after the request: `accepted` or `running` for a new
@@ -184,6 +194,11 @@ pub enum GuestErrorCode {
     ProtocolMismatch,
     /// `hello` named another generation.
     GenerationMismatch,
+    /// The epoch or permit does not authorize dispatch.
+    StaleEpoch {
+        /// The installed epoch, or zero when no epoch has been installed.
+        current: u64,
+    },
     /// The volume is full.
     NoSpace,
     /// The guest cannot take the request now.

@@ -77,6 +77,16 @@ fn create_body_snapshot() {
                 "/var/tmp": "rw,nosuid,nodev,noexec,size=67108864",
             },
             "PidsLimit": 256,
+            "OomScoreAdj": 1000,
+            "IpcMode": "private",
+            "CgroupnsMode": "private",
+            "LogConfig": { "Type": "json-file", "Config": { "max-size": "10m", "max-file": "2" } },
+            "Ulimits": [
+                { "Name": "core", "Soft": 0, "Hard": 0 },
+                { "Name": "nofile", "Soft": 4096, "Hard": 4096 },
+                { "Name": "nproc", "Soft": 512, "Hard": 512 },
+                { "Name": "fsize", "Soft": 10737418240u64, "Hard": 10737418240u64 },
+            ],
             "Memory": 1_073_741_824u64,
             "MemorySwap": 1_073_741_824u64,
             "NanoCpus": 1_500_000_000u64,
@@ -108,6 +118,13 @@ fn create_body_keeps_the_security_properties() {
     assert_eq!(host["CapDrop"], json!(["ALL"]));
     assert_eq!(host["ReadonlyRootfs"], true);
     assert_eq!(host["Privileged"], false);
+    assert_eq!(host["OomScoreAdj"], 1000);
+    assert_eq!(host["IpcMode"], "private");
+    assert_eq!(host["CgroupnsMode"], "private");
+    assert_eq!(host["LogConfig"]["Config"]["max-size"], "10m");
+    assert_eq!(host["LogConfig"]["Config"]["max-file"], "2");
+    assert_eq!(host["Ulimits"][0]["Name"], "core");
+    assert_eq!(host["Ulimits"][0]["Hard"], 0);
     let options: Vec<&str> = host["SecurityOpt"]
         .as_array()
         .unwrap()

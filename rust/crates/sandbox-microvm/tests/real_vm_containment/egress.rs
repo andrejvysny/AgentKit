@@ -46,7 +46,7 @@ impl Resolver for Names {
     async fn resolve(&self, host: &str) -> io::Result<Vec<IpAddr>> {
         match self.0.get(host) {
             Some(addrs) => Ok(addrs.clone()),
-            None => SystemResolver.resolve(host).await,
+            None => SystemResolver::default().resolve(host).await,
         }
     }
 }

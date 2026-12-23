@@ -372,17 +372,7 @@ impl State {
         if op.workspace_id != lease.workspace_id {
             return Err(lost(&lease.workspace_id));
         }
-        if !op.phase.can_transition_to(&update.phase) {
-            return Err(RepositoryError::OperationTransition {
-                operation_id: id.clone(),
-                from: op.phase,
-                to: update.phase,
-            });
-        }
-        op.phase = update.phase;
-        op.ended_at = update.ended_at.or(op.ended_at);
-        op.log_path = update.log_path.clone().or(op.log_path);
-        op.truncated |= update.truncated;
+        op.apply_update(update)?;
         self.operations.insert(id.clone(), op.clone());
         Ok(op)
     }

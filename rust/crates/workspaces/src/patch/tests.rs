@@ -488,3 +488,36 @@ fn refusals_name_the_path_escaped() {
     assert_eq!(refusal.code(), "patch_refused");
     assert_eq!(refusal.reason.as_str(), "git_dir");
 }
+
+#[test]
+fn patch_warnings_cover_case_insensitive_automation_and_instructions() {
+    for name in [
+        ".Claude/settings.json",
+        "Makefile",
+        "pkg/Package.JSON",
+        "build.rs",
+        ".GitHub/workflows/test.yml",
+    ] {
+        assert!(
+            accepted(&add(name, "100644")).files[0]
+                .flags
+                .contains(&PatchFlag::Automation),
+            "{name}"
+        );
+    }
+    for name in ["tools/AGENTS.md", ".MCP.json", "claude.MD"] {
+        assert!(
+            accepted(&add(name, "100644")).files[0]
+                .flags
+                .contains(&PatchFlag::AgentInstructions),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn aggregate_binary_results_are_bounded_across_files() {
+    let patch = delta_patch(&copy_bomb(513));
+    let other = patch.replace("a/bin b/bin", "a/other b/other");
+    assert_eq!(refused(&(patch + &other)), PatchRefusalReason::TooLarge);
+}

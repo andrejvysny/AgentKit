@@ -346,9 +346,14 @@ async fn commands_started_together_repair_the_log_directory_once() {
     let mut host = start(&guest).await;
     let ops = ["op-1", "op-2", "op-3", "op-4"];
     // Sent before any ack, so their log setups run side by side.
-    let mut pending = Vec::new();
+    let mut requests = Vec::new();
     for op in ops {
-        let req = exec_request(op, &format!("printf {op}"));
+        let mut req = exec_request(op, &format!("printf {op}"));
+        req.permit = host.permit(req.fence_epoch).await;
+        requests.push(req);
+    }
+    let mut pending = Vec::new();
+    for req in requests {
         pending.push(host.send(Request::Exec(req)).await);
     }
     while !pending.is_empty() {

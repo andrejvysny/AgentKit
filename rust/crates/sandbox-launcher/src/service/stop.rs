@@ -22,7 +22,7 @@ use agentkit_sandbox_proto::launcher::Reply;
 
 use super::{Found, Service, log, short};
 use crate::error::bounded;
-use crate::naming::{WorkspaceId, check_generation};
+use crate::naming::{WorkspaceId, check_fence_epoch, check_generation};
 
 /// Listings tried before a stop is answered unproven.
 const PROOF_ATTEMPTS: u32 = 5;
@@ -43,11 +43,19 @@ impl Service {
         ws: &str,
         generation: u64,
         grace_ms: u64,
+        if_epoch: Option<u64>,
     ) -> Result<Reply, crate::error::ServiceError> {
         let ws = WorkspaceId::parse(ws)?;
         let generation = check_generation(generation)?;
         let grace_secs = grace_ms.min(self.config.stop_grace_max_ms).div_ceil(1000);
         let _guard = self.locks.lock(&ws).await;
+        if let Some(expected) = if_epoch {
+            let expected = check_fence_epoch(expected)?;
+            let current = self.state.get(&ws).await.fence_epoch;
+            if expected != current {
+                return Ok(Reply::Fenced { current });
+            }
+        }
         let reply = match self.stop_locked(&ws, generation, grace_secs).await {
             Ok(()) => Reply::Stopped {
                 proven: true,

@@ -204,13 +204,19 @@ fn create_sparse(path: &Path, bytes: u64) -> io::Result<()> {
     }
 }
 
-/// A log file for one helper run: truncated, mode 0600, never through a
-/// link.
+/// Fresh inode for each helper. The preceding generation may still be
+/// draining diagnostics after its process exited. It cannot append to the
+/// next generation's log or truncate a linked file.
 pub(crate) fn open_log(path: &Path) -> io::Result<std::fs::File> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && meta.nlink() == 1 => std::fs::remove_file(path)?,
+        Ok(_) => return Err(crate::dirs::refused(path, "invalid helper log")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(FILE_MODE)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
@@ -257,6 +263,18 @@ mod tests {
     fn disks(root: &Path) -> Disks {
         let uid = agentkit_sys::effective_uid().unwrap();
         Disks::new(root.join("workspaces"), uid, 64 * MIB, 16 * MIB)
+    }
+
+    #[test]
+    fn late_log_writes_cannot_cross_generations() {
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("helper.log");
+        let mut old = open_log(&log).unwrap();
+        open_log(&log).unwrap().write_all(b"new").unwrap();
+        old.write_all(b"late data").unwrap();
+        assert_eq!(std::fs::read(&log).unwrap(), b"new");
+        std::fs::hard_link(&log, root.path().join("alias")).unwrap();
+        assert!(open_log(&log).is_err());
     }
 
     #[test]

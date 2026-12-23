@@ -55,6 +55,52 @@ async fn ensure_answers_the_running_generation_with_its_token() {
 }
 
 #[tokio::test]
+async fn fence_refuses_an_ensure_from_an_older_epoch() {
+    let fixture = Fixture::new(NORMAL);
+    let launcher = fixture.start().await;
+    let digest = launcher.image_digest().to_owned();
+    assert_eq!(
+        call(&launcher, fence("ws", 2)).await,
+        agentkit_sandbox_proto::launcher::Reply::Fenced { current: 2 }
+    );
+
+    let mut stale = ensure("ws", 1, &digest);
+    if let agentkit_sandbox_proto::launcher::Request::Ensure { fence_epoch, .. } = &mut stale {
+        *fence_epoch = 1;
+    }
+    assert_eq!(
+        call(&launcher, stale).await,
+        agentkit_sandbox_proto::launcher::Reply::Fenced { current: 2 },
+        "a stale Ensure reports the durable epoch instead of starting the VM"
+    );
+    let mut current = ensure("ws", 1, &digest);
+    if let agentkit_sandbox_proto::launcher::Request::Ensure { fence_epoch, .. } = &mut current {
+        *fence_epoch = 2;
+    }
+    assert!(matches!(
+        call(&launcher, current).await,
+        agentkit_sandbox_proto::launcher::Reply::Ensured { .. }
+    ));
+    let stale_stop = agentkit_sandbox_proto::launcher::Request::Stop {
+        workspace_id: "ws".to_owned(),
+        generation: 1,
+        if_epoch: Some(1),
+        grace_ms: 5_000,
+    };
+    assert_eq!(
+        call(&launcher, stale_stop).await,
+        agentkit_sandbox_proto::launcher::Reply::Fenced { current: 2 },
+        "an older epoch cannot stop a machine after a newer fence"
+    );
+    assert_eq!(
+        inspected(call(&launcher, inspect("ws")).await),
+        (Some(1), None),
+        "the refused conditional stop leaves the VM running"
+    );
+    launcher.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn generations_follow_the_launcher_rules() {
     let fixture = Fixture::new(NORMAL);
     let launcher = fixture.start().await;
@@ -187,6 +233,7 @@ async fn a_helper_that_dies_on_its_own_stays_held_until_a_stop() {
     let launcher = fixture.start().await;
     let digest = launcher.image_digest().to_owned();
     ensured(call(&launcher, ensure("ws-a", 1, &digest)).await);
+    std::fs::write(fixture.scratch.path().join("crash"), b"").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while inspected(call(&launcher, inspect("ws-a")).await)
         .0

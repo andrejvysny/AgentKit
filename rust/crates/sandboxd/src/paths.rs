@@ -14,6 +14,7 @@ use agentkit_sandbox_proto::validate::PATH_MAX_BYTES;
 use agentkit_sys::{EntryType, create_dir_at, open_dir_at_nofollow, open_dir_nofollow};
 
 use crate::conn::error_reply;
+use crate::fence::StaleEpoch;
 
 /// Longest path component in bytes (Linux `NAME_MAX`).
 const NAME_MAX_BYTES: usize = 255;
@@ -39,6 +40,12 @@ pub(crate) enum FsError {
     NoSpace,
     /// Anything else.
     Io(io::Error),
+}
+
+impl From<StaleEpoch> for FsError {
+    fn from(_: StaleEpoch) -> Self {
+        Self::Io(io::Error::other("the dispatch permit is no longer valid"))
+    }
 }
 
 impl FsError {
@@ -109,19 +116,35 @@ pub(crate) fn open_root(root: &Path) -> Result<File, FsError> {
 /// Descend from `dir` through `names`, refusing links. With `create`, a
 /// missing directory is made (mode [`DIR_MODE`]) and entered.
 pub(crate) fn walk(dir: File, names: &[&str], create: bool) -> Result<File, FsError> {
+    walk_checked(dir, names, create, || Ok(()))
+}
+
+/// Walk with a check immediately before each directory creation.
+pub(crate) fn walk_checked(
+    dir: File,
+    names: &[&str],
+    create: bool,
+    check: impl Fn() -> Result<(), FsError>,
+) -> Result<File, FsError> {
     let mut current = dir;
     for name in names {
-        current = step(&current, name, create.then_some(DIR_MODE))?;
+        current = step(&current, name, create.then_some(DIR_MODE), &check)?;
     }
     Ok(current)
 }
 
 /// Enter the directory `name` below `dir`, refusing a link. With
 /// `make`, a missing directory is made with that mode and entered.
-pub(crate) fn step(dir: &File, name: &str, make: Option<u32>) -> Result<File, FsError> {
+pub(crate) fn step(
+    dir: &File,
+    name: &str,
+    make: Option<u32>,
+    check: impl FnOnce() -> Result<(), FsError>,
+) -> Result<File, FsError> {
     match (open_dir_at_nofollow(dir, name), make) {
         (Ok(next), _) => Ok(next),
         (Err(error), Some(mode)) if error.kind() == io::ErrorKind::NotFound => {
+            check()?;
             match create_dir_at(dir, name, mode) {
                 Ok(()) => {}
                 Err(made) if made.kind() == io::ErrorKind::AlreadyExists => {}

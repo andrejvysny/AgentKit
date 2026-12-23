@@ -101,7 +101,7 @@ async fn status_names_the_hosts_and_a_fence() {
         .await
         .unwrap();
     assert!(
-        text(&status).contains("Allowed hosts: pypi.org:443"),
+        text(&status).contains("Allowed hosts: none"),
         "{}",
         text(&status)
     );

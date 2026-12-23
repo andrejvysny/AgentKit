@@ -19,6 +19,7 @@ use crate::budget::{Ledger, Spent};
 use crate::proxy::{Policy, lock};
 use crate::stats::Counters;
 use crate::target::Target;
+use crate::workspace_budget::Budget;
 
 const CHUNK: usize = 16 * 1024;
 
@@ -42,10 +43,14 @@ pub(crate) enum End {
 /// The bounds and signals of one tunnel.
 pub(crate) struct Tunnel<'a> {
     pub(crate) target: &'a Target,
+    /// Identity of this uninterrupted grant; a revoke/regrant gets another.
+    pub(crate) grant_epoch: u64,
     /// Marked seen at the tunnel's last policy check.
     pub(crate) policy: watch::Receiver<Policy>,
     pub(crate) lifetime: Duration,
     pub(crate) max_bytes: u64,
+    /// Aggregate workspace budget, shared by every tunnel and restart-backed.
+    pub(crate) budget: &'a Budget,
     /// Most client bytes sent upstream, early bytes included: the body of
     /// a plain HTTP request. `None` for a CONNECT tunnel.
     pub(crate) up_limit: Option<u64>,
@@ -85,7 +90,7 @@ pub(crate) async fn run(
     early: Vec<u8>,
     tunnel: Tunnel<'_>,
 ) -> End {
-    let budget = Budget::new(tunnel.max_bytes);
+    let tunnel_budget = TunnelBudget::new(tunnel.max_bytes);
     let (client_read, mut client_write) = client.into_split();
     let (upstream_read, mut upstream_write) = upstream.into_split();
     let counters = tunnel.counters;
@@ -94,7 +99,8 @@ pub(crate) async fn run(
         &mut upstream_write,
         early,
         Bounds {
-            budget: &budget,
+            budget: &tunnel_budget,
+            total: tunnel.budget,
             limit: tunnel.up_limit,
             meter: Some(tunnel.meter),
         },
@@ -105,17 +111,25 @@ pub(crate) async fn run(
         &mut client_write,
         Vec::new(),
         Bounds {
-            budget: &budget,
+            budget: &tunnel_budget,
+            total: tunnel.budget,
             limit: None,
             meter: None,
         },
         &counters.bytes_down,
     );
-    let stop = stop(tunnel.policy, tunnel.target, tunnel.lifetime);
+    let stop = stop(
+        tunnel.policy,
+        tunnel.target,
+        tunnel.grant_epoch,
+        tunnel.lifetime,
+    );
     tokio::pin!(up, down, stop);
     let (mut up_open, mut down_open) = (true, true);
     while up_open || down_open {
         let flow = tokio::select! {
+            biased;
+            end = &mut stop => return end,
             flow = &mut up, if up_open => {
                 up_open = false;
                 flow
@@ -124,7 +138,6 @@ pub(crate) async fn run(
                 down_open = false;
                 flow
             }
-            end = &mut stop => return end,
         };
         match flow {
             Flow::Eof | Flow::Done => {}
@@ -138,22 +151,31 @@ pub(crate) async fn run(
 
 /// Resolves when the target leaves the policy or `lifetime` has passed
 /// since the call (a huge lifetime saturates instead of overflowing).
-async fn stop(mut policy: watch::Receiver<Policy>, target: &Target, lifetime: Duration) -> End {
+async fn stop(
+    mut policy: watch::Receiver<Policy>,
+    target: &Target,
+    grant_epoch: u64,
+    lifetime: Duration,
+) -> End {
     tokio::select! {
-        () = revoked(&mut policy, target) => End::Revoked,
+        () = revoked(&mut policy, target, grant_epoch) => End::Revoked,
         () = tokio::time::sleep(lifetime) => End::Lifetime,
     }
 }
 
 /// Resolves once a policy change after the receiver's last look leaves
 /// `target` out; never while the proxy lives and still grants it.
-pub(crate) async fn revoked(policy: &mut watch::Receiver<Policy>, target: &Target) {
+pub(crate) async fn revoked(
+    policy: &mut watch::Receiver<Policy>,
+    target: &Target,
+    grant_epoch: u64,
+) {
     loop {
         if policy.changed().await.is_err() {
             // The proxy is gone; its cancellation ends the connection.
             std::future::pending::<()>().await;
         }
-        if !policy.borrow_and_update().contains(target) {
+        if policy.borrow_and_update().get(target) != Some(&grant_epoch) {
             return;
         }
     }
@@ -179,7 +201,8 @@ enum Flow {
 /// the client side of a plain request its own limit, and for the client
 /// side the proxy's upload budgets.
 struct Bounds<'a> {
-    budget: &'a Budget,
+    budget: &'a TunnelBudget,
+    total: &'a Budget,
     limit: Option<u64>,
     meter: Option<Meter<'a>>,
 }
@@ -233,7 +256,8 @@ where
         Some(left) => &chunk[..chunk.len().min(usize::try_from(left).unwrap_or(usize::MAX))],
         None => chunk,
     };
-    let mut allowed = bounds.budget.take(chunk.len());
+    let local_allowed = bounds.budget.take(chunk.len());
+    let mut allowed = bounds.total.take(local_allowed);
     // Charged after the tunnel's own bound: bytes that bound refuses never
     // count against the proxy. Bytes the meter refuses were reserved from
     // the tunnel's budget, but the tunnel ends below.
@@ -250,7 +274,7 @@ where
     if let Some(spent) = over {
         return Some(Flow::OverBudget(spent));
     }
-    if bounds.budget.spent() {
+    if bounds.budget.spent() || bounds.total.spent() {
         return Some(Flow::Spent);
     }
     let left = left.as_mut()?;
@@ -260,12 +284,12 @@ where
 
 /// Bytes one tunnel may still carry, shared by both directions. A byte is
 /// reserved before it is written, so the bound is never exceeded.
-struct Budget {
+pub(crate) struct TunnelBudget {
     limit: u64,
     used: AtomicU64,
 }
 
-impl Budget {
+impl TunnelBudget {
     fn new(limit: u64) -> Self {
         Self {
             limit,

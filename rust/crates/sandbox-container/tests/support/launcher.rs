@@ -6,13 +6,15 @@
 //! supervisor, a scripted guest, or nothing). Volumes live under an
 //! optional data directory.
 //!
-//! `ensure` follows the real launcher's rules (`sandbox-launcher`'s
-//! `service/ensure.rs`): a generation gets at most one container, ever.
-//! A container exists from `ensure` until a `stop` removes it, also after
-//! its task ended (an exited container). So:
+//! `ensure` and `fence` follow the real launcher's rules
+//! (`sandbox-launcher`'s `service/ensure.rs`): ownership epochs only rise,
+//! stale ensures report the current epoch, and a generation gets at most
+//! one container, ever. A container exists from `ensure` until a `stop`
+//! removes it, including after its task ended (an exited container). So:
 //! - at or below `stopped_through`, below `created_through` or below the
 //!   existing container's generation: `stale_generation` (current: the
 //!   highest of the three);
+//! - the request's fence epoch is below the workspace floor: `fenced`;
 //! - a container of another (lower) generation exists: `busy`;
 //! - no container and the generation was created already: `busy`;
 //! - the generation's container exists but ended: `busy`;
@@ -69,6 +71,7 @@ struct State {
     /// The workspace's container (one at most). Removed only by `stop`.
     running: HashMap<String, Container>,
     stopped_through: HashMap<String, u64>,
+    fence_epochs: HashMap<String, u64>,
     created_through: HashMap<String, u64>,
     /// Workspaces whose volumes exist: from their first container until a
     /// `destroy`.
@@ -116,6 +119,7 @@ impl FakeLauncher {
             _socket_dir: short,
             running: HashMap::new(),
             stopped_through: HashMap::new(),
+            fence_epochs: HashMap::new(),
             created_through: HashMap::new(),
             storage: std::collections::BTreeSet::new(),
             calls: Vec::new(),
@@ -225,14 +229,20 @@ async fn handle(state: &Mutex<State>, request: Request) -> Reply {
         Request::Ensure {
             workspace_id,
             generation,
+            fence_epoch,
             image_digest,
             ..
-        } => ensure(state, &workspace_id, generation, &image_digest),
+        } => ensure(state, &workspace_id, generation, fence_epoch, &image_digest),
+        Request::Fence {
+            workspace_id,
+            fence_epoch,
+        } => fence(state, &workspace_id, fence_epoch),
         Request::Stop {
             workspace_id,
             generation,
+            if_epoch,
             grace_ms,
-        } => stop(state, &workspace_id, generation, grace_ms).await,
+        } => stop(state, &workspace_id, generation, if_epoch, grace_ms).await,
         Request::Inspect { workspace_id } => {
             let state = lock(state);
             Reply::Inspected {
@@ -269,9 +279,38 @@ fn new_token(state: &mut State) -> String {
     format!("fake{:08x}{:016x}", nanos, state.tokens_made)
 }
 
-fn ensure(state: &Mutex<State>, ws: &str, generation: u64, digest: &str) -> Reply {
+fn fence(state: &Mutex<State>, ws: &str, requested: u64) -> Reply {
+    if requested == 0 {
+        return refusal(LauncherErrorCode::InvalidRequest);
+    }
+    let mut state = lock(state);
+    state.calls.push(format!("fence {ws} {requested}"));
+    let current = state.fence_epochs.entry(ws.to_owned()).or_insert(0);
+    *current = (*current).max(requested);
+    Reply::Fenced { current: *current }
+}
+
+fn ensure(
+    state: &Mutex<State>,
+    ws: &str,
+    generation: u64,
+    fence_epoch: u64,
+    digest: &str,
+) -> Reply {
     let mut state = lock(state);
     state.calls.push(format!("ensure {ws} {generation}"));
+    if fence_epoch == 0 {
+        return refusal(LauncherErrorCode::InvalidRequest);
+    }
+    let current_epoch = state.fence_epochs.get(ws).copied().unwrap_or(0);
+    if fence_epoch < current_epoch {
+        return Reply::Fenced {
+            current: current_epoch,
+        };
+    }
+    state
+        .fence_epochs
+        .insert(ws.to_owned(), fence_epoch.max(current_epoch));
     if let Some(error) = state.fail_ensure.take() {
         return Reply::Error(error);
     }
@@ -335,10 +374,25 @@ fn admit(state: &State, ws: &str, generation: u64) -> Result<(), LauncherErrorCo
 /// Wait up to the grace for the container of `generation` or a lower one
 /// to end, then kill it; the generation (and every lower one) is then
 /// proven stopped, whether it ran or not.
-async fn stop(state: &Mutex<State>, ws: &str, generation: u64, grace_ms: u64) -> Reply {
+async fn stop(
+    state: &Mutex<State>,
+    ws: &str,
+    generation: u64,
+    if_epoch: Option<u64>,
+    grace_ms: u64,
+) -> Reply {
     let container = {
         let mut state = lock(state);
         state.calls.push(format!("stop {ws} {generation}"));
+        if let Some(requested) = if_epoch {
+            if requested == 0 {
+                return refusal(LauncherErrorCode::InvalidRequest);
+            }
+            let current = state.fence_epochs.get(ws).copied().unwrap_or(0);
+            if requested != current {
+                return Reply::Fenced { current };
+            }
+        }
         match state.running.get(ws) {
             Some(c) if c.generation <= generation => state.running.remove(ws),
             _ => None,

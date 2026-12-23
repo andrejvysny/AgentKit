@@ -82,10 +82,11 @@ use files::{
     write_with_wrong_digest_changes_nothing,
 };
 use machines::{
-    describe_is_stable, ensure_machine_is_idempotent, home_and_storage_refused_while_running,
-    inventory_lists_machines_and_storage, operations_belong_to_their_generation,
-    proven_generations_never_start, stale_generation_is_refused_everywhere,
-    stop_proves_stopped_then_next_generation_starts, stopped_generation_does_not_restart,
+    describe_is_stable, ensure_machine_is_idempotent, fence_epoch_blocks_old_owners,
+    home_and_storage_refused_while_running, inventory_lists_machines_and_storage,
+    operations_belong_to_their_generation, proven_generations_never_start,
+    stale_generation_is_refused_everywhere, stop_proves_stopped_then_next_generation_starts,
+    stopped_generation_does_not_restart,
 };
 use network::{network_denied_without_grant_is_drained, network_policy_applies_live};
 use operations::{
@@ -132,6 +133,7 @@ backend_cases!(
     raw_read_returns_binary_bytes,
     network_denied_without_grant_is_drained,
     network_policy_applies_live,
+    fence_epoch_blocks_old_owners,
     find_lists_files_by_glob_below_a_directory,
     search_prints_files_lines_and_counts,
     compare_and_swap_write_lands_only_over_the_read_file,
@@ -172,6 +174,14 @@ fn spec(h: &SandboxHarness, generation: u64) -> MachineSpec {
         image_digest: h.image_digest.clone(),
         limits: ResourceLimits::DEFAULT,
         network: NetworkPolicy::default(),
+        fence_epoch: 1,
+    }
+}
+
+fn spec_with_epoch(h: &SandboxHarness, generation: u64, fence_epoch: u64) -> MachineSpec {
+    MachineSpec {
+        fence_epoch,
+        ..spec(h, generation)
     }
 }
 
@@ -185,6 +195,8 @@ fn request(id: &str, m: &MachineHandle, args: &[u8], kind: OperationKind) -> Ope
         id: OperationId::new(id),
         workspace_id: m.workspace_id.clone(),
         generation: m.generation,
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(args),
         kind,
     }

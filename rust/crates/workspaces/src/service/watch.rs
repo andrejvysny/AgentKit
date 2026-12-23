@@ -154,7 +154,7 @@ impl<'a> Watch<'a> {
 impl WorkspaceService {
     /// The one place the service asks a backend to start an operation. It
     /// is reached only by the call whose `insert_operation` created the
-    /// row (INV-3). A dispatch that errs or hangs past the call timeout may
+    /// row (INV-3). Except for StaleEpoch, a failed or timed out call may
     /// have started: the caller gives up on it. A cancel is not raced here
     /// (abandoning an answer on its way would make the outcome uncertain);
     /// the watch loop delivers it after the ack.
@@ -162,15 +162,64 @@ impl WorkspaceService {
         &self,
         handle: &MachineHandle,
         request: &OperationRequest,
-    ) -> Result<DispatchAck, String> {
-        let timeout = self.config.call_timeout_ms;
-        tokio::select! {
-            biased;
-            ack = self.backend.dispatch(handle, request) => {
-                ack.map_err(|error| format!("dispatch failed: {error}"))
+    ) -> Result<DispatchAck, SandboxError> {
+        self.bounded("dispatch", self.backend.dispatch(handle, request))
+            .await
+    }
+
+    /// Only the one original sender can receive a definitive refusal.
+    /// Its old token may already be invalid. A successor might have
+    /// adopted the row as uncertain, so reconcile the late evidence under
+    /// a new lease without dispatching, stopping or overwriting a receipt.
+    pub(super) async fn refused_dispatch(&self, w: Watch<'_>) -> Finished {
+        let state = OperationState::NotDispatched;
+        let now = self.now();
+        let update = OperationUpdate {
+            phase: OperationPhase::Terminal(state),
+            ended_at: Some(now),
+            log_path: None,
+            truncated: false,
+        };
+        let result = self
+            .repo
+            .update_operation(&w.lease, &w.op.id, &update, now)
+            .await;
+        let recorded = match result {
+            Ok(_) => {
+                let _ = self.repo.mark_ready(&w.lease, self.now()).await;
+                Ok(())
             }
-            () = self.pause.pause(timeout) => Err(format!("dispatch did not answer within {timeout} ms")),
+            Err(error) if is_lease_lost(&error) => self.record_late_refusal(w.op, &update).await,
+            Err(error) => Err(error.into()),
+        };
+        match recorded {
+            Ok(()) => w.finish(Settlement::Settled(state), Vec::new(), Some(now)),
+            Err(error) => w.unrecorded(
+                "dispatch was refused before execution",
+                &error.to_string(),
+                now,
+            ),
         }
+    }
+
+    async fn record_late_refusal(
+        &self,
+        op: &Operation,
+        update: &OperationUpdate,
+    ) -> Result<(), SandboxError> {
+        let holder = self.service_holder("dispatch refusal");
+        let lease = self
+            .acquire_waiting(&op.workspace_id, &holder, None)
+            .await?;
+        let result = self
+            .repo
+            .update_operation(&lease, &op.id, update, self.now())
+            .await;
+        if result.is_ok() {
+            let _ = self.repo.mark_ready(&lease, self.now()).await;
+        }
+        self.release(&lease).await;
+        result.map(|_| ()).map_err(SandboxError::from)
     }
 
     /// Poll until a receipt, a give-up or a lost lease. With
@@ -407,7 +456,7 @@ impl WorkspaceService {
             let reason = "the operation's generation is no longer current";
             return Ok(self.give_up(w, reason).await);
         }
-        match self.ensure(&workspace).await {
+        match self.ensure(&workspace, lease.fencing).await {
             Ok(handle) => w.handle = Some(handle),
             Err(error) => {
                 let reason = format!("the operation's machine could not be reached: {error}");

@@ -1,0 +1,212 @@
+pub mod agentkit_screen
+pub mod agentkit_screen::channels
+pub enum agentkit_screen::channels::ChannelError
+pub agentkit_screen::channels::ChannelError::Closed
+pub agentkit_screen::channels::ChannelError::Init
+pub agentkit_screen::channels::ChannelError::Size
+#[repr(u8)] pub enum agentkit_screen::channels::Lane
+pub agentkit_screen::channels::Lane::Control = 1
+pub agentkit_screen::channels::Lane::Frame = 2
+pub agentkit_screen::channels::Lane::Transfer = 3
+impl agentkit_screen::channels::Lane
+pub fn agentkit_screen::channels::Lane::accepts_record(self, usize) -> bool
+pub fn agentkit_screen::channels::Lane::payload_limit(self) -> usize
+pub struct agentkit_screen::channels::Receiver(_)
+impl agentkit_screen::channels::Receiver
+pub fn agentkit_screen::channels::Receiver::open<'a>(&mut self, &'a mut [u8]) -> core::result::Result<&'a [u8], agentkit_screen::channels::ChannelError>
+pub struct agentkit_screen::channels::Sender(_)
+impl agentkit_screen::channels::Sender
+pub fn agentkit_screen::channels::Sender::seal(&mut self, &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, agentkit_screen::channels::ChannelError>
+pub fn agentkit_screen::channels::pair(agentkit_screen::channels::Lane) -> core::result::Result<(agentkit_screen::channels::Sender, agentkit_screen::channels::Receiver), agentkit_screen::channels::ChannelError>
+pub mod agentkit_screen::durable
+pub enum agentkit_screen::durable::JournalError
+pub agentkit_screen::durable::JournalError::AlreadyOpen
+pub agentkit_screen::durable::JournalError::Corrupt
+pub agentkit_screen::durable::JournalError::Io(alloc::string::String)
+pub agentkit_screen::durable::JournalError::TooLarge
+pub agentkit_screen::durable::JournalError::UnsafeFile
+pub struct agentkit_screen::durable::DurableController<J>
+impl<J: agentkit_screen::durable::IntentJournal> agentkit_screen::durable::DurableController<J>
+pub fn agentkit_screen::durable::DurableController<J>::act<T: agentkit_screen::Transport>(&mut self, &mut T, agentkit_screen::Action) -> core::result::Result<agentkit_screen::Receipt, agentkit_screen::Error>
+pub fn agentkit_screen::durable::DurableController<J>::disclose<H: agentkit_screen::vision::VisionHost>(&mut self, &mut H, agentkit_screen::vision::Attempt) -> core::result::Result<agentkit_screen::Observation, agentkit_screen::Error>
+pub fn agentkit_screen::durable::DurableController<J>::grant_agent(&mut self, bool) -> core::result::Result<(), agentkit_screen::Error>
+pub fn agentkit_screen::durable::DurableController<J>::journal(&self) -> &J
+pub fn agentkit_screen::durable::DurableController<J>::new(agentkit_screen::Session, J) -> Self
+pub fn agentkit_screen::durable::DurableController<J>::observe<T: agentkit_screen::Transport>(&mut self, &T) -> core::result::Result<agentkit_screen::Observation, agentkit_screen::Error>
+pub fn agentkit_screen::durable::DurableController<J>::pause<T: agentkit_screen::Transport>(&mut self, &mut T) -> core::result::Result<(), agentkit_screen::Error>
+pub fn agentkit_screen::durable::DurableController<J>::receipt(&self, u128) -> core::option::Option<agentkit_screen::Receipt>
+pub fn agentkit_screen::durable::DurableController<J>::recover<T: agentkit_screen::Transport>(&mut self, &mut T) -> core::result::Result<(), agentkit_screen::Error>
+pub fn agentkit_screen::durable::DurableController<J>::return_to_agent<T: agentkit_screen::Transport>(&mut self, &mut T) -> core::result::Result<agentkit_screen::Observation, agentkit_screen::Error>
+pub fn agentkit_screen::durable::DurableController<J>::session(&self) -> &agentkit_screen::Session
+pub fn agentkit_screen::durable::DurableController<J>::stop<T: agentkit_screen::Transport>(&mut self, &mut T) -> core::result::Result<(), agentkit_screen::Error>
+pub fn agentkit_screen::durable::DurableController<J>::take_over<T: agentkit_screen::Transport>(&mut self, &mut T) -> core::result::Result<(), agentkit_screen::Error>
+pub fn agentkit_screen::durable::DurableController<J>::verify(&mut self, u128, agentkit_screen::Verification) -> core::result::Result<agentkit_screen::Receipt, agentkit_screen::Error>
+pub struct agentkit_screen::durable::FileJournal
+impl agentkit_screen::durable::FileJournal
+pub fn agentkit_screen::durable::FileJournal::open(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, agentkit_screen::durable::JournalError>
+impl agentkit_screen::durable::IntentJournal for agentkit_screen::durable::FileJournal
+pub fn agentkit_screen::durable::FileJournal::authority_pending(&self) -> bool
+pub fn agentkit_screen::durable::FileJournal::corrections_remaining(&self) -> core::option::Option<u8>
+pub fn agentkit_screen::durable::FileJournal::intents(&self) -> &alloc::collections::btree::map::BTreeMap<u128, agentkit_screen::durable::Intent>
+pub fn agentkit_screen::durable::FileJournal::put_authority_pending(&mut self, bool) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::put_corrections_remaining(&mut self, core::option::Option<u8>) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::put_delivery(&mut self, u128, agentkit_screen::Delivery) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::put_intent(&mut self, agentkit_screen::durable::Intent) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::put_stop_pending(&mut self, bool) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::put_verification(&mut self, u128, agentkit_screen::Verification) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::stop_pending(&self) -> bool
+pub struct agentkit_screen::durable::Intent
+pub agentkit_screen::durable::Intent::action: agentkit_screen::Action
+pub agentkit_screen::durable::Intent::correction: bool
+pub agentkit_screen::durable::Intent::delivery: core::option::Option<agentkit_screen::Delivery>
+pub agentkit_screen::durable::Intent::lease_deadline: agentkit_screen::Tick
+pub agentkit_screen::durable::Intent::verification: agentkit_screen::Verification
+pub trait agentkit_screen::durable::IntentJournal
+pub fn agentkit_screen::durable::IntentJournal::authority_pending(&self) -> bool
+pub fn agentkit_screen::durable::IntentJournal::corrections_remaining(&self) -> core::option::Option<u8>
+pub fn agentkit_screen::durable::IntentJournal::intents(&self) -> &alloc::collections::btree::map::BTreeMap<u128, agentkit_screen::durable::Intent>
+pub fn agentkit_screen::durable::IntentJournal::put_authority_pending(&mut self, bool) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::IntentJournal::put_corrections_remaining(&mut self, core::option::Option<u8>) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::IntentJournal::put_delivery(&mut self, u128, agentkit_screen::Delivery) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::IntentJournal::put_intent(&mut self, agentkit_screen::durable::Intent) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::IntentJournal::put_stop_pending(&mut self, bool) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::IntentJournal::put_verification(&mut self, u128, agentkit_screen::Verification) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::IntentJournal::stop_pending(&self) -> bool
+impl agentkit_screen::durable::IntentJournal for agentkit_screen::durable::FileJournal
+pub fn agentkit_screen::durable::FileJournal::authority_pending(&self) -> bool
+pub fn agentkit_screen::durable::FileJournal::corrections_remaining(&self) -> core::option::Option<u8>
+pub fn agentkit_screen::durable::FileJournal::intents(&self) -> &alloc::collections::btree::map::BTreeMap<u128, agentkit_screen::durable::Intent>
+pub fn agentkit_screen::durable::FileJournal::put_authority_pending(&mut self, bool) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::put_corrections_remaining(&mut self, core::option::Option<u8>) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::put_delivery(&mut self, u128, agentkit_screen::Delivery) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::put_intent(&mut self, agentkit_screen::durable::Intent) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::put_stop_pending(&mut self, bool) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::put_verification(&mut self, u128, agentkit_screen::Verification) -> core::result::Result<(), agentkit_screen::durable::JournalError>
+pub fn agentkit_screen::durable::FileJournal::stop_pending(&self) -> bool
+pub mod agentkit_screen::frames
+pub enum agentkit_screen::frames::Codec
+pub agentkit_screen::frames::Codec::Jpeg
+pub agentkit_screen::frames::Codec::Png
+pub struct agentkit_screen::frames::EncodedFrame
+pub agentkit_screen::frames::EncodedFrame::header: agentkit_screen::frames::Header
+pub agentkit_screen::frames::EncodedFrame::payload: alloc::boxed::Box<[u8]>
+pub struct agentkit_screen::frames::FrameStream
+pub agentkit_screen::frames::FrameStream::channel: u128
+pub agentkit_screen::frames::FrameStream::epochs: agentkit_screen::Epochs
+pub struct agentkit_screen::frames::Header
+pub agentkit_screen::frames::Header::captured_ms: u64
+pub agentkit_screen::frames::Header::codec: agentkit_screen::frames::Codec
+pub agentkit_screen::frames::Header::encoded_bytes: u32
+pub agentkit_screen::frames::Header::height: u32
+pub agentkit_screen::frames::Header::sequence: u64
+pub agentkit_screen::frames::Header::stream: agentkit_screen::frames::FrameStream
+pub agentkit_screen::frames::Header::width: u32
+impl agentkit_screen::frames::Header
+pub fn agentkit_screen::frames::Header::rgba_len(&self, u32, u32) -> core::option::Option<usize>
+pub struct agentkit_screen::frames::PreviewQueue
+impl agentkit_screen::frames::PreviewQueue
+pub fn agentkit_screen::frames::PreviewQueue::close(&mut self)
+pub fn agentkit_screen::frames::PreviewQueue::latest(&mut self) -> core::option::Option<agentkit_screen::frames::EncodedFrame>
+pub fn agentkit_screen::frames::PreviewQueue::new(agentkit_screen::frames::FrameStream) -> Self
+pub fn agentkit_screen::frames::PreviewQueue::receive(&mut self, agentkit_screen::frames::Header, impl alloc::io::read::Read) -> core::io::error::Result<()>
+pub mod agentkit_screen::vision
+pub struct agentkit_screen::vision::Attempt
+pub agentkit_screen::vision::Attempt::deadline: agentkit_screen::Tick
+pub agentkit_screen::vision::Attempt::id: u128
+pub agentkit_screen::vision::Attempt::scope: agentkit_screen::vision::Scope
+pub struct agentkit_screen::vision::Crop
+pub agentkit_screen::vision::Crop::height: u32
+pub agentkit_screen::vision::Crop::left: u32
+pub agentkit_screen::vision::Crop::top: u32
+pub agentkit_screen::vision::Crop::width: u32
+pub struct agentkit_screen::vision::Scope
+pub agentkit_screen::vision::Scope::application: u128
+pub agentkit_screen::vision::Scope::crop: agentkit_screen::vision::Crop
+pub agentkit_screen::vision::Scope::damage_revision: u64
+pub agentkit_screen::vision::Scope::epochs: agentkit_screen::Epochs
+pub agentkit_screen::vision::Scope::focus_revision: u64
+pub agentkit_screen::vision::Scope::model: alloc::string::String
+pub agentkit_screen::vision::Scope::owner: u128
+pub agentkit_screen::vision::Scope::policy_revision: u64
+pub agentkit_screen::vision::Scope::provider: alloc::string::String
+pub agentkit_screen::vision::Scope::task: u128
+pub trait agentkit_screen::vision::VisionHost: agentkit_screen::Transport
+pub fn agentkit_screen::vision::VisionHost::authorized_scope(&self, u128) -> core::option::Option<agentkit_screen::vision::Scope>
+pub fn agentkit_screen::vision::VisionHost::capture(&mut self, &agentkit_screen::vision::Scope) -> core::option::Option<zeroize::Zeroizing<alloc::vec::Vec<u8>>>
+pub fn agentkit_screen::vision::VisionHost::fits(&self, &agentkit_screen::vision::Attempt, usize) -> bool
+pub fn agentkit_screen::vision::VisionHost::send_once(&mut self, &agentkit_screen::vision::Attempt, &[u8]) -> bool
+pub enum agentkit_screen::Delivery
+pub agentkit_screen::Delivery::Conflict
+pub agentkit_screen::Delivery::Delivered
+pub agentkit_screen::Delivery::NotDispatched
+pub agentkit_screen::Delivery::Uncertain
+pub enum agentkit_screen::Error
+pub agentkit_screen::Error::Authority
+pub agentkit_screen::Error::Conflict
+pub agentkit_screen::Error::CorrectionLimit
+pub agentkit_screen::Error::Observation
+pub agentkit_screen::Error::Persistence
+pub agentkit_screen::Error::RevokeUnacknowledged
+pub agentkit_screen::Error::State
+pub agentkit_screen::Error::StopUnproven
+pub agentkit_screen::Error::Uncertain
+pub enum agentkit_screen::Holder
+pub agentkit_screen::Holder::Agent
+pub agentkit_screen::Holder::Human
+pub agentkit_screen::Holder::None
+pub enum agentkit_screen::InjectResult
+pub agentkit_screen::InjectResult::AckLost
+pub agentkit_screen::InjectResult::Acknowledged
+pub agentkit_screen::InjectResult::Refused
+pub enum agentkit_screen::Lifecycle
+pub agentkit_screen::Lifecycle::Agent
+pub agentkit_screen::Lifecycle::Fenced
+pub agentkit_screen::Lifecycle::Human
+pub agentkit_screen::Lifecycle::Paused
+pub agentkit_screen::Lifecycle::Ready
+pub agentkit_screen::Lifecycle::Stopped
+pub agentkit_screen::Lifecycle::Stopping
+pub agentkit_screen::Lifecycle::TakingOver
+pub enum agentkit_screen::Verification
+pub agentkit_screen::Verification::Failed
+pub agentkit_screen::Verification::Pending
+pub agentkit_screen::Verification::Unverified
+pub agentkit_screen::Verification::Verified
+pub struct agentkit_screen::Action
+pub agentkit_screen::Action::epochs: agentkit_screen::Epochs
+pub agentkit_screen::Action::fingerprint: u128
+pub agentkit_screen::Action::observation: agentkit_screen::ObservationId
+pub agentkit_screen::Action::operation: agentkit_screen::OperationId
+pub struct agentkit_screen::Epochs
+pub agentkit_screen::Epochs::controller: u64
+pub agentkit_screen::Epochs::fence: u64
+pub agentkit_screen::Epochs::generation: u64
+pub agentkit_screen::Epochs::geometry: u64
+pub struct agentkit_screen::Observation
+pub agentkit_screen::Observation::captured_at: agentkit_screen::Tick
+pub agentkit_screen::Observation::epochs: agentkit_screen::Epochs
+pub agentkit_screen::Observation::geometry_revision: u64
+pub agentkit_screen::Observation::id: agentkit_screen::ObservationId
+pub struct agentkit_screen::Receipt
+pub agentkit_screen::Receipt::delivery: agentkit_screen::Delivery
+pub agentkit_screen::Receipt::fingerprint: u128
+pub agentkit_screen::Receipt::operation: agentkit_screen::OperationId
+pub agentkit_screen::Receipt::verification: agentkit_screen::Verification
+pub struct agentkit_screen::Session
+impl agentkit_screen::Session
+pub fn agentkit_screen::Session::epochs(&self) -> agentkit_screen::Epochs
+pub fn agentkit_screen::Session::has_uncertain_effect(&self) -> bool
+pub fn agentkit_screen::Session::holder(&self) -> agentkit_screen::Holder
+pub fn agentkit_screen::Session::lifecycle(&self) -> agentkit_screen::Lifecycle
+pub fn agentkit_screen::Session::new(agentkit_screen::Epochs, agentkit_screen::Tick, agentkit_screen::Tick) -> Self
+pub fn agentkit_screen::Session::receipt(&self, agentkit_screen::OperationId) -> core::option::Option<&agentkit_screen::Receipt>
+pub trait agentkit_screen::Transport
+pub fn agentkit_screen::Transport::inject(&mut self, agentkit_screen::Action, agentkit_screen::Tick) -> agentkit_screen::InjectResult
+pub fn agentkit_screen::Transport::lookup_receipt(&self, agentkit_screen::OperationId, u128) -> core::option::Option<agentkit_screen::Delivery>
+pub fn agentkit_screen::Transport::monotonic_now(&self) -> agentkit_screen::Tick
+pub fn agentkit_screen::Transport::release_all_inputs(&mut self, agentkit_screen::Epochs) -> bool
+pub fn agentkit_screen::Transport::revoke(&mut self, agentkit_screen::Epochs) -> bool
+pub fn agentkit_screen::Transport::stop(&mut self) -> bool
+pub type agentkit_screen::ObservationId = u128
+pub type agentkit_screen::OperationId = u128
+pub type agentkit_screen::Tick = u64

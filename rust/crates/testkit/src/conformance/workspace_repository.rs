@@ -9,8 +9,8 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use agentkit_workspaces::{
-    AgentId, DEFAULT_GRANTS, Generation, GrantId, GrantSource, HostPort, LeaseAcquire, LeaseHolder,
-    LeaseToken, NetworkGrant, NewWorkspace, Operation, OperationId, OperationKindTag,
+    AgentId, Generation, GrantId, GrantSource, HostPort, LeaseAcquire, LeaseHolder, LeaseToken,
+    NetworkGrant, NetworkProfile, NewWorkspace, Operation, OperationId, OperationKindTag,
     OperationPhase, RepositoryError, Sha256, Workspace, WorkspaceId, WorkspaceKey, WorkspaceKind,
     WorkspaceRepository, WorkspaceState,
 };
@@ -126,14 +126,21 @@ fn grant(id: &str, workspace: &WorkspaceId, host: &str, port: u16, at: i64) -> N
     }
 }
 
-/// The default grants of `id`, with ids `<id>-grant-<n>`.
-fn default_grants(id: &WorkspaceId, at: i64) -> Vec<NetworkGrant> {
-    DEFAULT_GRANTS
-        .iter()
+/// Explicit development fixture grants of `id`, with ids `<id>-grant-<n>`.
+fn development_grants(id: &WorkspaceId, at: i64) -> Vec<NetworkGrant> {
+    NetworkProfile::Development
+        .targets()
+        .into_iter()
         .enumerate()
-        .map(|(n, (host, port))| NetworkGrant {
+        .map(|(n, target)| NetworkGrant {
             source: GrantSource::Default,
-            ..grant(&format!("{id}-grant-{n}"), id, host, *port, at)
+            ..grant(
+                &format!("{id}-grant-{n}"),
+                id,
+                target.host(),
+                target.port(),
+                at,
+            )
         })
         .collect()
 }
@@ -141,7 +148,7 @@ fn default_grants(id: &WorkspaceId, at: i64) -> Vec<NetworkGrant> {
 fn new_workspace(id: &str, key: &str, now: i64) -> NewWorkspace {
     let id = WorkspaceId::new(id);
     NewWorkspace {
-        initial_grants: default_grants(&id, now),
+        initial_grants: development_grants(&id, now),
         id,
         kind: WorkspaceKind::AgentHome,
         key: WorkspaceKey::new(key),
@@ -329,7 +336,10 @@ async fn concurrent_first_use_creates_one_workspace<T: WorkspaceRepository + 'st
     assert!(upserts.iter().all(|upsert| upsert.workspace.id == id));
     assert_eq!(port(repo.list_workspaces().await).len(), 1);
     let grants = port(repo.list_active_grants(&id).await);
-    assert_eq!(grants, default_grants(&id, winners[0].workspace.created_at));
+    assert_eq!(
+        grants,
+        development_grants(&id, winners[0].workspace.created_at)
+    );
 }
 
 async fn deleted_key_creates_a_new_record<T: WorkspaceRepository>(repo: Arc<T>) {
@@ -466,12 +476,16 @@ async fn release_drops_only_the_matching_lease<T: WorkspaceRepository>(repo: Arc
 
 async fn fencing_increases_across_acquire_release_and_break<T: WorkspaceRepository>(repo: Arc<T>) {
     let ws = create(&*repo, "ws-1").await;
+    assert_eq!(port(repo.last_fencing(&ws.id).await), 0);
     let first = acquire(&*repo, &ws.id).await;
     port(repo.release_lease(&first).await);
+    assert_eq!(port(repo.last_fencing(&ws.id).await), first.fencing);
     let second = acquire_at(&*repo, &ws.id, "token-1", ACQUIRED).await;
     assert!(second.fencing > first.fencing);
     assert!(port(repo.break_lease(&ws.id, second.fencing).await));
+    assert_eq!(port(repo.last_fencing(&ws.id).await), second.fencing);
     let third = acquire_at(&*repo, &ws.id, "token-1", ACQUIRED).await;
+    assert_eq!(port(repo.last_fencing(&ws.id).await), third.fencing);
     assert!(third.fencing > second.fencing);
     // Same token text, older fencing numbers: never current again.
     assert_lost(repo.renew_lease(&first, DURING, TTL).await, &ws.id);

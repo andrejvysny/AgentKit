@@ -1,7 +1,7 @@
 //! The workspace's two named volumes: created on first `ensure`,
 //! recreated by `reset_home`, removed by `destroy`. Both of those refuse
 //! while any container of the workspace exists, in any state. `destroy`
-//! keeps the generation fence (see [`crate::state`]) and removes the
+//! keeps the generation and ownership fences (see [`crate::state`]) and removes the
 //! machine directories still left: a stop removes the directories of the
 //! generations it covers and a create the one of the generation created
 //! before, so only the last created or stopped generation's can remain.

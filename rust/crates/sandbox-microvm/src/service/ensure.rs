@@ -1,5 +1,6 @@
 //! `ensure`: start the workspace's machine for a generation, or answer the
-//! running one.
+//! running one. An older ownership epoch is refused before accessing the
+//! machine. A higher epoch is recorded durably under the workspace lock.
 //!
 //! A generation runs at most once (the supervisor's operation table lives
 //! in guest memory), so `created_through` is recorded durably before the
@@ -14,7 +15,7 @@
 //!   or is gone is `busy`: the service proves it stopped and moves on;
 //! - the running generation answers its machine and its token again.
 //!
-//! A start is refused (`runtime_failed`, nothing recorded) while
+//! A start is refused (`runtime_failed`, no generation recorded) while
 //! `max_machines` helpers run, while a process still has the workspace's
 //! disks open after [`crate::disks::RELEASE_WAIT`] (a VM that outlived its
 //! helper; two VMs never share a disk), and when the kernel or root disk
@@ -27,7 +28,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agentkit_sandbox_proto::launcher::Tier;
+use agentkit_sandbox_proto::launcher::{Reply, Tier};
 
 use super::{Service, log, machine_id};
 use crate::config::{CONTROL_SOCKET, EGRESS_SOCKET, Shape};
@@ -36,13 +37,13 @@ use crate::error::ServiceError;
 use crate::helper::{HELPER_PROTOCOL, HelperConfig, kernel_cmdline};
 use crate::images::ImageSet;
 use crate::machine::Machine;
-use crate::naming::{WorkspaceId, check_generation, new_token};
+use crate::naming::{WorkspaceId, check_fence_epoch, check_generation, new_token};
 use crate::state::{HelperRecord, Record};
 
 /// What `ensure` answers. No `Debug`: the token is never printed.
-pub(crate) struct Started {
-    pub(crate) machine_id: String,
-    pub(crate) channel_token: String,
+struct Started {
+    machine_id: String,
+    channel_token: String,
 }
 
 /// What `ensure` does once the checks passed.
@@ -66,11 +67,20 @@ impl Service {
         &self,
         ws: &str,
         generation: u64,
+        fence_epoch: u64,
         image_digest: &str,
         tier: &Tier,
-    ) -> Result<Started, ServiceError> {
+    ) -> Result<Reply, ServiceError> {
         let ws = WorkspaceId::parse(ws)?;
         let generation = check_generation(generation)?;
+        let fence_epoch = check_fence_epoch(fence_epoch)?;
+        let _guard = self.locks.lock(&ws).await;
+        let record = self.state.get(&ws).await;
+        if fence_epoch < record.fence_epoch {
+            return Ok(Reply::Fenced {
+                current: record.fence_epoch,
+            });
+        }
         let Some(image) = self.images.find(image_digest) else {
             return Err(ServiceError::ImageMismatch(
                 "the requested image digest is none of the launcher's images".into(),
@@ -79,21 +89,25 @@ impl Service {
         let shape = self.config.shape_of(tier).ok_or_else(|| {
             ServiceError::Invalid("the tier is not one of the configured tiers".into())
         })?;
-        let _guard = self.locks.lock(&ws).await;
-        let record = self.state.get(&ws).await;
+        self.advance_fence_epoch(&ws, record.fence_epoch, fence_epoch)
+            .await?;
         let live = self.machine(&ws);
         let held = live.as_ref().map(|m| Held {
             generation: m.generation,
             running: m.running(),
         });
-        match (decide(generation, record, held)?, live) {
+        let started = match (decide(generation, record, held)?, live) {
             (Plan::Existing, Some(machine)) => Ok(Started {
                 machine_id: machine_id(&machine),
                 channel_token: machine.token.clone(),
             }),
             (Plan::Create, _) => self.create(&ws, generation, shape, image, record).await,
             (Plan::Existing, None) => Err(ServiceError::Local("no machine is held".into())),
-        }
+        }?;
+        Ok(Reply::Ensured {
+            container_id: started.machine_id,
+            channel_token: started.channel_token,
+        })
     }
 
     async fn create(
@@ -104,11 +118,12 @@ impl Service {
         image: &ImageSet,
         record: Record,
     ) -> Result<Started, ServiceError> {
-        self.disks_released(ws)
+        self.disks_released(ws, self.release_wait)
             .await
             .map_err(ServiceError::DisksHeld)?;
         let slot = self.creating.lock().await;
         self.refuse_at_capacity()?;
+        self.admit_storage(ws)?;
         image
             .check_unchanged()
             .map_err(ServiceError::ImageMismatch)?;
@@ -206,7 +221,7 @@ impl Service {
     /// for a stop.
     async fn discard(&self, ws: &WorkspaceId, machine: &Arc<Machine>) {
         let stopped = match machine.stop(Duration::ZERO).await {
-            Ok(_) => self.disks_released(ws).await,
+            Ok(_) => self.disks_released(ws, self.release_wait).await,
             Err(why) => Err(why),
         };
         match stopped {
@@ -319,7 +334,7 @@ mod tests {
         Record {
             stopped_through,
             created_through,
-            helper: None,
+            ..Record::default()
         }
     }
 

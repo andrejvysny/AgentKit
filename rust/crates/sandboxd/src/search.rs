@@ -436,7 +436,7 @@ fn spawn(
     agentkit_sys::spawn_in_new_session(&mut cmd, dir)
         .map_err(|error| format!("cannot prepare ripgrep: {error}"))?;
     let pid = reaper
-        .spawn(&mut cmd)
+        .spawn(|| cmd.spawn())
         .map_err(|error| format!("cannot start ripgrep: {error}"))?;
     // Dropping the command closes the supervisor's copies of the write
     // ends, so the reads see the end once ripgrep is gone.

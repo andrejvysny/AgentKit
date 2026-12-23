@@ -1,6 +1,6 @@
 //! The listener of one machine and the handle its owner keeps.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -20,6 +20,7 @@ use crate::error::EgressError;
 use crate::ports::EgressPorts;
 use crate::stats::{Counters, EgressStats, bump};
 use crate::target::Target;
+use crate::workspace_budget::Budget;
 
 /// Mode of the socket file: the guest's user must be able to connect.
 /// Who can reach the file is decided by its directory, which the caller
@@ -30,15 +31,17 @@ const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
 
 /// The granted targets, shared with every connection through a watch
 /// channel so a change reaches open tunnels at once (NET-6).
-pub(crate) type Policy = Arc<HashSet<Target>>;
+pub(crate) type Policy = Arc<HashMap<Target, u64>>;
 
 /// State shared by the handle, the accept loop and every connection.
 pub(crate) struct Shared {
     pub(crate) config: EgressConfig,
     pub(crate) ports: EgressPorts,
     pub(crate) policy: watch::Sender<Policy>,
+    policy_epoch: Mutex<u64>,
     pub(crate) tunnels: Arc<Semaphore>,
     pub(crate) counters: Counters,
+    pub(crate) budget: Budget,
     pub(crate) cancel: CancellationToken,
     /// Upload bytes of the current budget window.
     pub(crate) ledger: Mutex<Ledger>,
@@ -115,7 +118,31 @@ impl EgressProxy {
         config: EgressConfig,
         ports: EgressPorts,
     ) -> Result<Self, EgressError> {
+        Self::bind_with_ledger(path, config, ports, None)
+    }
+
+    /// Bind with a persistent aggregate byte ledger. The ledger path must be
+    /// private to the workspace and must survive machine generations.
+    pub fn bind_with_ledger(
+        path: &Path,
+        mut config: EgressConfig,
+        ports: EgressPorts,
+        ledger: Option<&Path>,
+    ) -> Result<Self, EgressError> {
+        let host_addresses =
+            agentkit_sys::interface_addresses().map_err(EgressError::HostInterfaces)?;
+        config
+            .extra_blocked
+            .extend(host_addresses.into_iter().map(crate::net::IpNet::host));
         config.validate()?;
+        let budget = Budget::new(config.max_bytes_total, ledger)?;
+        let uploads = Ledger::new(
+            config.budget_window,
+            config.max_upload_bytes_total,
+            config.max_upload_bytes_per_host,
+        )
+        .restore(ledger)
+        .map_err(EgressError::BudgetLedger)?;
         let listener = UnixListener::bind(path).map_err(EgressError::Bind)?;
         let socket_id = match fs::symlink_metadata(path) {
             Ok(meta) => (meta.dev(), meta.ino()),
@@ -129,13 +156,11 @@ impl EgressProxy {
             tunnels: Arc::new(Semaphore::new(config.max_tunnels)),
             denials: Mutex::new(DenialLog::new(config.denial_buffer)),
             policy: watch::Sender::new(Policy::default()),
+            policy_epoch: Mutex::new(0),
             operation: Mutex::new(None),
             counters: Counters::default(),
-            ledger: Mutex::new(Ledger::new(
-                config.budget_window,
-                config.max_upload_bytes_total,
-                config.max_upload_bytes_per_host,
-            )),
+            budget,
+            ledger: Mutex::new(uploads),
             cancel: CancellationToken::new(),
             config,
             ports,
@@ -153,7 +178,17 @@ impl EgressProxy {
     /// open tunnels whose target is no longer granted are closed promptly
     /// (NET-6). Duplicates are ignored.
     pub fn set_policy(&self, grants: Vec<Target>) {
-        let policy: Policy = Arc::new(grants.into_iter().collect());
+        let mut epoch = lock(&self.shared.policy_epoch);
+        let current = self.shared.policy.borrow().clone();
+        let mut next = HashMap::with_capacity(grants.len());
+        for target in grants {
+            let id = current.get(&target).copied().unwrap_or_else(|| {
+                *epoch = epoch.wrapping_add(1).max(1);
+                *epoch
+            });
+            next.insert(target, id);
+        }
+        let policy: Policy = Arc::new(next);
         self.shared.policy.send_replace(policy);
     }
 
@@ -179,6 +214,12 @@ impl EgressProxy {
     /// The socket path.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Signal the accept loop and active tunnels to stop immediately.
+    /// The owner may still await their completion with `shutdown`.
+    pub fn cancel(&self) {
+        self.shared.cancel.cancel();
     }
 
     /// Stop accepting, close every connection and tunnel, wait for them to

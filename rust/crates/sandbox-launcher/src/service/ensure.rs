@@ -1,5 +1,6 @@
 //! `ensure`: start the workspace's container for a generation, or return
-//! the running one.
+//! the running one. An older ownership epoch is refused before accessing
+//! the runtime. A higher epoch is recorded durably under the workspace lock.
 //!
 //! A generation runs at most once. The guest's operation table lives in
 //! the supervisor's memory, so a generation that started again would
@@ -27,7 +28,7 @@
 //! container without a valid one is `busy` (the service stops it and moves
 //! on), so `ensure` stays idempotent without the launcher storing tokens.
 //!
-//! A create is refused (`runtime_failed`, nothing created or recorded)
+//! A create is refused (`runtime_failed`, no generation created or recorded)
 //! while the launcher holds `max_containers` containers in any state, and
 //! when the state directory or the socket host directory (or one above
 //! either) no longer passes the startup checks, when the runtime cannot
@@ -41,12 +42,14 @@
 //! `runtime_failed`. A running container of the requested generation is
 //! reused under runsc only when it runs under runsc (otherwise `busy`).
 
-use agentkit_sandbox_proto::launcher::Tier;
+use agentkit_sandbox_proto::launcher::{Reply, Tier};
 
 use super::{Found, Service, log};
 use crate::config::{ImageRef, OciRuntime};
 use crate::error::{ServiceError, bounded};
-use crate::naming::{LABEL_MANAGED, WorkspaceId, check_generation, managed_filter};
+use crate::naming::{
+    LABEL_MANAGED, WorkspaceId, check_fence_epoch, check_generation, managed_filter,
+};
 use crate::runtime::RuntimeError;
 use crate::state::Fence;
 use crate::template::{Machine, container_body};
@@ -54,9 +57,9 @@ use crate::token::{new_token, token_of};
 
 /// What `ensure` answers: the container and its channel token. No
 /// `Debug`: the token is never printed.
-pub(crate) struct Started {
-    pub(crate) container_id: String,
-    pub(crate) channel_token: String,
+struct Started {
+    container_id: String,
+    channel_token: String,
 }
 
 /// What `ensure` does once the checks passed.
@@ -73,11 +76,20 @@ impl Service {
         &self,
         ws: &str,
         generation: u64,
+        fence_epoch: u64,
         image_digest: &str,
         tier: &Tier,
-    ) -> Result<Started, ServiceError> {
+    ) -> Result<Reply, ServiceError> {
         let ws = WorkspaceId::parse(ws)?;
         let generation = check_generation(generation)?;
+        let fence_epoch = check_fence_epoch(fence_epoch)?;
+        let _guard = self.locks.lock(&ws).await;
+        let fence = self.state.get(&ws).await;
+        if fence_epoch < fence.fence_epoch {
+            return Ok(Reply::Fenced {
+                current: fence.fence_epoch,
+            });
+        }
         let Some(image) = self.config.image(image_digest) else {
             return Err(ServiceError::ImageMismatch(
                 "the requested image digest is none of the launcher's images".into(),
@@ -88,13 +100,17 @@ impl Service {
                 "the tier is not one of the configured tiers".into(),
             ));
         }
-        let _guard = self.locks.lock(&ws).await;
-        let fence = self.state.get(&ws).await;
+        self.advance_fence_epoch(&ws, fence.fence_epoch, fence_epoch)
+            .await?;
         let found = self.containers(&ws).await?;
-        match decide(generation, fence, &found, image.digest)? {
+        let started = match decide(generation, fence, &found, image.digest)? {
             Plan::Existing(id) => self.running(id).await,
             Plan::Create => self.create(&ws, generation, tier, image, fence).await,
-        }
+        }?;
+        Ok(Reply::Ensured {
+            container_id: started.container_id,
+            channel_token: started.channel_token,
+        })
     }
 
     /// The running container of the requested generation, with the token

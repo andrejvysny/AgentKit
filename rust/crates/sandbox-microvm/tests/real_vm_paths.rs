@@ -124,6 +124,7 @@ fn spec(ws: &WorkspaceId, generation: u64, digest: &str) -> MachineSpec {
     MachineSpec {
         workspace_id: ws.clone(),
         generation: Generation(generation),
+        fence_epoch: 1,
         image_digest: digest.to_owned(),
         limits: ResourceLimits::DEFAULT,
         network: NetworkPolicy::default(),
@@ -135,6 +136,8 @@ fn exec(m: &MachineHandle, name: &str, command: &str) -> OperationRequest {
         id: OperationId::new(format!("op-{name}")),
         workspace_id: m.workspace_id.clone(),
         generation: m.generation,
+        fence_epoch: 1,
+        lease_expires_at: i64::MAX,
         args_sha256: Sha256::of(command.as_bytes()),
         kind: OperationKind::Exec {
             command: command.to_owned(),

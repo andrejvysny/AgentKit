@@ -19,7 +19,8 @@ use super::error::{GitFlowError, cut};
 use super::session::{SessionName, operation_segment};
 use super::spool::SpoolWriter;
 use crate::ports::{
-    PatchProposal, PatchReceipt, RepoBase, RepoEntry, SandboxPatchSink, SandboxRepoSource,
+    PatchAcceptanceScope, PatchProposal, PatchReceipt, RepoBase, RepoEntry, SandboxPatchAcceptance,
+    SandboxPatchSink, SandboxRepoSource,
 };
 
 /// Most paths a clone may hold, listed entries and the directories they
@@ -127,6 +128,7 @@ pub struct GitFlow {
     /// Serializes accepts: an accept can be used once, and two concurrent
     /// ones of one proposal must not both make a branch.
     accepts: tokio::sync::Mutex<()>,
+    acceptance: Option<Arc<dyn SandboxPatchAcceptance>>,
 }
 
 impl GitFlow {
@@ -144,12 +146,42 @@ impl GitFlow {
                 detail: "the scratch path must be absolute".to_owned(),
             });
         }
+        Self::new_inner(service, source, applier, scratch, None)
+    }
+
+    /// A driver with an owner approval gate for patch acceptance. The gate
+    /// must atomically consume an exact one-use scope; without it accepts
+    /// fail closed.
+    pub fn new_with_acceptance(
+        service: Arc<WorkspaceService>,
+        source: Arc<dyn SandboxRepoSource>,
+        applier: GitPatchApplier,
+        scratch: impl Into<PathBuf>,
+        acceptance: Arc<dyn SandboxPatchAcceptance>,
+    ) -> Result<Self, GitFlowError> {
+        Self::new_inner(service, source, applier, scratch, Some(acceptance))
+    }
+
+    fn new_inner(
+        service: Arc<WorkspaceService>,
+        source: Arc<dyn SandboxRepoSource>,
+        applier: GitPatchApplier,
+        scratch: impl Into<PathBuf>,
+        acceptance: Option<Arc<dyn SandboxPatchAcceptance>>,
+    ) -> Result<Self, GitFlowError> {
+        let scratch = scratch.into();
+        if !scratch.is_absolute() {
+            return Err(GitFlowError::GitConfig {
+                detail: "the scratch path must be absolute".to_owned(),
+            });
+        }
         Ok(Self {
             service,
             source,
             applier,
             scratch,
             accepts: tokio::sync::Mutex::new(()),
+            acceptance,
         })
     }
 
@@ -400,6 +432,40 @@ impl GitFlow {
         if Sha256::of(&proposal.patch) != proposal.sha256 {
             return Err(GitFlowError::PatchTreeMismatch {
                 detail: "the patch does not hash to the proposal's SHA-256".to_owned(),
+            });
+        }
+        // Never trust the file list carried beside the patch. Re-read the
+        // exact host base and derive the approval scope from validated bytes.
+        let listing = self
+            .source
+            .list(&RepoBase::Commit(proposal.host_base_commit.clone()))
+            .await?;
+        let entries: Vec<TreeEntry> = listing.entries.iter().map(|e| e.entry.clone()).collect();
+        let validated = validate_patch(&proposal.patch, &PatchBase::new(listing.format, &entries))?;
+        if validated.files != proposal.files {
+            return Err(GitFlowError::PatchTreeMismatch {
+                detail: "the proposal file list does not match the validated patch".to_owned(),
+            });
+        }
+        let scope = PatchAcceptanceScope {
+            session: proposal.session.as_str().to_owned(),
+            agent_id: proposal.agent_id.clone(),
+            host_base_commit: proposal.host_base_commit.as_str().to_owned(),
+            sha256: proposal.sha256.clone(),
+            files: validated
+                .files
+                .iter()
+                .map(|file| file.path.clone())
+                .collect(),
+        };
+        let Some(approval) = &self.acceptance else {
+            return Err(GitFlowError::PatchApprovalRequired {
+                detail: "owner approval is required to accept a patch".to_owned(),
+            });
+        };
+        if !approval.consume(&scope).await {
+            return Err(GitFlowError::PatchApprovalRequired {
+                detail: "no fresh one-use owner approval matches this patch scope".to_owned(),
             });
         }
         let applied = self

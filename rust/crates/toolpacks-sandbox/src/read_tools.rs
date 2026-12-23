@@ -214,7 +214,11 @@ fn listing_result(
             .map(|rest| rest.trim_start_matches('/'))
             .filter(|rest| !rest.is_empty())
             .unwrap_or(&absolute);
-        lines.push(entry_line(shown, entry.kind, entry.size));
+        lines.push(entry_line(
+            &agentkit_workspaces::escape_path(shown),
+            entry.kind,
+            entry.size,
+        ));
         entries.push(json!({"path": absolute, "kind": entry.kind, "size": entry.size}));
     }
     if listing.entries.is_empty() {

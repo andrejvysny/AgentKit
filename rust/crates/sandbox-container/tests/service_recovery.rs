@@ -72,8 +72,10 @@ fn world_with(starter: impl FnOnce(std::path::PathBuf) -> Starter) -> World {
     let tune = |config: &mut agentkit_sandbox_container::ContainerBackendConfig| {
         config.stop_grace_ms = 500;
     };
-    let (launcher, backend) = backend_with(dir.path(), starter, tune, EgressPorts::system());
     let clock = ManualClock::new(1_000_000);
+    let mut ports = EgressPorts::system();
+    ports.runtime = clock.clone();
+    let (launcher, backend) = backend_with(dir.path(), starter, tune, ports);
     let repo = Arc::new(InMemoryWorkspaceRepository::new());
     let config = ServiceConfig {
         poll_interval_ms: 20,
@@ -217,11 +219,10 @@ async fn a_failed_first_start_with_an_unproven_stop_does_not_wedge() {
     assert_eq!(ws.state, WorkspaceState::Ready);
 }
 
-/// S1: the supervisor of an idle machine dies (no operation in flight, so
-/// nothing is uncertain). The adapter answers that generation stale, not
-/// unavailable, so the next exec needs no owner action and no eviction:
-/// the service proves generation 1 stopped, advances, and the command runs
-/// on generation 2.
+/// S1: the supervisor of an idle machine dies with no operation in flight.
+/// The next owner fences the machine with a conditional stop. The adapter
+/// then answers generation 1 stale, so the service obtains a stop proof,
+/// advances the generation and runs the command without owner intervention.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_supervisor_that_dies_while_idle_does_not_wedge_the_workspace() {
     let w = world_with(|data| embedded::starter(data, DIGEST));
@@ -236,6 +237,7 @@ async fn a_supervisor_that_dies_while_idle_does_not_wedge_the_workspace() {
     let spec = MachineSpec {
         workspace_id: ws.id.clone(),
         generation: Generation(1),
+        fence_epoch: 1,
         image_digest: DIGEST.to_owned(),
         limits: ResourceLimits::DEFAULT,
         network: NetworkPolicy::default(),
@@ -259,7 +261,10 @@ async fn a_supervisor_that_dies_while_idle_does_not_wedge_the_workspace() {
     let second = w.exec("op-2").await.unwrap();
     assert_succeeded(&second);
     assert_eq!(second.generation, Generation(2));
-    assert_eq!(w.lifecycle_calls(), ["ensure 1", "stop 1", "ensure 2"]);
+    assert_eq!(
+        w.lifecycle_calls(),
+        ["ensure 1", "stop 1", "stop 1", "ensure 2"]
+    );
     let ws = w.workspace().await;
     assert_eq!(ws.generation, Generation(2));
     assert_eq!(ws.state, WorkspaceState::Ready);

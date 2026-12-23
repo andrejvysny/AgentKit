@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agentkit_sandbox_proto::guest::{Reply, Request, RequestEnvelope};
+use agentkit_sandbox_proto::guest::{GuestError, GuestErrorCode, Reply, Request, RequestEnvelope};
 use agentkit_sandbox_proto::{
     DataFrame, Envelope, Frame, FrameDecoder, PROTOCOL_VERSION, data_frames, encode_control,
     encode_data, parse_control,
@@ -109,6 +109,8 @@ pub async fn serve(mut stream: UnixStream, peer: &Peer, script: &Script) {
     let mut buf = vec![0; 64 * 1024];
     // A write's or an unpack's reply waits for the end of its stream.
     let mut writes: Vec<(u64, Request)> = Vec::new();
+    let mut fence_epoch = 0_u64;
+    let mut next_permit = 0_u64;
     loop {
         while let Ok(Some(frame)) = decoder.next_frame() {
             let action = match frame {
@@ -120,7 +122,13 @@ pub async fn serve(mut stream: UnixStream, peer: &Peer, script: &Script) {
                         writes.push((envelope.id, envelope.body));
                         continue;
                     }
-                    script(envelope.id, peer, &envelope.body)
+                    protocol_action(
+                        envelope.id,
+                        &envelope.body,
+                        &mut fence_epoch,
+                        &mut next_permit,
+                    )
+                    .unwrap_or_else(|| script(envelope.id, peer, &envelope.body))
                 }
                 Frame::Data(data) if data.bytes.is_empty() => {
                     let Some(at) = writes.iter().position(|(id, _)| *id == data.id) else {
@@ -148,4 +156,47 @@ pub async fn serve(mut stream: UnixStream, peer: &Peer, script: &Script) {
             Ok(read) => decoder.push(&buf[..read]),
         }
     }
+}
+
+/// Model the guest's fencing handshake for scripts that only care about
+/// operations. Tests can still script operation replies and malformed guest
+/// behavior while the host's epoch and permit exchanges receive valid replies.
+fn protocol_action(
+    id: u64,
+    request: &Request,
+    fence_epoch: &mut u64,
+    next_permit: &mut u64,
+) -> Option<Action> {
+    let response = match request {
+        Request::Fence {
+            fence_epoch: requested,
+        } if *requested > 0 && *requested >= *fence_epoch => {
+            *fence_epoch = *requested;
+            Reply::Fenced {
+                fence_epoch: *fence_epoch,
+            }
+        }
+        Request::Fence { .. } => Reply::Error(GuestError {
+            code: GuestErrorCode::StaleEpoch {
+                current: *fence_epoch,
+            },
+            message: "fake guest rejected an old fence".to_owned(),
+        }),
+        Request::Permit {
+            fence_epoch: requested,
+        } if *requested == *fence_epoch => {
+            *next_permit = next_permit.saturating_add(1).max(1);
+            Reply::Permit {
+                permit: *next_permit,
+            }
+        }
+        Request::Permit { .. } => Reply::Error(GuestError {
+            code: GuestErrorCode::StaleEpoch {
+                current: *fence_epoch,
+            },
+            message: "fake guest rejected a stale permit request".to_owned(),
+        }),
+        _ => return None,
+    };
+    Some(Action::Send(vec![reply(id, response)]))
 }

@@ -1,12 +1,16 @@
 use super::*;
 
+fn admit(table: &OpTable, op: &str, args: &str, kind: OpKind) -> Admission<()> {
+    table.admit(op, args, kind, || Ok::<_, ()>(())).unwrap()
+}
+
 fn hash(n: u8) -> String {
     format!("{n:02x}").repeat(32)
 }
 
 fn new_entry(table: &OpTable, op: &str, args: &str) -> Arc<OpEntry> {
-    match table.admit(op, args, OpKind::Exec(ExecOp::default())) {
-        Admission::New(entry) => entry,
+    match admit(table, op, args, OpKind::Exec(ExecOp::default())) {
+        Admission::New(entry, ()) => entry,
         _ => panic!("{op} should be new"),
     }
 }
@@ -17,21 +21,21 @@ fn same_id_same_hash_is_existing_other_hash_conflicts() {
     let entry = new_entry(&table, "op-1", &hash(1));
     assert_eq!(entry.state(), OperationState::Accepted);
     assert!(matches!(
-        table.admit("op-1", &hash(1), OpKind::Write),
+        admit(&table, "op-1", &hash(1), OpKind::Write),
         Admission::Existing(OperationState::Accepted)
     ));
     assert!(matches!(
-        table.admit("op-1", &hash(2), OpKind::Write),
+        admit(&table, "op-1", &hash(2), OpKind::Write),
         Admission::Conflict
     ));
     entry.mark_running();
     entry.finish(OperationState::Succeeded { exit: 0 });
     assert!(matches!(
-        table.admit("op-1", &hash(1), OpKind::Write),
+        admit(&table, "op-1", &hash(1), OpKind::Write),
         Admission::Existing(OperationState::Succeeded { exit: 0 })
     ));
     assert!(matches!(
-        table.admit("op-1", &hash(2), OpKind::Write),
+        admit(&table, "op-1", &hash(2), OpKind::Write),
         Admission::Conflict
     ));
 }
@@ -70,8 +74,8 @@ fn mark_running_only_moves_accepted() {
 fn exec_open_tracks_commands_without_receipt() {
     let table = OpTable::default();
     assert!(!table.exec_open());
-    let write = match table.admit("w", &hash(3), OpKind::Write) {
-        Admission::New(entry) => entry,
+    let write = match admit(&table, "w", &hash(3), OpKind::Write) {
+        Admission::New(entry, ()) => entry,
         _ => panic!("new"),
     };
     assert!(!table.exec_open(), "writes are not commands");

@@ -19,6 +19,7 @@ http = ["dep:reqwest"]
 reqwest-transport = ["http"]
 
 [dependencies]
+ring.workspace = true
 agentkit-contracts = { workspace = true }
 async-trait.workspace = true
 keyring = { workspace = true, optional = true, features = ["apple-native", "windows-native", "sync-secret-service"] }
@@ -29,8 +30,6 @@ thiserror.workspace = true
 tokio.workspace = true
 url = { workspace = true, features = ["serde"] }
 zeroize.workspace = true
-
-[dev-dependencies]
 uuid.workspace = true
 
 [[example]]

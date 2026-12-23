@@ -201,6 +201,11 @@ pub trait WorkspaceRepository: Send + Sync {
     /// changes.
     async fn release_lease(&self, lease: &LeaseToken) -> Result<(), RepositoryError>;
 
+    /// The last epoch issued, including released or broken leases. Zero
+    /// means none was issued. A reader uses this to ensure the machine
+    /// without taking or preempting a concurrent writer's lease.
+    async fn last_fencing(&self, workspace_id: &WorkspaceId) -> Result<u64, RepositoryError>;
+
     /// The unexpired lease of a workspace, if any (who holds it).
     async fn lease(
         &self,
