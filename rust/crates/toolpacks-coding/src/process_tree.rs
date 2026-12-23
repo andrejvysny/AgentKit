@@ -158,6 +158,41 @@ async fn is_zombie(pid: &str) -> bool {
     }
 }
 
+/// Is this pid a kernel thread? It has no user memory, so its environ can
+/// never be read (Linux 6.18 answers ESRCH), and it never ran a command of
+/// ours. To a root agent it is a same-user process, and a kworker younger
+/// than the command would otherwise be a suspect for as long as it lives.
+/// An unanswered question is NOT a kernel thread (keep the suspect; fail
+/// closed).
+async fn is_kernel_thread(pid: i32) -> bool {
+    let Ok(pid) = u32::try_from(pid) else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || agentkit_sys::is_kernel_thread(pid))
+        .await
+        .is_ok_and(|answer| answer.unwrap_or(false))
+}
+
+/// Does a process whose environ could not be read stay a suspect? Decided
+/// from what the process is, never from the error: ESRCH is also what a real
+/// process answers between giving up its memory and becoming a zombie, so it
+/// proves neither a kernel thread nor an absent process.
+async fn unreadable_environ_is_suspect(
+    pid: i32,
+    my_euid: Option<u32>,
+    spawn_floor_ms_ago: Option<u64>,
+) -> bool {
+    let name = pid.to_string();
+    !is_kernel_thread(pid).await
+        && !is_zombie(&name).await
+        && denied_environ_plausibly_ours(
+            my_euid,
+            read_status_euid(&name).await,
+            process_age_ms(&name).await,
+            spawn_floor_ms_ago,
+        )
+}
+
 /// Process age in ms, measured purely against the monotonic boot clock:
 /// `uptime - starttime`. Returns None when either side is unreadable.
 async fn process_age_ms(pid: &str) -> Option<u64> {
@@ -278,16 +313,10 @@ async fn scan_proc(spawn_floor_ms_ago: Option<u64>) -> Result<ProcScan, std::io:
                 // stall or block every workspace; but an unreadable environ on
                 // a same-user process young enough to be our spawn keeps a
                 // marked survivor possible, and that uncertainty must survive
-                // to the cleanup decision. A zombie (whose environ also
-                // answers EPERM) is provably dead — never a suspect.
-                if !is_zombie(&name).await
-                    && denied_environ_plausibly_ours(
-                        my_euid,
-                        read_status_euid(&name).await,
-                        process_age_ms(&name).await,
-                        spawn_floor_ms_ago,
-                    )
-                {
+                // to the cleanup decision. A zombie (whose environ is
+                // unreadable too) is provably dead, and a kernel thread never
+                // had an environment — neither is ever a suspect.
+                if unreadable_environ_is_suspect(pid, my_euid, spawn_floor_ms_ago).await {
                     suspects.push(pid);
                 }
             }
@@ -999,5 +1028,47 @@ mod tests {
                 .unwrap_or_else(|| panic!("suspect {pid} lost mid-test"));
             assert_eq!(peer, mine, "foreign process {pid} became a suspect");
         }
+    }
+
+    /// Kernel threads are visible to a root agent outside a pid namespace of
+    /// its own; elsewhere the scan has none to misjudge. No spawn anchor: the
+    /// age filter cannot hide a kernel thread that the scan failed to exclude.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn kernel_threads_are_never_suspects() {
+        let scan = scan_marked_outcome("linux", None)
+            .await
+            .expect("linux scans");
+        for pid in scan.suspect_pids {
+            assert!(!is_kernel_thread(pid).await, "kernel thread {pid}");
+        }
+        if is_kernel_thread(2).await {
+            let euid = read_status_euid("2").await;
+            assert!(!unreadable_environ_is_suspect(2, euid, None).await);
+        }
+    }
+
+    /// The decision for real processes of this user, whatever error their
+    /// environ read gave: running stays a suspect, a zombie does not.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_unreadable_process_of_this_user_is_a_suspect_until_it_is_dead() {
+        let mine = read_status_euid("self").await;
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id() as i32;
+        let running = unreadable_environ_is_suspect(pid, mine, Some(0)).await;
+        child.kill().expect("kill sleep");
+        // Not reaped yet, so it stays a zombie.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !is_zombie(&pid.to_string()).await && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let dead = unreadable_environ_is_suspect(pid, mine, Some(0)).await;
+        child.wait().expect("reap sleep");
+        assert!(running, "a live same-user process was excluded");
+        assert!(!dead, "a zombie became a suspect");
     }
 }

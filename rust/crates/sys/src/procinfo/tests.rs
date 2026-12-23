@@ -130,3 +130,50 @@ fn a_holder_is_seen_while_it_opens_and_closes_other_files() {
     child.wait().unwrap();
     assert_eq!((own, other), (0, 0), "misses: own process, child");
 }
+
+#[test]
+fn the_kernel_thread_flag_is_read_from_field_nine_only() {
+    // Lines of a 6.18 kernel, cut after the start time.
+    let tail = "0 0 0 0 0 0 0 0 20 0 1 0 3";
+    let kthreadd = format!("2 (kthreadd) S 0 0 0 0 -1 2129984 {tail}");
+    let kworker = format!("9 (kworker/0:0-events) I 2 0 0 0 -1 69238880 {tail}");
+    assert!(stat_is_kernel_thread(&kthreadd).unwrap());
+    assert!(stat_is_kernel_thread(&kworker).unwrap());
+    // In a pid namespace pid 2 and its children are ordinary processes, and
+    // a command name is free text.
+    for user in [
+        format!("2 (sh) S 1 2 2 0 -1 4194560 {tail}"),
+        format!("9 (sleep) S 2 2 2 0 -1 4194304 {tail}"),
+        format!("9 (x) I 2 0 0 0 -1 2129984 0) S 1 9 9 0 -1 4194304 {tail}"),
+    ] {
+        assert!(!stat_is_kernel_thread(&user).unwrap(), "{user}");
+    }
+    for broken in [
+        "",
+        "9 (kworker",
+        "9 (kworker) I 2 0",
+        "9 (k) I 2 0 0 0 -1 x",
+    ] {
+        assert!(stat_is_kernel_thread(broken).is_err(), "{broken:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn live_processes_are_no_kernel_threads_and_a_missing_pid_is_an_error() {
+    assert!(!is_kernel_thread(std::process::id()).unwrap());
+    let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let running = is_kernel_thread(child.id());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!running.unwrap());
+    // Above PID_MAX_LIMIT (2^22): never a process.
+    assert_eq!(
+        is_kernel_thread(2_000_000_000).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+    // Visible only outside a pid namespace of its own.
+    if std::fs::read_to_string("/proc/2/comm").is_ok_and(|comm| comm == "kthreadd\n") {
+        assert!(is_kernel_thread(2).unwrap());
+    }
+}
