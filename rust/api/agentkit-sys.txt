@@ -130,6 +130,7 @@ pub agentkit_sys::procinfo::ProcessLookup::Found
 pub agentkit_sys::procinfo::ProcessLookup::Found::started: u64
 pub agentkit_sys::procinfo::ProcessLookup::Found::zombie: bool
 pub agentkit_sys::procinfo::ProcessLookup::Gone
+pub fn agentkit_sys::procinfo::is_kernel_thread(u32) -> core::io::error::Result<bool>
 pub fn agentkit_sys::procinfo::lookup_process(u32) -> core::io::error::Result<agentkit_sys::procinfo::ProcessLookup>
 pub fn agentkit_sys::procinfo::pids_holding(&std::path::Path, usize) -> core::io::error::Result<alloc::vec::Vec<u32>>
 pub mod agentkit_sys::seatbelt
@@ -272,6 +273,7 @@ pub fn agentkit_sys::descendants(u32) -> core::io::error::Result<alloc::vec::Vec
 pub fn agentkit_sys::dir_real_path(&std::fs::File) -> core::io::error::Result<core::option::Option<std::path::PathBuf>>
 pub fn agentkit_sys::effective_uid() -> core::result::Result<u32, agentkit_sys::process::SysError>
 pub fn agentkit_sys::is_init() -> bool
+pub fn agentkit_sys::is_kernel_thread(u32) -> core::io::error::Result<bool>
 pub fn agentkit_sys::kill_all_processes(agentkit_sys::process::Signal) -> core::io::error::Result<agentkit_sys::process::SignalOutcome>
 pub fn agentkit_sys::kill_probe(i32) -> agentkit_sys::process::KillProbe
 pub fn agentkit_sys::landlock_abi() -> core::option::Option<u32>
