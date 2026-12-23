@@ -8,6 +8,9 @@
 //!   (`proc_pidinfo`), clock ticks since boot on Linux
 //!   (`/proc/<pid>/stat`). Compare it only with a value read the same way
 //!   on the same host.
+//! - [`is_kernel_thread`]: whether a pid is a kernel thread, which has no
+//!   user memory and so no environment, arguments or descriptors of its own
+//!   (Linux only).
 //! - [`pids_holding`]: the processes that have a descriptor on a file,
 //!   matched by device and inode. On macOS every process's descriptors are
 //!   read from `proc_pidinfo` (`procinfo/libproc.rs`; descriptors opened only for
@@ -91,11 +94,7 @@ pub fn lookup_process(pid: u32) -> io::Result<ProcessLookup> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(ProcessLookup::Gone),
         Err(error) => return Err(error),
     };
-    let rest = text
-        .rsplit_once(')')
-        .map(|(_, rest)| rest)
-        .ok_or_else(|| io::Error::other("unreadable /proc stat"))?;
-    let fields: Vec<&str> = rest.split_whitespace().collect();
+    let fields = stat_fields(&text)?;
     let state = fields.first().copied().unwrap_or("");
     let started = fields
         .get(19)
@@ -105,6 +104,49 @@ pub fn lookup_process(pid: u32) -> io::Result<ProcessLookup> {
         started,
         zombie: state == "Z" || state == "X",
     })
+}
+
+/// Whether `pid` is a kernel thread (`kthreadd`, a `kworker`, ...): the
+/// kernel sets `PF_KTHREAD` in the flags word of `/proc/<pid>/stat` (field
+/// 9), clears it when a task executes a program, and gives user space no way
+/// to set it. The parent pid is no substitute: in a pid namespace pid 2 is an
+/// ordinary process and may have children.
+///
+/// A pid that no longer exists is an error, not `false`: the caller decides
+/// what an unanswered question means.
+#[cfg(target_os = "linux")]
+pub fn is_kernel_thread(pid: u32) -> io::Result<bool> {
+    stat_is_kernel_thread(&std::fs::read_to_string(format!("/proc/{pid}/stat"))?)
+}
+
+/// See [`is_kernel_thread`]; only Linux lists kernel threads as processes.
+#[cfg(not(target_os = "linux"))]
+pub fn is_kernel_thread(_pid: u32) -> io::Result<bool> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "kernel threads are not listed as processes on this platform",
+    ))
+}
+
+/// `PF_KTHREAD` in the text of `/proc/<pid>/stat`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn stat_is_kernel_thread(text: &str) -> io::Result<bool> {
+    // `include/linux/sched.h`; `libc` does not export it.
+    const PF_KTHREAD: u64 = 0x0020_0000;
+    let flags = stat_fields(text)?
+        .get(6)
+        .and_then(|field| field.parse::<u64>().ok())
+        .ok_or_else(|| io::Error::other("unreadable /proc task flags"))?;
+    Ok(flags & PF_KTHREAD != 0)
+}
+
+/// The fields of `/proc/<pid>/stat` after the parenthesized command name,
+/// which may itself hold spaces and parentheses: index 0 is field 3.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn stat_fields(text: &str) -> io::Result<Vec<&str>> {
+    text.rsplit_once(')')
+        .map(|(_, rest)| rest.split_whitespace().collect())
+        .ok_or_else(|| io::Error::other("unreadable /proc stat"))
 }
 
 /// No way to tell one process from another here.

@@ -24,7 +24,8 @@ platform `unsafe`.
   `reap_child` (`waitpid` WNOHANG), `descendants` (`/proc`, Linux),
   `raise_open_file_limit` (`RLIMIT_NOFILE`) and `sync_filesystems`.
 - `procinfo`: `lookup_process` (a pid's start time and zombie state, so a
-  recycled pid is told apart) and `pids_holding` (the processes with a
+  recycled pid is told apart), `is_kernel_thread` (`PF_KTHREAD` from
+  `/proc/<pid>/stat`, Linux) and `pids_holding` (the processes with a
   descriptor on a file: every process's descriptors from `proc_pidinfo` on
   macOS, `/proc/<pid>/fd` on Linux).
 - `private_fs`: `create_private_dir` (0700) and `create_private_file` (0600)
