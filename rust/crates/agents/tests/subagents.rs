@@ -1409,7 +1409,9 @@ async fn writer_children_require_a_parent_workspace() {
         .await
         .expect_err("no workspace for a writing role");
     assert!(error.to_string().contains("workspace_required"));
-    // Read-only children are fine without a workspace.
+    // Read-only children are fine without a workspace. The provider is held,
+    // so the child cannot settle before the checks below.
+    h.hold(true);
     let spawned = h
         .subagents
         .spawn(&SpawnRequest {
@@ -1419,8 +1421,26 @@ async fn writer_children_require_a_parent_workspace() {
         })
         .await
         .expect("read-only child needs no workspace");
-    assert_eq!(spawned.status, "running");
-    h.await_all().await;
+    // `spawn` reports the child's task as the store has it: `queued` until a
+    // worker claims the turn, `running` after. Either one is an admitted child.
+    assert!(
+        matches!(spawned.status.as_str(), "queued" | "running"),
+        "the child was not admitted: {spawned:?}"
+    );
+    assert!(spawned.turn_task_id.is_some(), "the turn was dispatched");
+    wait_until(
+        || async { h.status(&spawned.child_chat_id).await.status == "running" },
+        "read-only child running",
+    )
+    .await;
+    h.release();
+    let outcome = h
+        .subagents
+        .await_children("parent2", None, Some(10_000), &CancellationToken::new())
+        .await
+        .expect("await");
+    assert_eq!(outcome.results.len(), 1, "{outcome:?}");
+    assert_eq!(outcome.results[0].status, "completed", "{outcome:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
