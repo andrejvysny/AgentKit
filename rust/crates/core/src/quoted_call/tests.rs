@@ -31,6 +31,17 @@ pub(super) fn quoted(messages: &[ChatMessage], call: &ToolCall) -> bool {
     quoted_calls(messages, messages.len(), &[], &[(call, call)])[0]
 }
 
+/// The block runs on into the text after it, and its argument is an object with
+/// a key serde_json reserves for itself.
+#[test]
+fn unclosed_json_block_keeps_a_reserved_key_as_data() {
+    let arguments = r#"{"path":{"$serde_json::private::RawValue":"1"}}"#;
+    let text = format!(r#"<tool_call>{{"name":"edit","arguments":{arguments}}} and so on"#);
+    let messages = [user("show the file"), read(&text)];
+    assert!(quoted(&messages, &call("edit", arguments)));
+    assert!(!quoted(&messages, &call("edit", r#"{"path":1}"#)));
+}
+
 #[test]
 fn xml_block_in_a_json_envelope_matches() {
     let messages = [user("show the file"), read(XML_EDIT)];
