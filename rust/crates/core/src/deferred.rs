@@ -458,6 +458,21 @@ pub fn required_names(schema: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+/// The sentence governance puts in front of the description of every direct
+/// write tool. The effect of a tool has its own field, so a one-line summary
+/// leaves this out and shows what the tool does.
+pub const DIRECT_WRITE_NOTICE: &str =
+    "Direct write tool; host authorization and domain receipts are required.";
+
+/// The first sentence of a tool description that says what the tool does.
+pub fn summary_sentence(description: &str, max: usize) -> String {
+    let own = description
+        .trim_start()
+        .strip_prefix(DIRECT_WRITE_NOTICE)
+        .map_or(description, str::trim);
+    first_sentence(if own.is_empty() { description } else { own }, max)
+}
+
 /// The first sentence of `text`, cut at `max` characters.
 pub fn first_sentence(text: &str, max: usize) -> String {
     let text = text.trim();
@@ -521,7 +536,7 @@ pub fn toolset_index(
         group.deferred.sort_by(|a, b| a.name.cmp(&b.name));
         let purpose = match view.toolset(&id) {
             Some(set) if !set.card.is_empty() => set.card.clone(),
-            _ => first_sentence(
+            _ => summary_sentence(
                 group
                     .deferred
                     .first()

@@ -594,6 +594,46 @@ async fn search_matches(registry: ToolRegistry, query: &str) -> Vec<Value> {
     model["data"]["matches"].as_array().unwrap().clone()
 }
 
+/// Governance opens every direct write description with the same sentence, so
+/// a one-line summary that repeats it tells the model nothing.
+#[tokio::test]
+async fn a_write_tool_is_summarized_by_what_it_does() {
+    let ran = Ran::default();
+    let write = |own: &str| format!("{DIRECT_WRITE_NOTICE} {own}");
+    let tools = || {
+        vec![
+            tool("keep", "Direct.", &["x"], &ran),
+            tool(
+                "notes_create",
+                &write("Create a note. The title is required."),
+                &["note"],
+                &ran,
+            ),
+            tool("notes_undescribed", write("").trim(), &["note"], &ran),
+        ]
+    };
+    let direct = classification(&["keep"]);
+    let (registry, surface) = session(tools(), &direct, None);
+
+    let index = surface.index().expect("an index");
+    assert!(
+        index.ends_with("- notes (2): Create a note."),
+        "index: {index}"
+    );
+    let found = search_matches(registry, "note").await;
+    let shown: Vec<_> = found
+        .iter()
+        .map(|entry| (entry["name"].as_str(), entry["description"].as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (Some("notes_create"), Some("Create a note.")),
+            (Some("notes_undescribed"), Some(DIRECT_WRITE_NOTICE)),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn tool_search_shows_short_enums_and_numeric_bounds_as_limits() {
     let ran = Ran::default();

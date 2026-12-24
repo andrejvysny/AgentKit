@@ -51,9 +51,9 @@ pub use consult::{
 pub use agentkit_contracts::AiRunEvent;
 pub use agentkit_kernel::{Runtime, SystemRuntime};
 pub use deferred::{
-    Catalog, CatalogCell, CatalogEntry, Classification, DirectSet, LoadMode, META_TOOLS, Split,
-    TOOL_CALL, TOOL_DESCRIBE, TOOL_SEARCH, TOOLSET_LOAD, ToolLoading, catalog_index, is_meta_tool,
-    namespace_of, toolset_index,
+    Catalog, CatalogCell, CatalogEntry, Classification, DIRECT_WRITE_NOTICE, DirectSet, LoadMode,
+    META_TOOLS, Split, TOOL_CALL, TOOL_DESCRIBE, TOOL_SEARCH, TOOLSET_LOAD, ToolLoading,
+    catalog_index, is_meta_tool, namespace_of, toolset_index,
 };
 // T4.1: toolsets, cards, guides and promotion (ADR 0033).
 pub use toolset::{

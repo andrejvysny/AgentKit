@@ -997,6 +997,7 @@ pub const agentkit_core::COMMON_DIALECT_VERSION: &str
 pub const agentkit_core::CONNECTED_TOOL_PREFIX: &str
 pub const agentkit_core::CONSULT_CAPABILITY: &str
 pub const agentkit_core::DEFAULT_INLINE_LIMIT: usize
+pub const agentkit_core::DIRECT_WRITE_NOTICE: &str
 pub const agentkit_core::EFFECT_TABLE: &[(&str, agentkit_core::EffectClass)]
 pub const agentkit_core::GENERIC_PROFILE_ID: &str
 pub const agentkit_core::LIVE_READS_METADATA_KEY: &str

@@ -3,7 +3,8 @@ use crate::{
     ToolContributor, ToolGuard, ToolGuardContext, ToolGuardVerdict,
 };
 use agentkit_core::{
-    CoreError, Tool, ToolContext, ToolDefinition, ToolRegistry, ToolResult, failure_catalog,
+    CoreError, DIRECT_WRITE_NOTICE, Tool, ToolContext, ToolDefinition, ToolRegistry, ToolResult,
+    failure_catalog,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -37,10 +38,7 @@ fn check_contribution(
         ContributedTool::Read(tool) if tool.definition().effect == "read" => Ok(tool.clone()),
         ContributedTool::DirectWrite(tool) if tool.definition().effect == "write" => {
             let mut definition = tool.definition().clone();
-            definition.description = format!(
-                "Direct write tool; host authorization and domain receipts are required. {}",
-                definition.description
-            );
+            definition.description = format!("{DIRECT_WRITE_NOTICE} {}", definition.description);
             Ok(Arc::new(DirectWriteTool {
                 inner: tool.clone(),
                 definition,
