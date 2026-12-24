@@ -7,7 +7,7 @@
 //! a host that does not run the pipeline, and refuses.
 use crate::deferred::{
     Catalog, CatalogCell, CatalogEntry, LoadMode, TOOL_CALL, TOOL_DESCRIBE, TOOL_SEARCH,
-    TOOLSET_LOAD, first_sentence, parameter_names, required_names,
+    TOOLSET_LOAD, parameter_names, required_names, summary_sentence,
 };
 use crate::failure_catalog::{failure, failure_result};
 use crate::toolset::{META_TOOLSET, PromotionCell, render_guide};
@@ -257,7 +257,7 @@ fn compact(entry: &CatalogEntry) -> Value {
     let mut value = json!({
         "name": definition.name,
         "namespace": entry.namespace,
-        "description": first_sentence(&definition.description, SUMMARY_CHARS),
+        "description": summary_sentence(&definition.description, SUMMARY_CHARS),
         "effect": definition.effect,
         "params": params,
     });
